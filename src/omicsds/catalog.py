@@ -1,0 +1,435 @@
+# -*- coding: utf-8 -*-
+"""Catalog: scan online libraries, cache metadata for offline libraries, search/show."""
+
+from __future__ import annotations
+
+import csv
+import os
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .excel import build_index_rows, write_index_xlsx
+from .library import LibraryError, probe_library
+from .registry import catalog_cache_path, load_registry, save_registry
+from .util import load_yaml, now_iso, read_json, write_json
+
+
+class CatalogError(Exception):
+    pass
+
+
+def _as_list(value: Any) -> list:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, (tuple, set)):
+        return list(value)
+    return [value]
+
+
+def _str_or_blank(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(x) for x in value)
+    return str(value)
+
+
+def _num(value: Any) -> float | str:
+    if value is None or value == "":
+        return ""
+    try:
+        return round(float(value), 3)
+    except (TypeError, ValueError):
+        return ""
+
+
+def format_paper_short(study: Any) -> str:
+    if not study:
+        return ""
+    if isinstance(study, str):
+        return study
+    if not isinstance(study, dict):
+        return ""
+    parts = []
+    author = study.get("first_author") or study.get("authors") or study.get("author")
+    if isinstance(author, list):
+        author = author[0] if author else ""
+    year = study.get("year") or ""
+    journal = study.get("journal") or ""
+    if author or year or journal:
+        s = ""
+        if author:
+            s += str(author)
+            if year:
+                s += f" ({year})"
+        elif year:
+            s += str(year)
+        if journal:
+            s += f", {journal}"
+        parts.append(s)
+    doi = study.get("doi") or ""
+    pmid = study.get("pmid") or ""
+    if doi:
+        parts.append(f"doi:{doi}")
+    elif pmid:
+        parts.append(f"PMID:{pmid}")
+    if parts:
+        return "; ".join(parts)
+    return _str_or_blank(study.get("title"))
+
+
+def _compute_local_state(components: list[dict], declared: Any = None) -> str:
+    if declared:
+        return str(declared)
+    statuses = [c.get("local_status", "unknown") for c in components]
+    if not statuses:
+        return "unknown"
+    if all(s == "downloaded" for s in statuses):
+        return "downloaded"
+    if any(s in {"downloaded", "partial"} for s in statuses):
+        return "partial"
+    if all(s == "unknown" for s in statuses):
+        return "unknown"
+    return "not_downloaded"
+
+
+def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[dict]:
+    if not path.exists():
+        return []
+    rows: list[dict] = []
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            for raw in reader:
+                if not any((v or "").strip() for v in raw.values() if isinstance(v, str)):
+                    continue
+                rows.append({
+                    "dataset_id": dataset_id,
+                    "component_id": (raw.get("component_id") or "").strip(),
+                    "name": (raw.get("name") or "").strip(),
+                    "type": (raw.get("type") or "").strip(),
+                    "purpose": (raw.get("purpose") or "").strip(),
+                    "scope": (raw.get("scope") or "").strip(),
+                    "local_status": (raw.get("local_status") or "unknown").strip() or "unknown",
+                    "bundle_id": (raw.get("bundle_id") or "").strip(),
+                    "local_size_gib": _num(raw.get("local_size_gib")),
+                    "source_url": (raw.get("source_url") or "").strip(),
+                    "notes": (raw.get("notes") or "").strip(),
+                })
+    except Exception as exc:
+        warnings.append(f"cannot read components for {dataset_id}: {exc}")
+    return rows
+
+
+def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnings: list[str]) -> dict | None:
+    yaml_path = ds_dir / "dataset.yaml"
+    doc: dict[str, Any] = {}
+    if yaml_path.exists():
+        try:
+            loaded = load_yaml(yaml_path)
+            if isinstance(loaded, dict):
+                doc = loaded
+            else:
+                warnings.append(f"dataset.yaml is not a mapping: {yaml_path}")
+        except Exception as exc:
+            warnings.append(f"cannot read {yaml_path}: {exc}")
+    else:
+        warnings.append(f"missing dataset.yaml: {yaml_path}")
+    dir_id = ds_dir.name
+    dataset_id = str(doc.get("id") or dir_id)
+    if dataset_id != dir_id:
+        warnings.append(f"dataset id '{dataset_id}' does not match directory '{dir_id}'")
+    title = str(doc.get("title") or dataset_id)
+    components = _read_components(ds_dir / "components.tsv", dataset_id, warnings)
+    study = doc.get("study")
+    size = _num(doc.get("size_gib"))
+    if size == "":
+        sizes = [c["local_size_gib"] for c in components if isinstance(c.get("local_size_gib"), (int, float))]
+        size = round(sum(sizes), 3) if sizes else ""
+    accession = doc.get("accession") or ""
+    external_ids = _as_list(doc.get("external_ids"))
+    if not accession and external_ids:
+        accession = external_ids[0] if len(external_ids) == 1 else ", ".join(map(str, external_ids))
+    updated_at = doc.get("updated_at") or ""
+    if not updated_at:
+        try:
+            updated_at = datetime.fromtimestamp(yaml_path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+        except OSError:
+            updated_at = ""
+    ds = {
+        "dataset_id": dataset_id,
+        "title": title,
+        "aliases": [str(a) for a in _as_list(doc.get("aliases"))],
+        "summary": _str_or_blank(doc.get("summary")),
+        "origin": origin,
+        "source": _str_or_blank(doc.get("source")),
+        "source_type": _str_or_blank(doc.get("source_type")),
+        "accession": _str_or_blank(accession),
+        "external_ids": [str(x) for x in external_ids],
+        "assay": _str_or_blank(doc.get("assay")),
+        "species": _str_or_blank(doc.get("species")),
+        "tags": [str(t) for t in _as_list(doc.get("tags"))],
+        "study": study if isinstance(study, dict) else {},
+        "paper_short": format_paper_short(study),
+        "source_urls": [str(u) for u in _as_list(doc.get("source_urls"))],
+        "local_state": _compute_local_state(components, doc.get("local_state")),
+        "size_gib": size,
+        "updated_at": _str_or_blank(updated_at),
+        "library_id": lib.get("id"),
+        "library_name": lib.get("name") or lib.get("id"),
+        "library_online": bool(online),
+        "relative_path": f"datasets/{origin}/{dir_id}",
+        "components": components,
+        "derived_assets": [],
+    }
+    return ds
+
+
+def _load_assets(root: Path, lib: dict, online: bool, warnings: list[str]) -> list[dict]:
+    base = root / "derived"
+    assets: list[dict] = []
+    if not base.exists():
+        return assets
+    try:
+        entries = sorted([p for p in base.iterdir() if p.is_dir()])
+    except OSError as exc:
+        warnings.append(f"cannot list derived assets in {base}: {exc}")
+        return assets
+    for d in entries:
+        ap = d / "asset.yaml"
+        if not ap.exists():
+            continue
+        try:
+            doc = load_yaml(ap) or {}
+            if not isinstance(doc, dict):
+                raise ValueError("asset.yaml is not a mapping")
+        except Exception as exc:
+            warnings.append(f"cannot read {ap}: {exc}")
+            continue
+        asset_id = str(doc.get("id") or d.name)
+        produced = doc.get("produced_by") if isinstance(doc.get("produced_by"), dict) else {}
+        links = doc.get("derived_from") or []
+        if not isinstance(links, list):
+            links = [links] if links else []
+        assets.append({
+            "asset_id": asset_id,
+            "title": _str_or_blank(doc.get("title") or asset_id),
+            "description": _str_or_blank(doc.get("description")),
+            "asset_type": _str_or_blank(doc.get("asset_type")),
+            "derived_from": [str(x) for x in links if x],
+            "project": _str_or_blank(doc.get("project") or produced.get("project")),
+            "run": _str_or_blank(doc.get("run") or produced.get("run")),
+            "format": _str_or_blank(doc.get("format")),
+            "size_gib": _num(doc.get("size_gib")),
+            "status": _str_or_blank(doc.get("status")),
+            "created_at": _str_or_blank(doc.get("created_at")),
+            "reuse_notes": _str_or_blank(doc.get("reuse_notes")),
+            "location": f"derived/{d.name}",
+            "library_id": lib.get("id"),
+            "library_name": lib.get("name") or lib.get("id"),
+            "library_online": bool(online),
+        })
+    return assets
+
+
+def _load_library(root: Path, lib: dict, warnings: list[str]) -> tuple[list[dict], list[dict]]:
+    datasets: list[dict] = []
+    for origin in ("public", "own"):
+        base = root / "datasets" / origin
+        if not base.exists():
+            continue
+        try:
+            entries = sorted([p for p in base.iterdir() if p.is_dir()])
+        except OSError as exc:
+            warnings.append(f"cannot list {base}: {exc}")
+            continue
+        for ds_dir in entries:
+            ds = _load_dataset_dir(ds_dir, origin, lib, True, warnings)
+            if ds:
+                datasets.append(ds)
+    assets = _load_assets(root, lib, True, warnings)
+    by_id = {d["dataset_id"]: d for d in datasets}
+    for asset in assets:
+        for parent in asset.get("derived_from", []):
+            parent_id = str(parent).split("@", 1)[0]
+            ds = by_id.get(parent_id)
+            if ds is not None and asset not in ds["derived_assets"]:
+                ds["derived_assets"].append(asset)
+    return datasets, assets
+
+
+def _duplicate_groups(datasets: list[dict]) -> list[dict]:
+    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for ds in datasets:
+        if ds.get("dataset_id"):
+            groups[("dataset_id", str(ds["dataset_id"]).lower())].append(ds)
+        acc = (ds.get("accession") or "").strip()
+        if acc:
+            groups[("accession", acc.lower())].append(ds)
+    seen: set[tuple[str, ...]] = set()
+    out = []
+    for (kind, key), members in groups.items():
+        # unique by dataset_id + library_id
+        uniq = {}
+        for m in members:
+            uniq[(m.get("dataset_id"), m.get("library_id"))] = m
+        if len(uniq) > 1:
+            sig = tuple(sorted(f"{a}@{b}" for a, b in uniq))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            out.append({
+                "kind": kind,
+                "key": key,
+                "dataset_ids": sorted({m.get("dataset_id") for m in uniq.values()}),
+                "libraries": [{"id": m.get("library_id"), "name": m.get("library_name"), "online": m.get("library_online")} for m in uniq.values()],
+            })
+    return out
+
+
+def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes: bool = True, update_registry: bool = True) -> dict[str, Any]:
+    """Scan online libraries, keep cached records for offline libraries, save cache, regenerate INDEX.xlsx for online libraries."""
+    registry = load_registry(home)
+    cache_path = catalog_cache_path(home)
+    previous = read_json(cache_path, default={}) or {}
+    prev_datasets = previous.get("datasets", []) if isinstance(previous, dict) else []
+    prev_assets = previous.get("assets", []) if isinstance(previous, dict) else []
+    prev_ds_by_lib: dict[str, list[dict]] = defaultdict(list)
+    prev_assets_by_lib: dict[str, list[dict]] = defaultdict(list)
+    for d in prev_datasets:
+        prev_ds_by_lib[d.get("library_id")].append(d)
+    for a in prev_assets:
+        prev_assets_by_lib[a.get("library_id")].append(a)
+
+    warnings: list[str] = []
+    libraries: list[dict] = []
+    datasets: list[dict] = []
+    assets: list[dict] = []
+    changed_registry = False
+
+    for rec in registry.get("libraries", []):
+        online, error = probe_library(rec)
+        lib_info = {
+            "id": rec.get("id"),
+            "name": rec.get("name") or rec.get("id"),
+            "path": rec.get("path", ""),
+            "role": rec.get("role", "other"),
+            "online": bool(online),
+            "error": error,
+            "last_seen": rec.get("last_seen"),
+            "cached": False,
+        }
+        if online:
+            try:
+                ds_list, asset_list = _load_library(Path(rec["path"]), rec, warnings)
+                datasets.extend(ds_list)
+                assets.extend(asset_list)
+                if update_registry:
+                    rec["last_seen"] = now_iso()
+                    changed_registry = True
+            except Exception as exc:
+                lib_info["online"] = False
+                lib_info["error"] = f"scan failed: {exc}"
+                warnings.append(f"scan failed for {rec.get('name')}: {exc}")
+                # fall back to cache if available
+                for d in prev_ds_by_lib.get(rec.get("id"), []):
+                    nd = dict(d); nd["library_online"] = False; datasets.append(nd)
+                for a in prev_assets_by_lib.get(rec.get("id"), []):
+                    na = dict(a); na["library_online"] = False; assets.append(na)
+                lib_info["cached"] = bool(prev_ds_by_lib.get(rec.get("id")))
+        else:
+            cached_ds = []
+            for d in prev_ds_by_lib.get(rec.get("id"), []):
+                nd = dict(d); nd["library_online"] = False; nd["library_name"] = lib_info["name"]; cached_ds.append(nd)
+            cached_assets = []
+            for a in prev_assets_by_lib.get(rec.get("id"), []):
+                na = dict(a); na["library_online"] = False; na["library_name"] = lib_info["name"]; cached_assets.append(na)
+            datasets.extend(cached_ds)
+            assets.extend(cached_assets)
+            lib_info["cached"] = bool(cached_ds or cached_assets)
+            if error:
+                warnings.append(f"library '{lib_info['name']}' is offline: {error}")
+        libraries.append(lib_info)
+
+    catalog = {
+        "schema": "omics-catalog/v1",
+        "generated_at": now_iso(),
+        "home": str(cache_path.parent),
+        "libraries": libraries,
+        "datasets": datasets,
+        "assets": assets,
+        "duplicates": _duplicate_groups(datasets),
+        "warnings": warnings,
+    }
+    write_json(cache_path, catalog)
+    if changed_registry:
+        save_registry(registry, home)
+
+    if write_indexes:
+        for lib in libraries:
+            if not lib.get("online"):
+                continue
+            ds_for_lib = [d for d in datasets if d.get("library_id") == lib["id"] and d.get("library_online")]
+            assets_for_lib = [a for a in assets if a.get("library_id") == lib["id"] and a.get("library_online")]
+            ds_rows, comp_rows, asset_rows = build_index_rows(ds_for_lib, assets_for_lib)
+            try:
+                write_index_xlsx(Path(lib["path"]) / "INDEX.xlsx", ds_rows, comp_rows, asset_rows)
+            except Exception as exc:
+                catalog["warnings"].append(f"cannot update INDEX.xlsx for library '{lib['name']}': {exc}")
+                write_json(cache_path, catalog)
+    return catalog
+
+
+def load_catalog(home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    data = read_json(catalog_cache_path(home), default=None)
+    return data if isinstance(data, dict) else {"schema": "omics-catalog/v1", "libraries": [], "datasets": [], "assets": [], "duplicates": [], "warnings": []}
+
+
+def search_datasets(catalog: dict[str, Any], query: str = "", *, library: str | None = None, origin: str | None = None, assay: str | None = None, state: str | None = None, include_offline: bool = True) -> list[dict]:
+    q = (query or "").strip().lower()
+    out = []
+    for d in catalog.get("datasets", []):
+        if library:
+            key = library.lower()
+            if key not in {str(d.get("library_id", "")).lower(), str(d.get("library_name", "")).lower()}:
+                continue
+        if origin and str(d.get("origin", "")).lower() != origin.lower():
+            continue
+        if assay and assay.lower() not in str(d.get("assay", "")).lower():
+            continue
+        if state and state.lower() != str(d.get("local_state", "")).lower():
+            continue
+        if not include_offline and not d.get("library_online"):
+            continue
+        if q:
+            fields = [
+                d.get("dataset_id"), d.get("title"), " ".join(d.get("aliases", [])), d.get("summary"), d.get("source"),
+                d.get("accession"), d.get("assay"), d.get("species"), " ".join(d.get("tags", [])), d.get("paper_short"), d.get("source_type"),
+            ]
+            for s in d.get("study", {}).values():
+                if isinstance(s, (str, int, float)):
+                    fields.append(str(s))
+            for c in d.get("components", []):
+                fields.extend([c.get("name"), c.get("purpose"), c.get("component_id")])
+            haystack = " ".join(str(x) for x in fields if x).lower()
+            if q not in haystack:
+                continue
+        out.append(d)
+    return out
+
+
+def resolve_dataset(catalog: dict[str, Any], identifier: str) -> list[dict]:
+    """Exact dataset_id match first; then case-insensitive id/alias match. Multiple libraries may return multiple records."""
+    ident = (identifier or "").strip()
+    exact = [d for d in catalog.get("datasets", []) if d.get("dataset_id") == ident]
+    if exact:
+        return exact
+    lower = ident.lower()
+    exact_fold = [d for d in catalog.get("datasets", []) if str(d.get("dataset_id", "")).lower() == lower]
+    if exact_fold:
+        return exact_fold
+    return [d for d in catalog.get("datasets", []) if lower in {str(a).lower() for a in d.get("aliases", [])}]

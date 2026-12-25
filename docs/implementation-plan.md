@@ -1,0 +1,40 @@
+# 实现计划与进度
+
+## 当前阶段：批量迁移与可用化（本机验收完成）
+
+### 已实现
+
+- Python 包 `omicsds`（`pyproject.toml`，入口命令 `omicsds`）
+- 库管理：`library create / register / list / status / default`
+  - 新建空库只创建目录、`.omics-library/library.yaml`、`README.md` 与空 `INDEX.xlsx`
+  - 拒绝覆盖非空目录、已登记库或其子目录
+- 本机 SSD 注册表与离线 catalog 缓存（`%LOCALAPPDATA%\OmicsDS` 或 `OMICSDS_HOME`）
+- 元数据模型：`dataset.yaml`、`components.tsv`、`reference.yaml`、`derived/*/asset.yaml`、`bundle.yaml` / `manifest.tsv`
+- `refresh`：扫描在线库、保留离线库缓存、提示跨库重复数据集，重新生成在线库的 `INDEX.xlsx`
+- `search` / `show`：关键词、库、来源、assay、本地状态筛选；详情包含来源论文、组件状态、版本信息与关联可复用资产
+- `migrate plan`：从盘点清单生成旧盘 → 新库的 dry-run 计划（JSON + Markdown）；只读源路径存在性
+  - 复核标记由调用方通过可选的私有 `--review-flags` JSON 提供，公开代码不含真实数据集或内部项目清单
+- `migrate apply`：支持 `datasets/public`、`datasets/own`、`references`、`legacy`
+  - 复制时单遍读取源盘并计算 SHA-256，写入后读回目标文件再做 SHA-256 校验，随后写 `bundle.yaml` / `manifest.tsv` / `dataset.yaml` / `components.tsv` / `README.md` 并原子移动到目标目录；拒绝覆盖已有目标，失败自动清理 staging
+  - 支持 Windows 扩展路径（`\\?\`）创建深层目录与失败树清理
+  - `--decisions <review_decisions.json>`：复核门禁，只放行 `verified/high` 的 `copy_all` 与 `copy_with_exclusions`；未匹配任何文件的排除规则会报错回滚，`partial/unverified` / 缺失决策被严格拒绝
+  - `copy_with_exclusions`：按源相对路径 glob 排除明确重复/残留文件；源盘文件保留不动；排除规则与复核状态写入目标 `dataset.yaml` / `reference.yaml` 的 `migration_decision`
+  - `merge_versions`：将同一数据集的两个参考版本合并为一个 canonical dataset，保留各自全部文件，写入 `versions`、`merged_from_dataset_ids`、旧编号别名；拒绝把成员单独迁移成重复记录
+- `asset add`：将用户确认的稳定、大型、早期、可复用产物复制到 `derived/<asset_id>/files/`，逐文件 SHA-256 校验，写 `asset.yaml` / `manifest.tsv` / `README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留
+- `verify`：检查在线库 dataset bundle、references、legacy、derived manifest 的存在性与大小；`--hash` 重算全文件 SHA-256
+- `project audit`：只读扫描项目工作区，读取可选 `project.yaml` / `datasets.yaml`，输出可复用晋升候选（按大小/格式启发式提示，需人工确认）、可清理候选与最大文件；**不删除、不移动、不晋升**；清理与晋升仍需用户确认后分别执行
+- 单元测试：`tests/test_core.py`（13 项，覆盖库/目录/Excel、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）
+- DSH 插件（`packages/dsh-plugin/`）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 在侧栏「组学数据」提供数据集列表（搜索/筛选/列排序）、详情（基本信息/来源论文/组件/版本/可复用资产）、库状态提示、新建/登记库；已安装到当前 desktop profile
+- 数据管理 Skill（`skills/omics-data-steward/SKILL.md`）：本地核查、复用检查、迁移决策规则、`asset add`、`project audit` 项目收尾建议；已安装到 Agent 技能目录并被识别
+
+### 本机私有验收摘要
+
+真实库的盘点清单、迁移计划、复核决定、元数据补全、数据集编号与版本、文件统计和本机路径/进度只保留在本机私有审计目录与本地库中，**不纳入公开仓库**。公开仓库只保留程序、模板与合成测试夹具。
+
+本机验收已覆盖：dry-run 规划、未解决复核项门禁、按规则排除重复/残留、共享参考与 legacy 归档、自有/合作数据的版本合并、derived 资产晋升工具、项目只读收尾审计，以及最终全库 `verify --hash` 校验；具体私有验收数字仅保存在本地。
+
+### 尚未完成 / 可选后续
+
+- 真实项目收尾与 derived 资产的实际晋升，需用户确认具体候选；当前工具不会自动删除/清理/晋升
+- 插件真实拔盘后的离线提示端到端验证；当前插件只读 + 新建/登记库，不做收尾/异常面板
+- 发布：完善用户文档、安装说明、版本标签与 Release

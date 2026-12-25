@@ -1,0 +1,443 @@
+# -*- coding: utf-8 -*-
+"""Command-line interface for omicsds (MVP)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .assets import add_derived_asset
+from .catalog import refresh_catalog, resolve_dataset, search_datasets
+from .library import LibraryError, create_library, register_library, set_default_library
+from .migrate import MigrationError, build_migration_plan, write_plan
+from .project import ProjectAuditError, audit_project, write_project_audit
+from .transfer import TransferError, apply_migration, verify_library
+
+
+def _print_json(obj: Any) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
+
+def _warn(messages: list[str]) -> None:
+    for m in messages:
+        sys.stderr.write(f"提示: {m}\n")
+
+
+def _cmd_library(args: argparse.Namespace) -> int:
+    sub = args.library_command
+    home = args.home
+    if sub == "create":
+        result = create_library(args.path, args.name, library_id=args.id, role=args.role, home=home, set_default=args.set_default)
+        cat = refresh_catalog(home, update_registry=False)
+        if args.json:
+            _print_json(result)
+        else:
+            lib = result["library"]
+            print(f"已创建库：{lib['name']}")
+            print(f"  ID：{lib['id']}")
+            print(f"  路径：{lib['path']}")
+            print(f"  角色：{lib['role']}")
+            print("已初始化目录、README.md、INDEX.xlsx，并登记到本机库注册表。")
+        _warn(cat.get("warnings", []))
+        return 0
+    if sub == "register":
+        result = register_library(args.path, home=home, set_default=args.set_default)
+        cat = refresh_catalog(home, update_registry=False)
+        if args.json:
+            _print_json(result)
+        else:
+            lib = result["library"]
+            print(f"已登记已有库：{lib['name']} ({lib['id']})")
+            print(f"  路径：{lib['path']}")
+        _warn(cat.get("warnings", []))
+        return 0
+    if sub == "list" or sub == "status":
+        cat = refresh_catalog(home, write_indexes=False, update_registry=False)
+        if args.json:
+            _print_json({"libraries": cat.get("libraries", []), "datasets": len(cat.get("datasets", [])), "warnings": cat.get("warnings", [])})
+            return 0
+        print("库列表" if sub == "list" else "库状态")
+        if not cat.get("libraries"):
+            print("  （尚无已登记的库。使用 'omicsds library create --path <目录> --name <名称>' 新建。）")
+        for lib in cat.get("libraries", []):
+            status = "在线" if lib.get("online") else "离线"
+            extra = ""
+            if not lib.get("online"):
+                if lib.get("cached"):
+                    extra = "（显示缓存元数据）"
+                if lib.get("error"):
+                    extra += f" — {lib['error']}"
+            n_ds = sum(1 for d in cat.get("datasets", []) if d.get("library_id") == lib.get("id"))
+            print(f"- {lib['id']} | {lib['name']} | {status}{extra} | {n_ds} 个数据集 | {lib.get('path','')}")
+        _warn(cat.get("warnings", []))
+        return 0
+    if sub == "default":
+        set_default_library(args.library_id, home=home)
+        print(f"默认库已设为：{args.library_id}")
+        return 0
+    raise LibraryError(f"unknown library subcommand: {sub}")
+
+
+def _print_dataset_table(rows: list[dict]) -> None:
+    if not rows:
+        print("未找到匹配的数据集。")
+        return
+    print(f"共 {len(rows)} 条结果：")
+    print(f"{'数据集 ID':<28} {'标题':<34} {'来源':<8} {'本地状态':<12} {'库':<20}")
+    for d in rows:
+        title = d.get("title", "")
+        if len(title) > 32:
+            title = title[:31] + "…"
+        lib = d.get("library_name", "")
+        if not d.get("library_online"):
+            lib = "离线:" + lib
+        if len(lib) > 18:
+            lib = lib[:17] + "…"
+        print(f"{d.get('dataset_id',''):<28} {title:<34} {d.get('origin',''):<8} {d.get('local_state',''):<12} {lib:<20}")
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    cat = refresh_catalog(args.home, write_indexes=False, update_registry=False)
+    rows = search_datasets(cat, args.query or "", library=args.library, origin=args.origin, assay=args.assay, state=args.state, include_offline=not args.online_only)
+    if args.json:
+        _print_json(rows)
+    else:
+        _print_dataset_table(rows)
+        if cat.get("duplicates"):
+            for g in cat["duplicates"]:
+                if any((d.get("dataset_id") in g.get("dataset_ids", [])) for d in rows):
+                    libs = ", ".join(f"{l.get('name')}({'在线' if l.get('online') else '离线'})" for l in g.get("libraries", []))
+                    print(f"⚠ 重复数据集提示：{g.get('dataset_ids')} 同时存在于 {libs}")
+    return 0
+
+
+def _format_study(study: dict) -> list[str]:
+    if not study:
+        return []
+    out = []
+    if study.get("title"):
+        out.append(f"  论文标题：{study['title']}")
+    authors = study.get("authors") or study.get("first_author")
+    if authors:
+        out.append(f"  作者：{', '.join(map(str, authors)) if isinstance(authors, list) else authors}")
+    meta = []
+    for k, label in (("year", "年份"), ("journal", "期刊"), ("doi", "DOI"), ("pmid", "PMID"), ("url", "链接")):
+        if study.get(k):
+            meta.append(f"{label}: {study[k]}")
+    if meta:
+        out.append("  " + "; ".join(meta))
+    return out
+
+
+def _print_dataset_card(d: dict) -> None:
+    print(f"\n{d.get('dataset_id')} — {d.get('title')}")
+    print(f"  来源类型：{d.get('origin')}" + (f" / {d.get('source_type')}" if d.get("source_type") else "") + f"；来源：{d.get('source') or '—'}")
+    ids = d.get("accession") or ", ".join(d.get("external_ids") or []) or "—"
+    print(f"  Accession / 外部 ID：{ids}")
+    print(f"  Assay：{d.get('assay') or '—'}；物种：{d.get('species') or '—'}；标签：{', '.join(d.get('tags') or []) or '—'}")
+    state = "在线" if d.get("library_online") else "离线（显示缓存元数据）"
+    print(f"  所在库：{d.get('library_name')} [{state}]；本地状态：{d.get('local_state')}；大小：{d.get('size_gib') or '—'} GiB")
+    print(f"  相对路径：{d.get('relative_path')}")
+    if d.get("summary"):
+        print(f"  摘要：{d['summary']}")
+    for line in _format_study(d.get("study") or {}):
+        print(line)
+    comps = d.get("components") or []
+    print(f"\n  作者/来源组件（{len(comps)} 项）：")
+    if not comps:
+        print("    （无组件清单）")
+    for c in comps:
+        status = c.get("local_status") or "unknown"
+        extra = f"；bundle={c['bundle_id']}" if c.get("bundle_id") else ""
+        size = f"；{c['local_size_gib']} GiB" if c.get("local_size_gib") not in ("", None) else ""
+        print(f"    - {c.get('component_id','')} | {c.get('name','')} | {c.get('type','')} | 本地: {status}{extra}{size}")
+        if c.get("purpose"):
+            print(f"      用途：{c['purpose']}")
+    assets = d.get("derived_assets") or []
+    if assets:
+        print(f"\n  可复用资产（{len(assets)} 项）：")
+        for a in assets:
+            print(f"    - {a.get('asset_id')} | {a.get('title')} | {a.get('status') or '—'} | {a.get('description') or ''}")
+
+
+def _cmd_show(args: argparse.Namespace) -> int:
+    cat = refresh_catalog(args.home, write_indexes=False, update_registry=False)
+    matches = resolve_dataset(cat, args.dataset)
+    if not matches:
+        sys.stderr.write(f"错误: 未找到数据集：{args.dataset}\n")
+        return 1
+    if args.json:
+        _print_json(matches if len(matches) != 1 else matches[0])
+        return 0
+    if len(matches) > 1:
+        print(f"⚠ 该标识在 {len(matches)} 个位置匹配到多条记录（可能跨库重复），全部列出：")
+    for d in matches:
+        _print_dataset_card(d)
+    return 0
+
+
+def _cmd_refresh(args: argparse.Namespace) -> int:
+    cat = refresh_catalog(args.home, write_indexes=True)
+    if args.json:
+        _print_json({"generated_at": cat.get("generated_at"), "libraries": cat.get("libraries", []), "datasets": len(cat.get("datasets", [])), "assets": len(cat.get("assets", [])), "warnings": cat.get("warnings", [])})
+    else:
+        online = sum(1 for l in cat.get("libraries", []) if l.get("online"))
+        print(f"已刷新索引：{online}/{len(cat.get('libraries', []))} 个库在线；数据集 {len(cat.get('datasets', []))} 条；资产 {len(cat.get('assets', []))} 条。")
+        for lib in cat.get("libraries", []):
+            print(f"  - {lib.get('name')} ({lib.get('id')}): {'在线' if lib.get('online') else '离线/缓存'}")
+    _warn(cat.get("warnings", []))
+    return 0
+
+
+def _cmd_migrate(args: argparse.Namespace) -> int:
+    if args.migrate_command == "plan":
+        review_flags = None
+        if getattr(args, "review_flags", None):
+            try:
+                review_flags = json.loads(Path(args.review_flags).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise MigrationError(f"cannot read review flags JSON: {exc}") from exc
+            if not isinstance(review_flags, dict):
+                raise MigrationError("review flags JSON must be a dataset_id -> explanation mapping")
+        plan = build_migration_plan(args.source, args.inventory, target_library=args.target, review_flags=review_flags)
+        json_path, md_path = write_plan(plan, args.out)
+        s = plan["summary"]
+        if args.json:
+            _print_json({"json": str(json_path), "markdown": str(md_path), "summary": s})
+        else:
+            print("迁移 dry-run 计划已生成（未复制/移动/删除任何数据）：")
+            print(f"  JSON：{json_path}")
+            print(f"  摘要：{md_path}")
+            print(f"  总条目 {s['rows']}：拟复制 {s['copy_rows']} 条（{s['planned_gib']} GiB）；跳过 {s['skip_rows']} 条；需复核 {s['review_required_rows']} 条；缺失源路径 {s['missing_paths']} 个。")
+        _warn(plan.get("warnings", []))
+        return 0
+    if args.migrate_command == "apply":
+        results = apply_migration(
+            args.plan, args.library, args.datasets, args.meta,
+            decisions_path=getattr(args, "decisions", None),
+        )
+        cat = refresh_catalog(args.home)
+        if args.json:
+            _print_json({"applied": results, "warnings": cat.get("warnings", [])})
+        else:
+            for r in results:
+                kind = r.get("kind", "dataset")
+                print(f"已迁入（校验通过）[{kind}]：{r['dataset_id']} -> {r['library']}\\{r['relative_path']}")
+                suffix = f"bundle={r['bundle_id']}" if r.get("bundle_id") else "reference/legacy archive"
+                print(f"  文件 {r['files']} 个；{r['bytes']} 字节；{suffix}")
+                if r.get("excluded_patterns"):
+                    print(f"  已按复核结论排除 {r.get('excluded_entries', 0)} 项（{len(r['excluded_patterns'])} 条规则；源文件仍保留在旧盘）")
+            print(f"目录已刷新：数据集 {len(cat.get('datasets', []))} 条，资产 {len(cat.get('assets', []))} 条。")
+        _warn(cat.get("warnings", []))
+        return 0
+    raise MigrationError(f"unknown migrate subcommand: {args.migrate_command}")
+
+
+def _cmd_asset(args: argparse.Namespace) -> int:
+    if args.asset_command != "add":
+        raise TransferError(f"unknown asset subcommand: {args.asset_command}")
+    res = add_derived_asset(
+        args.library, args.source, asset_id=args.id, title=args.title, description=args.description,
+        asset_type=args.asset_type, derived_from=args.derived_from, project=args.project, run=args.run,
+        fmt=args.format, status=args.status, reuse_notes=args.reuse_notes,
+    )
+    cat = refresh_catalog(args.home)
+    if args.json:
+        _print_json({"added": res, "warnings": cat.get("warnings", [])})
+    else:
+        print(f"已登记可复用资产：{res['asset_id']} -> {res['library']}\\{res['relative_path']}")
+        print(f"  文件 {res['files']} 个；{res['bytes']} 字节；SHA-256 校验={'是' if res['sha256_verified'] else '否'}；状态={res['status']}")
+        print(f"目录已刷新：数据集 {len(cat.get('datasets', []))} 条，资产 {len(cat.get('assets', []))} 条。")
+    _warn(cat.get("warnings", []))
+    return 0
+
+
+def _cmd_project(args: argparse.Namespace) -> int:
+    if args.project_command != "audit":
+        raise ProjectAuditError(f"unknown project subcommand: {args.project_command}")
+    report = audit_project(args.project_dir, min_reuse_mb=args.min_reuse_mb)
+    json_path = md_path = None
+    if args.out:
+        json_path, md_path = write_project_audit(report, args.out)
+    if args.json:
+        _print_json({
+            "json": str(json_path) if json_path else None,
+            "markdown": str(md_path) if md_path else None,
+            **report,
+        })
+    else:
+        s = report["summary"]
+        print("项目收尾只读审计（未删除/移动/晋升任何文件）：")
+        print(f"  项目：{report['project_dir']}")
+        print(f"  扫描 {s['files_scanned']} 个文件，{s['total_bytes']} 字节（{s['total_gib']} GiB）。")
+        print(f"  可复用晋升候选 {len(report['reuse_candidates'])} 项；可清理候选 {len(report['cleanup_candidates'])} 项（仅建议）。")
+        for r in report["reuse_candidates"][:12]:
+            print(f"    候选晋升：{r['path']}（{r['size_bytes']} 字节，{r['kind']}）")
+        for r in report["cleanup_candidates"][:12]:
+            print(f"    建议清理：{r['path']}（{r['size_bytes']} 字节，{r['kind']}）")
+        if json_path:
+            print(f"  报告 JSON：{json_path}")
+            print(f"  报告摘要：{md_path}")
+    for w in report.get("warnings", []):
+        _warn([w])
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    cat = refresh_catalog(args.home, write_indexes=False, update_registry=False)
+    target_libs = cat.get("libraries", [])
+    if args.library:
+        key = args.library.lower()
+        target_libs = [l for l in target_libs if key in {str(l.get("id", "")).lower(), str(l.get("name", "")).lower()}]
+    results = []
+    all_ok = True
+    for lib in target_libs:
+        if not lib.get("online"):
+            results.append({"library": lib.get("name"), "ok": False, "skipped": True, "issues": ["offline; cannot verify files"]})
+            all_ok = False
+            continue
+        r = verify_library(lib["path"], full_hash=args.hash)
+        r["library_name"] = lib.get("name")
+        results.append(r)
+        if not r["ok"]:
+            all_ok = False
+    if args.json:
+        _print_json(results)
+    else:
+        for r in results:
+            if r.get("skipped"):
+                print(f"跳过（离线）：{r.get('library')}")
+                continue
+            print(f"{'通过' if r['ok'] else '发现问题'}：{r.get('library_name', r.get('library'))}；bundle {r['bundles_checked']} 个；reference {r.get('references_checked', 0)} 个；legacy {r.get('legacy_checked', 0)} 个；derived {r.get('derived_checked', 0)} 个；文件 {r['files_checked']} 个；{r['bytes_checked']} 字节" + ("（已校验 SHA-256）" if args.hash else "（仅检查存在性与大小）"))
+            for issue in r.get("issues", []):
+                print(f"  - {issue}")
+    return 0 if all_ok else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="omicsds", description="组学数据本地资产管理 CLI（MVP）")
+    p.add_argument("--version", action="version", version=f"omicsds {__version__}")
+    p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %LOCALAPPDATA%/OmicsDS 或 OMICSDS_HOME）")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    lib = sub.add_parser("library", help="库管理：新建、登记、列表、设为默认")
+    libsub = lib.add_subparsers(dest="library_command", required=True)
+    c = libsub.add_parser("create", help="新建一个空库（初始化目录与索引，不搬数据）")
+    c.add_argument("--path", required=True, help="新库根目录，例如 X:\\OmicsStore")
+    c.add_argument("--name", required=True, help="库的显示名称")
+    c.add_argument("--id", dest="id", default=None, help="库 ID（默认自动生成）")
+    c.add_argument("--role", default="other", choices=["main", "other"], help="库角色：main 或 other")
+    c.add_argument("--set-default", action="store_true", help="设为默认库")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(func=_cmd_library)
+    r = libsub.add_parser("register", help="登记一个已存在的库（不修改库内容）")
+    r.add_argument("--path", required=True)
+    r.add_argument("--set-default", action="store_true")
+    r.add_argument("--json", action="store_true")
+    r.set_defaults(func=_cmd_library)
+    ls = libsub.add_parser("list", help="列出已登记的库及在线状态")
+    ls.add_argument("--json", action="store_true")
+    ls.set_defaults(func=_cmd_library)
+    st = libsub.add_parser("status", help="显示库状态（同 list）")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=_cmd_library)
+    de = libsub.add_parser("default", help="设置默认库")
+    de.add_argument("library_id")
+    de.set_defaults(func=_cmd_library)
+
+    q = sub.add_parser("search", help="在本地目录中搜索数据集（支持离线缓存）")
+    q.add_argument("query", nargs="?", default="", help="关键词：ID、别名、标题、论文、组件名/用途等")
+    q.add_argument("--library", default=None, help="限定库 ID 或库名")
+    q.add_argument("--origin", default=None, choices=["public", "own"], help="来源类型")
+    q.add_argument("--assay", default=None, help="按 assay 子串筛选")
+    q.add_argument("--state", default=None, help="按本地状态筛选：downloaded/partial/not_downloaded/unknown")
+    q.add_argument("--online-only", action="store_true", help="只显示在线库的数据集")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=_cmd_search)
+
+    sh = sub.add_parser("show", help="显示一个数据集的详情、组件与关联可复用资产")
+    sh.add_argument("dataset", help="数据集 ID 或别名")
+    sh.add_argument("--json", action="store_true")
+    sh.set_defaults(func=_cmd_show)
+
+    rf = sub.add_parser("refresh", help="刷新本地目录缓存并重新生成在线库的 INDEX.xlsx")
+    rf.add_argument("--json", action="store_true")
+    rf.set_defaults(func=_cmd_refresh)
+
+    vf = sub.add_parser("verify", help="校验在线库的数据集与 bundle manifest（可选全文件 SHA-256）")
+    vf.add_argument("--library", default=None, help="限定库 ID 或库名；默认所有已登记库")
+    vf.add_argument("--hash", action="store_true", help="同时重算并校验每个文件的 SHA-256（较慢）")
+    vf.add_argument("--json", action="store_true")
+    vf.set_defaults(func=_cmd_verify)
+
+    asset = sub.add_parser("asset", help="可复用 derived 资产管理")
+    assetsub = asset.add_subparsers(dest="asset_command", required=True)
+    aa = assetsub.add_parser("add", help="把一个稳定、可复用的早期产物登记进库的 derived/ 并校验")
+    aa.add_argument("--library", required=True, help="目标库根目录")
+    aa.add_argument("--source", required=True, help="要入库的文件或目录（源只读，不删除）")
+    aa.add_argument("--id", default=None, help="资产 ID（默认自动生成 ART-xxxxxxxx）")
+    aa.add_argument("--title", required=True)
+    aa.add_argument("--description", required=True, help="一句话用途")
+    aa.add_argument("--asset-type", required=True, help="如 filtered_h5ad / counts_matrix / embeddings / annotation")
+    aa.add_argument("--derived-from", action="append", required=True, dest="derived_from", help="来源 dataset_id，可重复")
+    aa.add_argument("--project", default="")
+    aa.add_argument("--run", default="")
+    aa.add_argument("--format", default="")
+    aa.add_argument("--status", default="validated", choices=["validated", "reusable", "deprecated", "draft"])
+    aa.add_argument("--reuse-notes", default="")
+    aa.add_argument("--json", action="store_true")
+    aa.set_defaults(func=_cmd_asset)
+
+    pj = sub.add_parser("project", help="项目收尾（只读审计与候选清单）")
+    pjsub = pj.add_subparsers(dest="project_command", required=True)
+    pa = pjsub.add_parser("audit", help="只读审计项目工作区：可复用晋升候选/可清理候选/最大文件（不执行修改）")
+    pa.add_argument("--project-dir", required=True, help="项目工作区根目录（只读）")
+    pa.add_argument("--out", default=None, help="可选：输出 project_audit.json / .md 的目录")
+    pa.add_argument("--min-reuse-mb", type=float, default=100.0, help="列为可复用候选的最小对象大小（MiB，默认 100）")
+    pa.add_argument("--json", action="store_true")
+    pa.set_defaults(func=_cmd_project)
+
+    mg = sub.add_parser("migrate", help="迁移相关（只读规划）")
+    mgsub = mg.add_subparsers(dest="migrate_command", required=True)
+    mp = mgsub.add_parser("plan", help="根据盘点清单生成 G→新库的 dry-run 迁移计划")
+    mp.add_argument("--source", required=True, help="旧数据根目录（示例占位：X:\\OldOmicsData）")
+    mp.add_argument("--inventory", required=True, help="盘点 datasets_inventory.csv 路径")
+    mp.add_argument("--out", required=True, help="输出计划目录")
+    mp.add_argument("--target", default=None, help="目标库根目录（仅记录在计划中，不写入）")
+    mp.add_argument("--review-flags", default=None, help="可选：私有复核标记 JSON 映射 dataset_id -> 说明（不随公开代码分发）")
+    mp.add_argument("--json", action="store_true")
+    mp.set_defaults(func=_cmd_migrate)
+    ma = mgsub.add_parser("apply", help="按计划把指定数据集迁入新库（复制、逐文件校验、生成文档）")
+    ma.add_argument("--plan", required=True, help="migration_plan.json 路径")
+    ma.add_argument("--library", required=True, help="目标库根目录，例如 X:\\OmicsStore")
+    ma.add_argument("--dataset", action="append", required=True, dest="datasets", help="要迁入的 dataset_id，可重复指定")
+    ma.add_argument("--meta", default=None, help="数据集的补全元数据 YAML（datasets mapping；references/legacy 可省略）")
+    ma.add_argument("--decisions", default=None, help="复核决策 JSON（已是 verified/high 的 copy_all / copy_with_exclusions 才会放行）")
+    ma.add_argument("--json", action="store_true")
+    ma.set_defaults(func=_cmd_migrate)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    # Keep piped/captured output UTF-8 even on Windows consoles with legacy code pages.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (LibraryError, MigrationError, TransferError, ProjectAuditError, OSError, ValueError) as exc:
+        sys.stderr.write(f"错误: {exc}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
