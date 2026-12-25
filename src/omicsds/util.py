@@ -40,6 +40,29 @@ def long_path(path: str | os.PathLike[str]) -> str:
     return p
 
 
+def remove_tree(path: str | os.PathLike[str]) -> None:
+    """Recursively remove a directory tree using extended-length paths at every step.
+
+    shutil.rmtree(ignore_errors=True) can silently leave deep Windows staging trees behind
+    when individual entries exceed legacy MAX_PATH; this helper fails loudly instead.
+    """
+    root = long_path(path)
+    if not os.path.lexists(root):
+        return
+    if os.path.islink(root) or os.path.isfile(root):
+        os.unlink(root)
+        return
+    with os.scandir(root) as it:
+        entries = list(it)
+    for e in entries:
+        ep = e.path
+        if e.is_dir(follow_symlinks=False):
+            remove_tree(ep)
+        else:
+            os.unlink(ep)
+    os.rmdir(root)
+
+
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

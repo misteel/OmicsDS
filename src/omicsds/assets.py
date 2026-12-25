@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import csv
 import os
-import shutil
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .transfer import TransferError, _copy_source, _write_manifest
-from .util import dump_yaml, long_path, new_id, now_iso
+from .util import dump_yaml, long_path, new_id, now_iso, remove_tree
 
 
 def add_derived_asset(
@@ -122,7 +121,10 @@ def add_derived_asset(
             "status": status,
             "derived_from": derived,
         }
-    except Exception:
+    except Exception as exc:
         if tmp_dir.exists():
-            shutil.rmtree(long_path(tmp_dir), ignore_errors=True)
+            try:
+                remove_tree(tmp_dir)
+            except OSError as cleanup_exc:
+                raise TransferError(f"{exc}; cleanup failed for {tmp_dir}: {cleanup_exc}") from exc
         raise

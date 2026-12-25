@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .migrate import LEGACY, MIGRATION_BUNDLE_ID, OWN, PUBLIC, REF
-from .util import dump_yaml, load_yaml, long_path, now_iso, read_json
+from .util import dump_yaml, load_yaml, long_path, now_iso, read_json, remove_tree
 
 COMPONENT_FIELDS = [
     "component_id", "name", "type", "purpose", "scope",
@@ -550,9 +550,12 @@ def apply_migration(
                 "excluded_bytes_known": sum(int(s.get("size_bytes", 0)) for s in skipped),
                 **({"merged_from": entry["merged_from"]} if entry.get("merged_from") else {}),
             })
-        except Exception:
+        except Exception as exc:
             if tmp_dir.exists():
-                shutil.rmtree(long_path(tmp_dir), ignore_errors=True)
+                try:
+                    remove_tree(tmp_dir)
+                except OSError as cleanup_exc:
+                    raise TransferError(f"{exc}; cleanup failed for {tmp_dir}: {cleanup_exc}") from exc
             raise
     return results
 
