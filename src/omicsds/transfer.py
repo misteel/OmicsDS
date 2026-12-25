@@ -43,13 +43,41 @@ def sha256_file(path: str | os.PathLike[str], chunk: int = 4 * 1024 * 1024) -> s
 
 
 def _copy_one_file(src: Path, dst: Path, verify: bool) -> tuple[int, str]:
+    """Copy once while hashing the source stream, then (optionally) read back dst to verify.
+
+    Compared with copy2 + separate source hash + destination hash, this avoids a second
+    full read of the slow source disk. The destination is still read back from disk when
+    verify=True so a write/disk corruption is caught by a real SHA-256 comparison.
+    """
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(long_path(src), long_path(dst))
-    size = os.path.getsize(long_path(dst))
-    src_hash = sha256_file(src)
+    h = hashlib.sha256()
+    size = 0
+    chunk = 4 * 1024 * 1024
+    with open(long_path(src), "rb", buffering=0) as fin, open(long_path(dst), "wb", buffering=0) as fout:
+        while True:
+            buf = fin.read(chunk)
+            if not buf:
+                break
+            view = memoryview(buf)
+            h.update(view)
+            written = 0
+            while written < len(buf):
+                n = fout.write(view[written:])
+                if not n:
+                    raise TransferError(f"short write while copying: {src} -> {dst}")
+                written += n
+            size += len(buf)
+    try:
+        shutil.copystat(long_path(src), long_path(dst))
+    except OSError:
+        # Metadata preservation must not hide a successful, hashable data copy.
+        pass
+    src_hash = h.hexdigest()
     if verify:
-        dst_hash = sha256_file(dst)
-        if dst_hash != src_hash:
+        actual_size = os.path.getsize(long_path(dst))
+        if actual_size != size:
+            raise TransferError(f"size mismatch after copy: {src} -> {dst} ({actual_size} != {size})")
+        if sha256_file(dst) != src_hash:
             raise TransferError(f"checksum mismatch after copy: {src} -> {dst}")
     return size, src_hash
 
