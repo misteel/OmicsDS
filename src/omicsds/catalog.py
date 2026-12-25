@@ -174,6 +174,7 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "species": _str_or_blank(doc.get("species")),
         "tags": [str(t) for t in _as_list(doc.get("tags"))],
         "study": study if isinstance(study, dict) else {},
+        "versions": [v for v in (doc.get("versions") or []) if isinstance(v, dict)] if isinstance(doc.get("versions"), list) else [],
         "paper_short": format_paper_short(study),
         "source_urls": [str(u) for u in _as_list(doc.get("source_urls"))],
         "local_state": _compute_local_state(components, doc.get("local_state")),
