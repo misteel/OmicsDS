@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .migrate import MIGRATION_BUNDLE_ID, OWN, PUBLIC
+from .migrate import LEGACY, MIGRATION_BUNDLE_ID, OWN, PUBLIC, REF
 from .util import dump_yaml, load_yaml, long_path, now_iso, read_json
 
 COMPONENT_FIELDS = [
@@ -135,7 +135,7 @@ def apply_migration(
     plan_path: str | os.PathLike[str],
     library_root: str | os.PathLike[str],
     dataset_ids: list[str],
-    metadata_path: str | os.PathLike[str],
+    metadata_path: str | os.PathLike[str] | None = None,
     *,
     verify: bool = True,
 ) -> list[dict[str, Any]]:
@@ -143,10 +143,12 @@ def apply_migration(
     plan = read_json(Path(plan_path), default=None)
     if not isinstance(plan, dict) or plan.get("schema") != "omics-migration-plan/v1":
         raise TransferError(f"not a migration plan: {plan_path}")
-    meta_doc = load_yaml(Path(metadata_path)) or {}
-    metadata = meta_doc.get("datasets") if isinstance(meta_doc, dict) else None
-    if not isinstance(metadata, dict):
-        raise TransferError("metadata file must contain a 'datasets' mapping")
+    metadata: dict = {}
+    if metadata_path:
+        meta_doc = load_yaml(Path(metadata_path)) or {}
+        metadata = meta_doc.get("datasets") if isinstance(meta_doc, dict) else None
+        if not isinstance(metadata, dict):
+            raise TransferError("metadata file must contain a 'datasets' mapping")
     lib = Path(library_root)
     if not (lib / ".omics-library" / "library.yaml").exists():
         raise TransferError(f"target is not a library: {lib}")
@@ -162,87 +164,131 @@ def apply_migration(
         if entry.get("review_required"):
             raise TransferError(f"dataset {dataset_id} requires review before copy: {'; '.join(entry.get('flags', []))}")
         zone = entry.get("zone")
-        if zone not in (PUBLIC, OWN):
-            raise TransferError(f"dataset {dataset_id}: zone '{zone}' is not supported by the MVP dataset importer yet")
-        meta = metadata.get(dataset_id)
-        if not isinstance(meta, dict):
-            raise TransferError(f"metadata missing for dataset {dataset_id} in {metadata_path}")
+        if zone not in (PUBLIC, OWN, REF, LEGACY):
+            raise TransferError(f"dataset {dataset_id}: unsupported zone '{zone}'")
         final_dir = lib / zone / dataset_id
         if final_dir.exists():
-            raise TransferError(f"target dataset already exists, refusing to overwrite: {final_dir}")
+            raise TransferError(f"target already exists, refusing to overwrite: {final_dir}")
         tmp_dir = lib / "staging" / f"migrate-{dataset_id}-{uuid.uuid4().hex[:8]}"
         tmp_dir.mkdir(parents=True, exist_ok=False)
         try:
-            bundle_id = MIGRATION_BUNDLE_ID
-            bundle_files = tmp_dir / "bundles" / bundle_id / "files"
             records: list[dict] = []
-            for pi in entry.get("paths", []):
-                if not pi.get("exists"):
-                    raise TransferError(f"source path missing: {pi.get('source_rel')}")
-                src = source_root / pi["source_rel"]
-                prefix = f"{zone}/{dataset_id}/"
-                if not str(pi.get("target_rel", "")).startswith(prefix):
-                    raise TransferError(f"unexpected target path in plan: {pi.get('target_rel')}")
-                rel_inside = pi["target_rel"][len(prefix):]
-                dst = tmp_dir / rel_inside
-                # The plan puts the source tree under bundles/<bundle>/files/<source_rel>.
-                expected = bundle_files / pi["source_rel"]
-                if dst != expected:
-                    raise TransferError(f"plan target mapping mismatch for {dataset_id}: {rel_inside}")
-                _copy_source(src, dst, PurePosixPath(pi["source_rel"].replace("\\", "/")), records, verify)
-            records.sort(key=lambda r: r["path"])
-            total_bytes = sum(r["size_bytes"] for r in records)
-            if not records:
-                raise TransferError(f"no files copied for dataset {dataset_id}")
+            bundle_id = None
+            if zone in (PUBLIC, OWN):
+                meta = metadata.get(dataset_id)
+                if not isinstance(meta, dict):
+                    raise TransferError(f"metadata missing for dataset {dataset_id} in {metadata_path}")
+                bundle_id = MIGRATION_BUNDLE_ID
+                bundle_files = tmp_dir / "bundles" / bundle_id / "files"
+                for pi in entry.get("paths", []):
+                    if not pi.get("exists"):
+                        raise TransferError(f"source path missing: {pi.get('source_rel')}")
+                    src = source_root / pi["source_rel"]
+                    prefix = f"{zone}/{dataset_id}/"
+                    if not str(pi.get("target_rel", "")).startswith(prefix):
+                        raise TransferError(f"unexpected target path in plan: {pi.get('target_rel')}")
+                    rel_inside = pi["target_rel"][len(prefix):]
+                    dst = tmp_dir / rel_inside
+                    expected = bundle_files / pi["source_rel"]
+                    if dst != expected:
+                        raise TransferError(f"plan target mapping mismatch for {dataset_id}: {rel_inside}")
+                    _copy_source(src, dst, PurePosixPath(pi["source_rel"].replace("\\", "/")), records, verify)
+                records.sort(key=lambda r: r["path"])
+                total_bytes = sum(r["size_bytes"] for r in records)
+                if not records:
+                    raise TransferError(f"no files copied for dataset {dataset_id}")
 
-            bundle_dir = tmp_dir / "bundles" / bundle_id
-            dump_yaml(bundle_dir / "bundle.yaml", {
-                "schema": "omics-bundle/v1",
-                "id": bundle_id,
-                "dataset_id": dataset_id,
-                "acquired_at": now_iso(),
-                "source": "migration",
-                "source_root": str(source_root),
-                "note": "Migrated from old library; relative source paths preserved under files/.",
-                "files_count": len(records),
-                "size_bytes": total_bytes,
-            })
-            with open(bundle_dir / "manifest.tsv", "w", encoding="utf-8", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=["path", "size_bytes", "sha256"], delimiter="\t", lineterminator="\n")
-                w.writeheader()
-                w.writerows(records)
+                bundle_dir = tmp_dir / "bundles" / bundle_id
+                dump_yaml(bundle_dir / "bundle.yaml", {
+                    "schema": "omics-bundle/v1",
+                    "id": bundle_id,
+                    "dataset_id": dataset_id,
+                    "acquired_at": now_iso(),
+                    "source": "migration",
+                    "source_root": str(source_root),
+                    "note": "Migrated from old library; relative source paths preserved under files/.",
+                    "files_count": len(records),
+                    "size_bytes": total_bytes,
+                })
+                _write_manifest(bundle_dir / "manifest.tsv", records)
 
-            raw_components = meta.get("components") or []
-            if not isinstance(raw_components, list) or not raw_components:
-                raise TransferError(f"metadata for {dataset_id} must include a non-empty components list")
-            components = []
-            for c in raw_components:
-                if not isinstance(c, dict):
-                    raise TransferError(f"component metadata for {dataset_id} is not a mapping")
-                cc = {k: c.get(k, "") for k in COMPONENT_FIELDS}
-                if cc["local_status"] not in VALID_COMPONENT_STATUS:
-                    raise TransferError(f"invalid local_status in {dataset_id}: {cc['local_status']!r}")
-                components.append(cc)
-            with open(tmp_dir / "components.tsv", "w", encoding="utf-8", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=COMPONENT_FIELDS, delimiter="\t", lineterminator="\n")
-                w.writeheader()
-                w.writerows(components)
+                raw_components = meta.get("components") or []
+                if not isinstance(raw_components, list) or not raw_components:
+                    raise TransferError(f"metadata for {dataset_id} must include a non-empty components list")
+                components = []
+                for c in raw_components:
+                    if not isinstance(c, dict):
+                        raise TransferError(f"component metadata for {dataset_id} is not a mapping")
+                    cc = {k: c.get(k, "") for k in COMPONENT_FIELDS}
+                    if cc["local_status"] not in VALID_COMPONENT_STATUS:
+                        raise TransferError(f"invalid local_status in {dataset_id}: {cc['local_status']!r}")
+                    components.append(cc)
+                with open(tmp_dir / "components.tsv", "w", encoding="utf-8", newline="") as fh:
+                    w = csv.DictWriter(fh, fieldnames=COMPONENT_FIELDS, delimiter="\t", lineterminator="\n")
+                    w.writeheader()
+                    w.writerows(components)
 
-            dataset = {k: v for k, v in meta.items() if k != "components"}
-            dataset["schema"] = "omics-dataset/v1"
-            dataset["id"] = dataset_id
-            dataset["origin"] = "public" if zone == PUBLIC else "own"
-            dataset.setdefault("last_checked", now_iso()[:10])
-            dataset["updated_at"] = now_iso()
-            dataset["local_state"] = _local_state(components)
-            dataset["size_gib"] = round(total_bytes / 1024**3, 4)
-            dump_yaml(tmp_dir / "dataset.yaml", dataset)
-            (tmp_dir / "README.md").write_text(render_dataset_readme(dataset, components, []), encoding="utf-8", newline="\n")
-
+                dataset = {k: v for k, v in meta.items() if k != "components"}
+                dataset["schema"] = "omics-dataset/v1"
+                dataset["id"] = dataset_id
+                dataset["origin"] = "public" if zone == PUBLIC else "own"
+                dataset.setdefault("last_checked", now_iso()[:10])
+                dataset["updated_at"] = now_iso()
+                dataset["local_state"] = _local_state(components)
+                dataset["size_gib"] = round(total_bytes / 1024**3, 4)
+                dump_yaml(tmp_dir / "dataset.yaml", dataset)
+                (tmp_dir / "README.md").write_text(render_dataset_readme(dataset, components, []), encoding="utf-8", newline="\n")
+            else:
+                # Shared references and legacy archives: copy into original/, keep a manifest relative to the archive root.
+                for pi in entry.get("paths", []):
+                    if not pi.get("exists"):
+                        raise TransferError(f"source path missing: {pi.get('source_rel')}")
+                    src = source_root / pi["source_rel"]
+                    prefix = f"{zone}/{dataset_id}/"
+                    if not str(pi.get("target_rel", "")).startswith(prefix):
+                        raise TransferError(f"unexpected target path in plan: {pi.get('target_rel')}")
+                    rel_inside = pi["target_rel"][len(prefix):]
+                    dst = tmp_dir / rel_inside
+                    expected = tmp_dir / "original" / pi["source_rel"]
+                    if dst != expected:
+                        raise TransferError(f"plan target mapping mismatch for {dataset_id}: {rel_inside}")
+                    manifest_rel = PurePosixPath("original") / PurePosixPath(pi["source_rel"].replace("\\", "/"))
+                    _copy_source(src, dst, manifest_rel, records, verify)
+                records.sort(key=lambda r: r["path"])
+                total_bytes = sum(r["size_bytes"] for r in records)
+                if not records:
+                    raise TransferError(f"no files copied for dataset {dataset_id}")
+                _write_manifest(tmp_dir / "manifest.tsv", records)
+                meta = metadata.get(dataset_id) if isinstance(metadata, dict) else None
+                if not isinstance(meta, dict):
+                    meta = {}
+                title = meta.get("title") or entry.get("title") or dataset_id
+                if zone == REF:
+                    dump_yaml(tmp_dir / "reference.yaml", {
+                        "schema": "omics-reference/v1",
+                        "id": dataset_id,
+                        "title": title,
+                        "kind": meta.get("kind", "shared_reference"),
+                        "source": "migration",
+                        "created_at": now_iso(),
+                        "files_count": len(records),
+                        "size_bytes": total_bytes,
+                        "note": "Migrated shared reference/annotation. Original relative paths are under original/.",
+                    })
+                    (tmp_dir / "README.md").write_text(
+                        f"# {dataset_id} — {title}\n\n共享参考/注释归档。原始相对路径保留在 `original/` 下；逐文件清单与校验见 `manifest.tsv`。\n",
+                        encoding="utf-8", newline="\n",
+                    )
+                else:
+                    (tmp_dir / "README.md").write_text(
+                        f"# {dataset_id} — {title}\n\n旧盘中非交付型的分析与衍生文件，只读 legacy 归档。保留原始相对路径于 `original/` 下；不进入新规范的可复用资产推荐。逐文件清单见 `manifest.tsv`。\n",
+                        encoding="utf-8", newline="\n",
+                    )
             final_dir.parent.mkdir(parents=True, exist_ok=True)
             os.replace(long_path(tmp_dir), long_path(final_dir))
             results.append({
                 "dataset_id": dataset_id,
+                "kind": "dataset" if zone in (PUBLIC, OWN) else ("reference" if zone == REF else "legacy"),
                 "library": str(lib),
                 "relative_path": f"{zone}/{dataset_id}",
                 "files": len(records),
@@ -257,13 +303,47 @@ def apply_migration(
     return results
 
 
+def _write_manifest(path: Path, records: list[dict]) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["path", "size_bytes", "sha256"], delimiter="\t", lineterminator="\n")
+        w.writeheader()
+        w.writerows(records)
+
+
+def _check_manifest(manifest: Path, base_dir: Path, label: str, issues: list[str], full_hash: bool) -> tuple[int, int]:
+    files_checked = 0
+    bytes_checked = 0
+    with open(manifest, "r", encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            rel = row.get("path", "")
+            p = base_dir / Path(*rel.split("/"))
+            if not os.path.exists(long_path(p)):
+                issues.append(f"{label}: missing file {rel}")
+                continue
+            try:
+                size = os.path.getsize(long_path(p))
+            except OSError as exc:
+                issues.append(f"{label}: cannot stat {rel}: {exc}")
+                continue
+            files_checked += 1
+            bytes_checked += size
+            if str(size) != str(row.get("size_bytes", "")):
+                issues.append(f"{label}: size mismatch {rel} ({size} != {row.get('size_bytes')})")
+            if full_hash and sha256_file(p) != row.get("sha256"):
+                issues.append(f"{label}: sha256 mismatch {rel}")
+    return files_checked, bytes_checked
+
+
 def verify_library(library_root: str | os.PathLike[str], *, full_hash: bool = False) -> dict[str, Any]:
-    """Check dataset folders and bundle manifests. With full_hash=False only existence/size are checked."""
+    """Check dataset bundles, references and legacy archives. With full_hash=False only existence/size are checked."""
     root = Path(library_root)
     issues: list[str] = []
     files_checked = 0
     bytes_checked = 0
     bundles_checked = 0
+    references_checked = 0
+    legacy_checked = 0
+    derived_checked = 0
     for origin in ("public", "own"):
         base = root / "datasets" / origin
         if not base.exists():
@@ -281,22 +361,39 @@ def verify_library(library_root: str | os.PathLike[str], *, full_hash: bool = Fa
                     issues.append(f"{ds_dir.name}/{bdir.name}: missing manifest.tsv")
                     continue
                 bundles_checked += 1
-                with open(manifest, "r", encoding="utf-8-sig", newline="") as fh:
-                    for row in csv.DictReader(fh, delimiter="\t"):
-                        rel = row.get("path", "")
-                        p = bdir / "files" / Path(*rel.split("/"))
-                        if not os.path.exists(long_path(p)):
-                            issues.append(f"{ds_dir.name}/{bdir.name}: missing file {rel}")
-                            continue
-                        try:
-                            size = os.path.getsize(long_path(p))
-                        except OSError as exc:
-                            issues.append(f"{ds_dir.name}/{bdir.name}: cannot stat {rel}: {exc}")
-                            continue
-                        files_checked += 1
-                        bytes_checked += size
-                        if str(size) != str(row.get("size_bytes", "")):
-                            issues.append(f"{ds_dir.name}/{bdir.name}: size mismatch {rel} ({size} != {row.get('size_bytes')})")
-                        if full_hash and sha256_file(p) != row.get("sha256"):
-                            issues.append(f"{ds_dir.name}/{bdir.name}: sha256 mismatch {rel}")
-    return {"library": str(root), "ok": not issues, "bundles_checked": bundles_checked, "files_checked": files_checked, "bytes_checked": bytes_checked, "issues": issues}
+                fc, bc = _check_manifest(manifest, bdir / "files", f"{ds_dir.name}/{bdir.name}", issues, full_hash)
+                files_checked += fc
+                bytes_checked += bc
+    for sub, counter_name in (("references", "references"), ("legacy", "legacy")):
+        base = root / sub
+        if not base.exists():
+            continue
+        for d in sorted([p for p in base.iterdir() if p.is_dir()]):
+            manifest = d / "manifest.tsv"
+            if not manifest.exists():
+                continue
+            if sub == "references":
+                references_checked += 1
+            else:
+                legacy_checked += 1
+            fc, bc = _check_manifest(manifest, d, f"{sub}/{d.name}", issues, full_hash)
+            files_checked += fc
+            bytes_checked += bc
+    derived_base = root / "derived"
+    if derived_base.exists():
+        for d in sorted([p for p in derived_base.iterdir() if p.is_dir()]):
+            manifest = d / "manifest.tsv"
+            if not manifest.exists():
+                continue
+            derived_checked += 1
+            fc, bc = _check_manifest(manifest, d / "files", f"derived/{d.name}", issues, full_hash)
+            files_checked += fc
+            bytes_checked += bc
+    return {
+        "library": str(root), "ok": not issues,
+        "bundles_checked": bundles_checked,
+        "references_checked": references_checked,
+        "legacy_checked": legacy_checked,
+        "derived_checked": derived_checked,
+        "files_checked": files_checked, "bytes_checked": bytes_checked, "issues": issues,
+    }
