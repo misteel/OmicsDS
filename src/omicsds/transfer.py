@@ -9,6 +9,7 @@ then atomically moves the dataset folder into place. Source is only read.
 from __future__ import annotations
 
 import csv
+import fnmatch
 import hashlib
 import os
 import shutil
@@ -53,23 +54,73 @@ def _copy_one_file(src: Path, dst: Path, verify: bool) -> tuple[int, str]:
     return size, src_hash
 
 
-def _copy_source(src: Path, dst: Path, manifest_rel: PurePosixPath, records: list[dict], verify: bool) -> None:
+def _norm_rel(value: str | os.PathLike[str]) -> str:
+    """Normalise a library-relative path or review glob to forward-slash form."""
+    return str(value).replace("\\", "/").strip("/")
+
+
+def _matches_exclude(rel: str, pattern: str) -> bool:
+    """Match a source-relative path against a review decision's exclude glob.
+
+    A trailing '/**' prunes the whole directory (and matches the directory itself);
+    other patterns use shell-style globbing (including '*' for chunk suffixes).
+    """
+    rel_n = _norm_rel(rel)
+    pat_n = _norm_rel(pattern)
+    if pat_n.endswith("/**"):
+        prefix = pat_n[:-3].rstrip("/")
+        return rel_n == prefix or rel_n.startswith(prefix + "/")
+    return fnmatch.fnmatchcase(rel_n, pat_n)
+
+
+def _copy_source(
+    src: Path,
+    dst: Path,
+    manifest_rel: PurePosixPath,
+    records: list[dict],
+    verify: bool,
+    *,
+    rel_to_source: PurePosixPath | None = None,
+    excluded=None,
+    skipped: list[dict] | None = None,
+) -> None:
+    scan_rel = rel_to_source if rel_to_source is not None else manifest_rel
     if os.path.isdir(long_path(src)) and not os.path.islink(long_path(src)):
+        if excluded is not None and excluded(scan_rel.as_posix()):
+            if skipped is not None:
+                skipped.append({"path": scan_rel.as_posix(), "kind": "directory"})
+            return
         Path(long_path(dst)).mkdir(parents=True, exist_ok=True)
         with os.scandir(long_path(src)) as it:
             entries = sorted(list(it), key=lambda e: e.name)
         for e in entries:
             child_rel = manifest_rel / e.name
+            child_scan_rel = scan_rel / e.name
             if e.is_symlink():
                 raise TransferError(f"symlink is not supported in migration: {e.path}")
             if e.is_dir(follow_symlinks=False):
-                _copy_source(Path(e.path), dst / e.name, child_rel, records, verify)
+                _copy_source(Path(e.path), dst / e.name, child_rel, records, verify,
+                             rel_to_source=child_scan_rel, excluded=excluded, skipped=skipped)
             elif e.is_file(follow_symlinks=False):
+                if excluded is not None and excluded(child_scan_rel.as_posix()):
+                    if skipped is not None:
+                        skipped.append({
+                            "path": child_scan_rel.as_posix(), "kind": "file",
+                            "size_bytes": os.path.getsize(long_path(Path(e.path))),
+                        })
+                    continue
                 size, digest = _copy_one_file(Path(e.path), dst / e.name, verify)
                 records.append({"path": child_rel.as_posix(), "size_bytes": size, "sha256": digest})
             else:
                 raise TransferError(f"unsupported filesystem entry: {e.path}")
     elif os.path.isfile(long_path(src)) and not os.path.islink(long_path(src)):
+        if excluded is not None and excluded(scan_rel.as_posix()):
+            if skipped is not None:
+                skipped.append({
+                    "path": scan_rel.as_posix(), "kind": "file",
+                    "size_bytes": os.path.getsize(long_path(src)),
+                })
+            return
         dst.parent.mkdir(parents=True, exist_ok=True)
         size, digest = _copy_one_file(src, dst, verify)
         records.append({"path": manifest_rel.as_posix(), "size_bytes": size, "sha256": digest})
@@ -138,8 +189,14 @@ def apply_migration(
     metadata_path: str | os.PathLike[str] | None = None,
     *,
     verify: bool = True,
+    decisions_path: str | os.PathLike[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Apply selected (non-flagged) dataset entries from a plan. Refuses to overwrite existing datasets."""
+    """Apply selected dataset entries from a plan. Refuses to overwrite existing datasets.
+
+    Reviewed entries require a decision file. Only decisions marked verified/high may be
+    applied; copy_with_exclusions additionally prunes the listed source-relative globs.
+    Provisional (partial/unverified) exclusions are refused under the strict gate.
+    """
     plan = read_json(Path(plan_path), default=None)
     if not isinstance(plan, dict) or plan.get("schema") != "omics-migration-plan/v1":
         raise TransferError(f"not a migration plan: {plan_path}")
@@ -149,20 +206,140 @@ def apply_migration(
         metadata = meta_doc.get("datasets") if isinstance(meta_doc, dict) else None
         if not isinstance(metadata, dict):
             raise TransferError("metadata file must contain a 'datasets' mapping")
+    decisions_doc: dict = {}
+    decisions: dict = {}
+    if decisions_path:
+        loaded = read_json(Path(decisions_path), default=None)
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("decisions"), dict):
+            raise TransferError(f"not a migration review decisions file: {decisions_path}")
+        if loaded.get("schema") and loaded.get("schema") != "omics-migration-review/v1":
+            raise TransferError(f"unsupported review decisions schema: {loaded.get('schema')}")
+        decisions_doc = loaded
+        decisions = loaded["decisions"]
     lib = Path(library_root)
     if not (lib / ".omics-library" / "library.yaml").exists():
         raise TransferError(f"target is not a library: {lib}")
     source_root = Path(plan["source_root"])
     entries = {e["dataset_id"]: e for e in plan.get("entries", [])}
+    merge_groups = decisions_doc.get("merge_groups") or []
     results: list[dict[str, Any]] = []
     for dataset_id in dataset_ids:
         entry = entries.get(dataset_id)
+        merge_group: dict[str, Any] | None = None
+        if entry is None:
+            for group in merge_groups:
+                if group.get("merged_dataset_id") != dataset_id:
+                    continue
+                members = [str(m) for m in (group.get("members") or [])]
+                if not members:
+                    raise TransferError(f"merge group for {dataset_id} has no members")
+                member_entries = []
+                for mid in members:
+                    me = entries.get(mid)
+                    if not isinstance(me, dict):
+                        raise TransferError(f"merge group {dataset_id}: member {mid} not found in plan")
+                    if me.get("action") != "copy":
+                        raise TransferError(f"merge group {dataset_id}: member {mid} is not a copy action")
+                    member_entries.append(me)
+                zones = {str(me.get("zone")) for me in member_entries}
+                if len(zones) != 1 or next(iter(zones)) not in (PUBLIC, OWN):
+                    raise TransferError(f"merge group {dataset_id}: members must share datasets/public or datasets/own zone")
+                zone_m = next(iter(zones))
+                merged_paths: list[dict[str, Any]] = []
+                for me in member_entries:
+                    for pi in me.get("paths", []):
+                        if not pi.get("exists"):
+                            raise TransferError(f"merge group {dataset_id}: source path missing {pi.get('source_rel')}")
+                        mp = dict(pi)
+                        mp["target_rel"] = f"{zone_m}/{dataset_id}/bundles/{MIGRATION_BUNDLE_ID}/files/{pi['source_rel']}"
+                        merged_paths.append(mp)
+                total_bytes_m = sum(int(me.get("size_bytes") or 0) for me in member_entries)
+                entry = {
+                    "dataset_id": dataset_id,
+                    "title": group.get("title") or member_entries[0].get("title") or dataset_id,
+                    "category": member_entries[0].get("category", ""),
+                    "zone": zone_m,
+                    "action": "copy",
+                    "size_bytes": total_bytes_m,
+                    "size_gib": round(total_bytes_m / 1024**3, 3),
+                    "paths": merged_paths,
+                    "flags": [f"合并版本组：{', '.join(members)}"],
+                    "review_required": True,
+                    "merged_from": members,
+                }
+                merge_group = group
+                break
+        elif merge_groups:
+            for group in merge_groups:
+                if dataset_id in [str(m) for m in (group.get("members") or [])]:
+                    raise TransferError(
+                        f"dataset {dataset_id} belongs to merge group {group.get('merged_dataset_id')}; "
+                        f"apply the canonical merged dataset instead"
+                    )
         if not entry:
             raise TransferError(f"dataset not found in plan: {dataset_id}")
         if entry.get("action") != "copy":
             raise TransferError(f"dataset {dataset_id} is marked action={entry.get('action')}, refusing to apply")
-        if entry.get("review_required"):
-            raise TransferError(f"dataset {dataset_id} requires review before copy: {'; '.join(entry.get('flags', []))}")
+        decision = decisions.get(dataset_id)
+        decision_info: dict[str, Any] | None = None
+        excluded_patterns: list[str] = []
+        if merge_group is not None:
+            # The merge group carries its gate on the reviewed member(s) with recommendation=merge_versions.
+            decision = None
+            for mid in [str(m) for m in (merge_group.get("members") or [])]:
+                md = decisions.get(mid)
+                if isinstance(md, dict) and md.get("recommendation") == "merge_versions":
+                    decision = md
+                    break
+            recommendation = str((decision or {}).get("recommendation", ""))
+            verification = str((decision or {}).get("verification_status", "")).lower()
+            confidence = str((decision or {}).get("confidence", "")).lower()
+            if decision is None:
+                raise TransferError(f"merge group {dataset_id}: no member decision with recommendation=merge_versions")
+            if verification != "verified" or confidence != "high":
+                raise TransferError(
+                    f"merge group {dataset_id}: strict review gate refuses merge_versions with "
+                    f"verification_status={verification or 'unknown'}, confidence={confidence or 'unknown'}"
+                )
+            decision_info = {
+                "recommendation": "merge_versions",
+                "verification_status": verification,
+                "confidence": confidence,
+                "review_generated_at": decisions_doc.get("generated_at", ""),
+                "exclude_paths": [],
+                "merged_from_dataset_ids": [str(m) for m in (merge_group.get("members") or [])],
+            }
+        elif entry.get("review_required"):
+            if not isinstance(decision, dict):
+                raise TransferError(
+                    f"dataset {dataset_id} requires review before copy: {'; '.join(entry.get('flags', []))}; "
+                    f"no matching decision in {decisions_path or '(no --decisions file supplied)'}"
+                )
+            recommendation = str(decision.get("recommendation", ""))
+            verification = str(decision.get("verification_status", "")).lower()
+            confidence = str(decision.get("confidence", "")).lower()
+            if recommendation not in {"copy_all", "copy_with_exclusions"}:
+                raise TransferError(
+                    f"dataset {dataset_id}: decision recommendation={recommendation!r} cannot be applied directly "
+                    "(merge_versions / skip / needs_user need a separate path)"
+                )
+            if verification != "verified" or confidence != "high":
+                raise TransferError(
+                    f"dataset {dataset_id}: strict review gate refuses {recommendation} with "
+                    f"verification_status={verification or 'unknown'}, confidence={confidence or 'unknown'}; "
+                    "resolve the review to verified/high or keep the files without exclusions"
+                )
+            if recommendation == "copy_with_exclusions":
+                excluded_patterns = [_norm_rel(p) for p in (decision.get("exclude_paths") or []) if str(p).strip()]
+                if not excluded_patterns:
+                    raise TransferError(f"dataset {dataset_id}: copy_with_exclusions requires non-empty exclude_paths")
+            decision_info = {
+                "recommendation": recommendation,
+                "verification_status": verification,
+                "confidence": confidence,
+                "review_generated_at": decisions_doc.get("generated_at", ""),
+                "exclude_paths": excluded_patterns,
+            }
         zone = entry.get("zone")
         if zone not in (PUBLIC, OWN, REF, LEGACY):
             raise TransferError(f"dataset {dataset_id}: unsupported zone '{zone}'")
@@ -173,6 +350,15 @@ def apply_migration(
         tmp_dir.mkdir(parents=True, exist_ok=False)
         try:
             records: list[dict] = []
+            skipped: list[dict] = []
+            hits: dict[str, list[str]] = {p: [] for p in excluded_patterns}
+
+            def matcher(rel: str) -> bool:
+                matched = [p for p in excluded_patterns if _matches_exclude(rel, p)]
+                for p in matched:
+                    hits[p].append(rel)
+                return bool(matched)
+
             bundle_id = None
             if zone in (PUBLIC, OWN):
                 meta = metadata.get(dataset_id)
@@ -192,11 +378,21 @@ def apply_migration(
                     expected = bundle_files / pi["source_rel"]
                     if dst != expected:
                         raise TransferError(f"plan target mapping mismatch for {dataset_id}: {rel_inside}")
-                    _copy_source(src, dst, PurePosixPath(pi["source_rel"].replace("\\", "/")), records, verify)
+                    _copy_source(
+                        src, dst, PurePosixPath(pi["source_rel"].replace("\\", "/")), records, verify,
+                        rel_to_source=PurePosixPath(_norm_rel(pi["source_rel"])),
+                        excluded=matcher if excluded_patterns else None, skipped=skipped,
+                    )
                 records.sort(key=lambda r: r["path"])
                 total_bytes = sum(r["size_bytes"] for r in records)
                 if not records:
                     raise TransferError(f"no files copied for dataset {dataset_id}")
+                if excluded_patterns:
+                    unmatched = [p for p in excluded_patterns if not hits[p]]
+                    if unmatched:
+                        raise TransferError(
+                            f"dataset {dataset_id}: exclude patterns matched no source files: {'; '.join(unmatched)}"
+                        )
 
                 bundle_dir = tmp_dir / "bundles" / bundle_id
                 dump_yaml(bundle_dir / "bundle.yaml", {
@@ -209,6 +405,7 @@ def apply_migration(
                     "note": "Migrated from old library; relative source paths preserved under files/.",
                     "files_count": len(records),
                     "size_bytes": total_bytes,
+                    **({"merged_from": entry["merged_from"]} if entry.get("merged_from") else {}),
                 })
                 _write_manifest(bundle_dir / "manifest.tsv", records)
 
@@ -236,6 +433,16 @@ def apply_migration(
                 dataset["updated_at"] = now_iso()
                 dataset["local_state"] = _local_state(components)
                 dataset["size_gib"] = round(total_bytes / 1024**3, 4)
+                if decision_info:
+                    dataset["migration_decision"] = decision_info
+                if merge_group is not None:
+                    dataset.setdefault("versions", merge_group.get("versions") or [])
+                    dataset["merged_from_dataset_ids"] = list(entry.get("merged_from") or [])
+                    aliases = list(dataset.get("aliases") or [])
+                    for mid in dataset["merged_from_dataset_ids"]:
+                        if mid not in aliases:
+                            aliases.append(mid)
+                    dataset["aliases"] = aliases
                 dump_yaml(tmp_dir / "dataset.yaml", dataset)
                 (tmp_dir / "README.md").write_text(render_dataset_readme(dataset, components, []), encoding="utf-8", newline="\n")
             else:
@@ -253,18 +460,28 @@ def apply_migration(
                     if dst != expected:
                         raise TransferError(f"plan target mapping mismatch for {dataset_id}: {rel_inside}")
                     manifest_rel = PurePosixPath("original") / PurePosixPath(pi["source_rel"].replace("\\", "/"))
-                    _copy_source(src, dst, manifest_rel, records, verify)
+                    _copy_source(
+                        src, dst, manifest_rel, records, verify,
+                        rel_to_source=PurePosixPath(_norm_rel(pi["source_rel"])),
+                        excluded=matcher if excluded_patterns else None, skipped=skipped,
+                    )
                 records.sort(key=lambda r: r["path"])
                 total_bytes = sum(r["size_bytes"] for r in records)
                 if not records:
                     raise TransferError(f"no files copied for dataset {dataset_id}")
+                if excluded_patterns:
+                    unmatched = [p for p in excluded_patterns if not hits[p]]
+                    if unmatched:
+                        raise TransferError(
+                            f"dataset {dataset_id}: exclude patterns matched no source files: {'; '.join(unmatched)}"
+                        )
                 _write_manifest(tmp_dir / "manifest.tsv", records)
                 meta = metadata.get(dataset_id) if isinstance(metadata, dict) else None
                 if not isinstance(meta, dict):
                     meta = {}
                 title = meta.get("title") or entry.get("title") or dataset_id
                 if zone == REF:
-                    dump_yaml(tmp_dir / "reference.yaml", {
+                    ref_doc = {
                         "schema": "omics-reference/v1",
                         "id": dataset_id,
                         "title": title,
@@ -274,7 +491,10 @@ def apply_migration(
                         "files_count": len(records),
                         "size_bytes": total_bytes,
                         "note": "Migrated shared reference/annotation. Original relative paths are under original/.",
-                    })
+                    }
+                    if decision_info:
+                        ref_doc["migration_decision"] = decision_info
+                    dump_yaml(tmp_dir / "reference.yaml", ref_doc)
                     (tmp_dir / "README.md").write_text(
                         f"# {dataset_id} — {title}\n\n共享参考/注释归档。原始相对路径保留在 `original/` 下；逐文件清单与校验见 `manifest.tsv`。\n",
                         encoding="utf-8", newline="\n",
@@ -295,6 +515,10 @@ def apply_migration(
                 "bytes": total_bytes,
                 "sha256_verified": bool(verify),
                 "bundle_id": bundle_id,
+                "excluded_patterns": excluded_patterns,
+                "excluded_entries": len(skipped),
+                "excluded_bytes_known": sum(int(s.get("size_bytes", 0)) for s in skipped),
+                **({"merged_from": entry["merged_from"]} if entry.get("merged_from") else {}),
             })
         except Exception:
             if tmp_dir.exists():
