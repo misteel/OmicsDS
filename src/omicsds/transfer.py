@@ -49,7 +49,9 @@ def _copy_one_file(src: Path, dst: Path, verify: bool) -> tuple[int, str]:
     full read of the slow source disk. The destination is still read back from disk when
     verify=True so a write/disk corruption is caught by a real SHA-256 comparison.
     """
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    # Use the extended-length prefix here too: Path.mkdir() on an already existing
+    # very deep staging directory would otherwise raise WinError 206 before open().
+    Path(long_path(dst.parent)).mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     size = 0
     chunk = 4 * 1024 * 1024
