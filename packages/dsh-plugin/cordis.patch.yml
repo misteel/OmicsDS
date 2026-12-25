@@ -1,0 +1,4 @@
+- insert:
+    - id: omicsds
+      name: omicsds-dsh-plugin
+      config: {}

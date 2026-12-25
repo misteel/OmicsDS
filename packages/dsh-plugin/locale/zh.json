@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "组学数据",
+    "description": "搜索、筛选和查看本地组学数据集；支持多库在线/离线提示与新建/登记库。",
+    "detail": "docs/DETAIL.md"
+  }
+}

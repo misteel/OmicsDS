@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Omics data">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1f6f78"/>
+  <ellipse cx="27" cy="18" rx="15" ry="6" fill="#f4f8f7"/>
+  <path d="M12 18v12c0 3.3 6.7 6 15 6s15-2.7 15-6V18" fill="none" stroke="#f4f8f7" stroke-width="3.5"/>
+  <path d="M12 30v12c0 3.3 6.7 6 15 6 2.3 0 4.4-.2 6.4-.5" fill="none" stroke="#f4f8f7" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="43" cy="43" r="9" fill="none" stroke="#ffd166" stroke-width="4"/>
+  <path d="M49.5 49.5 57 57" stroke="#ffd166" stroke-width="4.5" stroke-linecap="round"/>
+</svg>
