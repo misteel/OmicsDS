@@ -42,7 +42,7 @@ def _num(value: Any) -> float | str:
     if value is None or value == "":
         return ""
     try:
-        return round(float(value), 3)
+        return round(float(value), 4)
     except (TypeError, ValueError):
         return ""
 
