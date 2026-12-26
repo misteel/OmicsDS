@@ -1,6 +1,6 @@
 {
   "name": "omicsds-dsh-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "DSH 原生风格的本地组学数据浏览插件：短简介、可用内容、版本、可复用资产、检索筛选与库管理。",

@@ -103,19 +103,58 @@ window.__ModuleLoader__.load({
       return parts.filter(Boolean).join(' ').toLowerCase();
     }
 
-    function firstSentence(raw) {
+    // Display-only cleanup for legacy free text. The complete original stays in
+    // `summary` / `purpose` / `notes` and is always available in the expanded view.
+    function withoutParentheticals(raw) {
+      let s = compact(raw);
+      let prev;
+      do {
+        prev = s;
+        s = s.replace(/（[^（）]*）/g, '').replace(/\([^()]*\)/g, '');
+      } while (s !== prev);
+      return s
+        .replace(/[ \t\u3000]+/g, ' ')
+        .replace(/\s*([，。；：、])\s*/g, '$1')
+        .trim();
+    }
+
+    // Prefer the short descriptive head of a summary. Counts, file inventories,
+    // hashes and other audit details usually live in parentheses or later clauses.
+    function autoBrief(raw) {
       const s = compact(raw);
       if (!s) return '';
-      const end = s.indexOf('。');
-      let first = end >= 0 ? s.slice(0, end + 1) : s;
-      if (first.length > 150) first = first.slice(0, 148).trimEnd() + '…';
-      return first;
+      const cleaned = withoutParentheticals(s);
+      if (!cleaned) return '';
+      const first = cleaned.split('。')[0].trim();
+      const colon = first.indexOf('：');
+      const rawHead = (colon >= 0 ? first.slice(0, colon) : first).trim();
+      // Drop a trailing local-status clause even when it appears before the first comma.
+      const head = rawHead.replace(/[；;]\s*(?:本地|当前|已下载|尚未|未下载|未解压|核验|校验|全部|其中).*$/, '').trim();
+      const rest = colon >= 0 ? first.slice(colon + 1).trim() : '';
+      if (head.length >= 16 && head.length <= 76) return head;
+      if (head.length < 16 && rest) {
+        const tail = rest.split(/[，,；;。]/)[0].trim();
+        const combined = `${head}：${tail}`;
+        if (combined.length <= 96) return combined;
+      }
+      if (head.length > 76) {
+        const clause = head.split(/[，,；;]/)[0].trim();
+        if (clause.length >= 16 && clause.length <= 90) return clause;
+      }
+      // A trailing “；本地…” / “；未…” is status evidence, not part of the intro.
+      const lead = first.split(/[；;]/)[0].trim();
+      if (lead.length >= 16 && lead.length < first.length && lead.length <= 96) return lead;
+      if (cleaned.length <= 100) return cleaned;
+      const cut = Math.min(cleaned.length, 90);
+      const at = Math.max(...['，', '、', '；', '：', ',', ';', ':'].map((ch) => cleaned.lastIndexOf(ch, cut)));
+      if (at >= 24) return cleaned.slice(0, at).trim();
+      return `${cleaned.slice(0, 88).trimEnd()}…`;
     }
 
     function introOf(d) {
       const full = compact(d.summary);
       const explicit = compact(d.summary_short);
-      const brief = explicit || firstSentence(full);
+      const brief = explicit || autoBrief(full);
       return { brief, full, hasFull: !!full && full !== brief };
     }
 
@@ -133,12 +172,24 @@ window.__ModuleLoader__.load({
     }
 
     function shortPurpose(c) {
-      if (compact(c.purpose_short)) return compact(c.purpose_short);
-      const p = compact(c.purpose);
-      if (!p) return '';
+      const explicit = compact(c.purpose_short);
+      if (explicit) return explicit;
+      const s = withoutParentheticals(c.purpose);
+      if (!s) return '';
+      // Prefer the task clause (“…，用于查看/分析…”), not the file inventory before it.
       // ASCII commas inside numbers (e.g. "1,136,218 个细胞") are not clause breaks.
-      const m = p.match(/^(.{1,72}?)(?:，|；|。|;|,(?!\d)|$)/);
-      return (m ? m[1] : p).replace(/[，；。;]$/, '');
+      const action = s.match(/[，,；;]\s*(?:可)?(?:用于|用来|供)(.{4,})/);
+      if (action) {
+        const phrase = action[1].split(/[。；;]/)[0].trim().replace(/^(?:用于|用来|供)?/, '').trim();
+        if (phrase.length >= 4 && phrase.length <= 52) return phrase;
+      }
+      let clause = s.split(/[。；;]|,(?!\d)|，(?!\d)/)[0].trim();
+      if (clause.length > 52) clause = clause.replace(/^.*?(?:提供|收录)的/, '').trim();
+      if (clause.length > 52) {
+        const at = Math.max(...['、', '和', '及'].map((ch) => clause.lastIndexOf(ch, 52)));
+        clause = at >= 20 ? clause.slice(0, at) : clause.slice(0, 50);
+      }
+      return clause.replace(/[，,、和及\s]+$/g, '').trim();
     }
 
     function readinessOf(d) {
@@ -546,7 +597,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function DatasetList({ datasets, libraries, duplicates, readyCount, needsCount, query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen, onOpen }) {
+    function DatasetList({ datasets, libraries, duplicates, needsCount, query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen, onOpen }) {
       const tokens = tokensOf(query);
       const advancedKeys = ['origin', 'assay', 'species', 'tag'];
       const activeFilters = advancedKeys.filter((k) => filters[k]).map((k) => [k, k === 'origin' ? (ORIGIN_LABEL[filters[k]] || filters[k]) : filters[k]]);
@@ -554,12 +605,13 @@ window.__ModuleLoader__.load({
       const speciesOptions = Array.from(new Set(datasets.map((d) => compact(d.species)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
       const tagOptions = Array.from(new Set(datasets.flatMap((d) => d.tags || []).map(compact).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
       const rows = datasets.filter((d) => {
-        if (filters.library && d.library_id !== filters.library) return false;
+        if (libraries.length > 1 && filters.library && d.library_id !== filters.library) return false;
         if (filters.origin && d.origin !== filters.origin) return false;
         if (filters.assay && compact(d.assay) !== filters.assay) return false;
         if (filters.species && compact(d.species) !== filters.species) return false;
         if (filters.tag && !(d.tags || []).includes(filters.tag)) return false;
-        if (quick === 'ready' && readinessOf(d).key !== 'ready') return false;
+        if (quick === 'raw' && !(d.components || []).some((c) => c.type === 'raw' && c.local_status === 'downloaded')) return false;
+        if (quick === 'versions' && (d.versions || []).length < 2) return false;
         if (quick === 'needs' && !missingInfo(d).length) return false;
         if (quick === 'assets' && !(d.derived_assets || []).length) return false;
         if (tokens.length && !tokens.every((t) => haystack(d).includes(t))) return false;
@@ -579,23 +631,26 @@ window.__ModuleLoader__.load({
         if (r === 0) r = compact(a.title || a.dataset_id).localeCompare(compact(b.title || b.dataset_id), 'zh-CN');
         return r * sort.dir;
       });
-      const anyFilter = !!query || quick !== 'all' || !!filters.library || activeFilters.length > 0;
+      const anyFilter = !!query || quick !== 'all' || !!(filters.library && libraries.length > 1) || activeFilters.length > 0;
       const clearAll = () => {
         setQuery('');
         setQuick('all');
         setFilters({ library: '', origin: '', assay: '', species: '', tag: '' });
       };
+      const withRaw = datasets.filter((d) => (d.components || []).some((c) => c.type === 'raw' && c.local_status === 'downloaded')).length;
+      const multiVersion = datasets.filter((d) => (d.versions || []).length >= 2).length;
+      const withAssets = datasets.filter((d) => (d.derived_assets || []).length).length;
       const quickItems = [
         ['all', '全部', datasets.length],
-        ['ready', '内容可用', readyCount],
+        ['raw', '含原始数据', withRaw],
         ['needs', '资料待补', needsCount],
-      ];
-      const withAssets = datasets.filter((d) => (d.derived_assets || []).length).length;
-      if (withAssets) quickItems.push(['assets', '有可复用资产', withAssets]);
+        ['versions', '多版本', multiVersion],
+        ['assets', '有可复用资产', withAssets],
+      ].filter(([key, , count]) => key === 'all' || count > 0);
 
       return h('div', { className: 'od-view' },
         h('div', { className: 'od-toolbar' },
-          libraries.length ? h('div', { className: 'od-libstrip', role: 'group', 'aria-label': '按库筛选' },
+          libraries.length > 1 ? h('div', { className: 'od-libstrip', role: 'group', 'aria-label': '按库筛选' },
             libraries.map((l) => h('button', {
               key: l.id, type: 'button', title: l.path,
               className: `od-chip${filters.library === l.id ? ' od-chip-on' : ''}${l.online ? '' : ' od-chip-off'}`,
@@ -618,6 +673,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'od-quickchips', role: 'group', 'aria-label': '快速筛选' },
               quickItems.map(([key, label, count]) => h('button', {
                 key, type: 'button', 'aria-pressed': quick === key,
+                title: key === 'raw' ? '本地已下载至少一项原始数据' : key === 'versions' ? '存在多版本记录' : undefined,
                 className: `od-quickchip${quick === key ? ' od-quickchip-on' : ''}`,
                 onClick: () => setQuick(key),
               }, label, h('span', { className: 'od-quickcount' }, count))),
@@ -713,6 +769,7 @@ window.__ModuleLoader__.load({
       const [selectedKey, setSelectedKey] = React.useState(null);
       const [dialog, setDialog] = React.useState(null);
       const [form, setForm] = React.useState({ path: '', name: '', role: 'other', setDefault: false });
+      const [confirming, setConfirming] = React.useState(false);
       const [dialogError, setDialogError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [toast, setToast] = React.useState(null);
@@ -747,20 +804,23 @@ window.__ModuleLoader__.load({
       const libraries = cat.libraries || [];
       const assets = cat.assets || [];
       const selected = React.useMemo(() => datasets.find((d) => `${d.library_id}::${d.dataset_id}` === selectedKey) || null, [datasets, selectedKey]);
-      const readyCount = React.useMemo(() => datasets.filter((d) => readinessOf(d).key === 'ready').length, [datasets]);
       const needsCount = React.useMemo(() => datasets.filter((d) => missingInfo(d).length > 0).length, [datasets]);
       const totalSize = datasets.reduce((n, d) => n + (Number(d.size_gib) || 0), 0);
       const onlineCount = libraries.filter((l) => l.online).length;
       const offline = libraries.filter((l) => !l.online);
       const dupCount = (cat.duplicates || []).length;
-      const hud = (!state.catalog && state.loading)
-        ? '正在读取本地目录…'
-        : libraries.length
-        ? `${onlineCount}/${libraries.length} 个库在线 · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`
-        : '尚未登记本地库';
+      let hud;
+      if (!state.catalog && state.loading) hud = '正在读取本地目录…';
+      else if (libraries.length === 1) {
+        const only = libraries[0];
+        hud = `${only.name} · ${only.online ? '在线' : '离线'} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
+      } else if (libraries.length > 1) {
+        hud = `${onlineCount}/${libraries.length} 个库在线 · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
+      } else hud = '尚未登记本地库';
 
       const openDialog = (mode) => {
         setDialogError('');
+        setConfirming(false);
         setForm({ path: '', name: '', role: 'other', setDefault: false });
         setDialog(mode);
       };
@@ -772,10 +832,8 @@ window.__ModuleLoader__.load({
         const name = form.name.trim();
         if (!path) { setDialogError('请填写库根目录'); return; }
         if (dialog === 'create' && !name) { setDialogError('请填写库名称'); return; }
-        if (dialog === 'create') {
-          const ok = window.confirm(`将创建空库「${name}」：\n${path}\n\n只初始化目录、库标记、README 和空 INDEX.xlsx，不搬数据。继续？`);
-          if (!ok) return;
-        }
+        // Creating is confirmed inside the same native-style dialog, not in a browser popup.
+        if (dialog === 'create' && !confirming) { setDialogError(''); setConfirming(true); return; }
         setBusy(true);
         setDialogError('');
         try {
@@ -824,27 +882,44 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')));
       }
 
+      const confirmingCreate = dialog === 'create' && confirming;
       const dialogs = dialog ? h('div', {
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget && !busy) setDialog(null); },
       }, h('form', {
         className: 'od-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
-      },
+        },
         h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, dialog === 'create' ? '新建库' : '登记已有库'),
+          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : '登记已有库')),
           h('button', { type: 'button', className: 'od-closebtn', onClick: () => setDialog(null), disabled: busy, 'aria-label': '关闭' }, '×'),
         ),
-        h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记磁盘上已有的 omicsds 库，不移动或修改其中的数据文件。'),
-        h('label', { className: 'od-field' },
-          h('span', null, dialog === 'create' ? '库根目录' : '已有库根目录'),
-          h('input', {
-            className: 'od-input od-full', value: form.path,
-            placeholder: dialog === 'create' ? '例如 X:\\OmicsStore' : '包含 .omics-library 的库根目录',
-            onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true,
-          }),
-          h('span', { className: 'od-hint' }, dialog === 'create' ? '建议选择一个空目录或尚不存在的位置。' : '路径需指向已存在的 omicsds 库。'),
-        ),
-        dialog === 'create' ? h(React.Fragment, null,
+        confirmingCreate
+          ? h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '请核对空库的位置和名称。创建后只初始化目录结构和索引，不复制数据。'),
+              h('div', { className: 'od-confirm' },
+                h('dl', { className: 'od-facts od-facts-comp' },
+                  h(Fact, { label: '库名称' }, form.name.trim()),
+                  h(Fact, { label: '库角色' }, form.role === 'main' ? '主库' : '其他库'),
+                  h(Fact, { label: '设为默认库' }, form.setDefault ? '是' : '否'),
+                ),
+                h('div', null,
+                  h('div', { className: 'od-label' }, '库根目录'),
+                  h('code', { className: 'od-code od-confirm-path' }, form.path.trim()),
+                ),
+              ),
+            )
+          : h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记磁盘上已有的 omicsds 库，不移动或修改其中的数据文件。'),
+              h('label', { className: 'od-field' },
+                h('span', null, dialog === 'create' ? '库根目录' : '已有库根目录'),
+                h('input', {
+                  className: 'od-input od-full', value: form.path,
+                  placeholder: dialog === 'create' ? '例如 X:\\OmicsStore' : '包含 .omics-library 的库根目录',
+                  onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true,
+                }),
+                h('span', { className: 'od-hint' }, dialog === 'create' ? '建议选择一个空目录或尚不存在的位置。' : '路径需指向已存在的 omicsds 库。'),
+              ),
+              dialog === 'create' ? h(React.Fragment, null,
           h('label', { className: 'od-field' },
             h('span', null, '库名称'),
             h('input', {
@@ -860,15 +935,21 @@ window.__ModuleLoader__.load({
             ),
             h('span', { className: 'od-hint' }, '主库用于默认检索与后续登记；仍可同时登记其他库。'),
           ),
-        ) : null,
-        h('label', { className: 'od-check' },
-          h('input', { type: 'checkbox', checked: form.setDefault, onChange: (e) => setForm((f) => ({ ...f, setDefault: e.target.checked })) }),
-          '设为默认库',
-        ),
+              ) : null,
+              h('label', { className: 'od-check' },
+                h('input', { type: 'checkbox', checked: form.setDefault, onChange: (e) => setForm((f) => ({ ...f, setDefault: e.target.checked })) }),
+                '设为默认库',
+              ),
+            ),
         dialogError ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, dialogError) : null,
         h('div', { className: 'od-modal-actions' },
-          h('button', { type: 'button', className: 'od-btn', onClick: () => setDialog(null), disabled: busy }, '取消'),
-          h('button', { type: 'submit', className: 'od-btn od-btn-primary', disabled: busy }, busy ? '处理中…' : (dialog === 'create' ? '创建空库' : '登记库')),
+          h('button', {
+            type: 'button', className: 'od-btn', disabled: busy,
+            onClick: () => { if (confirmingCreate) { setDialogError(''); setConfirming(false); } else setDialog(null); },
+          }, confirmingCreate ? '返回修改' : '取消'),
+          h('button', {
+            type: 'submit', className: 'od-btn od-btn-primary', disabled: busy, autoFocus: confirmingCreate,
+          }, busy ? '处理中…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库'))),
         ),
       )) : null;
 
@@ -900,7 +981,7 @@ window.__ModuleLoader__.load({
               ) : null,
               tab === 'datasets' && (datasets.length || libraries.length) ? (
                 datasets.length ? h(DatasetList, {
-                  datasets, libraries, duplicates: cat.duplicates || [], readyCount, needsCount,
+                  datasets, libraries, duplicates: cat.duplicates || [], needsCount,
                   query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen,
                   onOpen: setSelectedKey,
                 }) : h('div', { className: 'od-empty' },
@@ -1113,6 +1194,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-hint { font-size: 11.5px; line-height: 1.45; color: var(--dsw-alias-label-secondary); }
 .od-check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dsw-alias-label-primary); cursor: pointer; width: fit-content; }
 .od-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
+.od-confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+.od-confirm .od-facts-comp { margin: 0; padding: 0; border-top: 0; row-gap: 4px; }
+.od-confirm-path { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
 .od-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 @media (max-width: 880px) {
   .od-head { padding: 14px 18px 10px; align-items: flex-start; }
