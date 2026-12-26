@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .assets import add_derived_asset
 from .catalog import refresh_catalog, resolve_dataset, search_datasets
+from .edit import DatasetEditError, update_dataset_metadata
 from .library import LibraryError, create_library, register_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
@@ -172,6 +173,30 @@ def _cmd_show(args: argparse.Namespace) -> int:
         print(f"⚠ 该标识在 {len(matches)} 个位置匹配到多条记录（可能跨库重复），全部列出：")
     for d in matches:
         _print_dataset_card(d)
+    return 0
+
+
+def _cmd_edit(args: argparse.Namespace) -> int:
+    changes = {}
+    for attr, key in (
+        ("title", "title"), ("data_type", "data_type"), ("assay", "assay"),
+        ("species", "species"), ("tags", "tags"), ("summary_short", "summary_short"),
+        ("summary", "summary"),
+    ):
+        value = getattr(args, attr, None)
+        if value is not None:
+            changes[key] = value
+    if not changes:
+        raise DatasetEditError("没有提供要修改的字段")
+    result = update_dataset_metadata(args.library, args.dataset, changes)
+    cat = refresh_catalog(args.home)
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"已更新数据集：{result['dataset_id']}")
+        print(f"  更新字段：{', '.join(result['updated_fields'])}")
+        print(f"  更新时间：{result['updated_at']}")
+    _warn(cat.get("warnings", []))
     return 0
 
 
@@ -351,6 +376,19 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("dataset", help="数据集 ID 或别名")
     sh.add_argument("--json", action="store_true")
     sh.set_defaults(func=_cmd_show)
+
+    ed = sub.add_parser("edit", help="编辑数据集的展示与检索元数据（不修改文件、来源或论文引文）")
+    ed.add_argument("dataset", help="数据集 ID")
+    ed.add_argument("--library", required=True, help="数据集所在库根目录")
+    ed.add_argument("--title", default=None, help="数据集名称（必填，不能为空）")
+    ed.add_argument("--data-type", default=None, help="显示用数据类型大类，可填新类型")
+    ed.add_argument("--assay", default=None, help="技术实验方法/平台；传空字符串清空")
+    ed.add_argument("--species", default=None, help="物种，多个用分号分隔；传空字符串清空")
+    ed.add_argument("--tags", default=None, help="逗号分隔标签；传空字符串清空")
+    ed.add_argument("--summary-short", default=None, help="简短简介；传空字符串清空并回落自动提炼")
+    ed.add_argument("--summary", default=None, help="完整说明；传空字符串清空")
+    ed.add_argument("--json", action="store_true")
+    ed.set_defaults(func=_cmd_edit)
 
     rf = sub.add_parser("refresh", help="刷新本地目录缓存并重新生成在线库的 INDEX.xlsx")
     rf.add_argument("--json", action="store_true")

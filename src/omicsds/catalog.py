@@ -172,6 +172,7 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "source_type": _str_or_blank(doc.get("source_type")),
         "accession": _str_or_blank(accession),
         "external_ids": [str(x) for x in external_ids],
+        "data_type": _str_or_blank(doc.get("data_type")),
         "assay": _str_or_blank(doc.get("assay")),
         "species": _str_or_blank(doc.get("species")),
         "tags": [str(t) for t in _as_list(doc.get("tags"))],
@@ -410,7 +411,7 @@ def search_datasets(catalog: dict[str, Any], query: str = "", *, library: str | 
         if q:
             fields = [
                 d.get("dataset_id"), d.get("title"), " ".join(d.get("aliases", [])), d.get("summary"), d.get("summary_short"), d.get("source"),
-                d.get("accession"), d.get("assay"), d.get("species"), " ".join(d.get("tags", [])), d.get("paper_short"), d.get("source_type"),
+                d.get("accession"), d.get("data_type"), d.get("assay"), d.get("species"), " ".join(d.get("tags", [])), d.get("paper_short"), d.get("source_type"),
             ]
             for s in d.get("study", {}).values():
                 if isinstance(s, (str, int, float)):

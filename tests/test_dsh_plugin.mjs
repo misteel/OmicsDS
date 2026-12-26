@@ -1,5 +1,35 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import * as plugin from '../packages/dsh-plugin/index.js';
+
+async function invokeJson(route, method, payload) {
+  return new Promise((resolve, reject) => {
+    const req = new EventEmitter();
+    req.method = method;
+    req.destroy = () => {};
+    let status = 0;
+    const res = {
+      writableEnded: false,
+      writeHead(code) { status = code; },
+      end(body) {
+        res.writableEnded = true;
+        try {
+          resolve({ status, payload: JSON.parse(body) });
+        } catch (err) {
+          reject(err);
+        }
+      },
+    };
+    route.handler(req, res).catch(reject);
+    queueMicrotask(() => {
+      req.emit('data', Buffer.from(JSON.stringify(payload ?? {})));
+      req.emit('end');
+    });
+  });
+}
 
 // DSH 0.4 loads named exports; a default-only wrapper would drop `inject` and
 // the Host would read webServer before it is available.
@@ -27,6 +57,10 @@ plugin.apply(ctx, {});
 const expected = [
   'exact /omicsds/api/health',
   'exact /omicsds/api/catalog',
+  'exact /omicsds/api/catalog/poll',
+  'exact /omicsds/api/catalog/refresh',
+  'exact /omicsds/api/dataset/update',
+  'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
   'exact /omicsds/api/library/register',
 ];
@@ -41,3 +75,97 @@ assert.equal(routes.size, 0);
 
 assert.throws(() => plugin.apply({ effect(fn) { fn(); } }, {}), /webServer service is unavailable/);
 console.log(`omicsds DSH host smoke ok: ${expected.length} routes`);
+
+// Hot-path GET /catalog must serve the on-disk snapshot without invoking a scan.
+const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-host-smoke-'));
+try {
+  const snapshot = {
+    schema: 'omics-catalog/v1', libraries: [], datasets: [{ dataset_id: 'SYNTHETIC-DEMO' }],
+    assets: [], duplicates: [], warnings: [],
+  };
+  fs.writeFileSync(path.join(tempHome, 'catalog.json'), JSON.stringify(snapshot), 'utf8');
+  const cacheRoutes = [];
+  const openedFolders = [];
+  const desktopFiles = {
+    canOpen() { return true; },
+    async open(request) { openedFolders.push(request.path); return { opened: true }; },
+  };
+  plugin.apply({
+    webServer: { register(route) { cacheRoutes.push(route); return () => {}; } },
+    effect(effect) { return effect(); },
+    get(name) { return name === 'desktopFiles' ? desktopFiles : undefined; },
+  }, { home: tempHome });
+  const getCatalog = cacheRoutes.find((route) => route.path === '/omicsds/api/catalog');
+  let status = 0;
+  let payload;
+  await getCatalog.handler({ method: 'GET' }, {
+    writableEnded: false,
+    writeHead(code) { status = code; },
+    end(body) { payload = JSON.parse(body); },
+  });
+  assert.equal(status, 200);
+  assert.equal(payload.cached, true);
+  assert.equal(payload.datasets[0].dataset_id, 'SYNTHETIC-DEMO');
+  assert.equal(typeof payload.revision, 'string');
+  const pollCatalog = cacheRoutes.find((route) => route.path === '/omicsds/api/catalog/poll');
+  let pollStatus = 0;
+  let pollPayload;
+  await pollCatalog.handler({ method: 'GET' }, {
+    writableEnded: false,
+    writeHead(code) { pollStatus = code; },
+    end(body) { pollPayload = JSON.parse(body); },
+  });
+  assert.equal(pollStatus, 200);
+  assert.equal(pollPayload.changed, false);
+  assert.equal(pollPayload.revision, payload.revision);
+  // A CLI/Skill refresh rewrites catalog.json. The next lightweight poll must
+  // expose a different revision so the Client fetches the new snapshot.
+  snapshot.datasets.push({ dataset_id: 'SYNTHETIC-DEMO-2' });
+  fs.writeFileSync(path.join(tempHome, 'catalog.json'), JSON.stringify(snapshot), 'utf8');
+  const pollAfterExternalRefresh = await new Promise((resolve) => {
+    pollCatalog.handler({ method: 'GET' }, {
+      writableEnded: false,
+      writeHead(code) { pollStatus = code; },
+      end(body) { resolve({ status: pollStatus, payload: JSON.parse(body) }); },
+    });
+  });
+  assert.equal(pollAfterExternalRefresh.status, 200);
+  assert.equal(pollAfterExternalRefresh.payload.changed, false);
+  assert.notEqual(pollAfterExternalRefresh.payload.revision, payload.revision);
+
+  // Opening is restricted to folders inside an online registered library.
+  const libraryDir = path.join(tempHome, 'library');
+  const datasetDir = path.join(libraryDir, 'datasets', 'public', 'SYNTHETIC-DEMO');
+  const bundleDir = path.join(datasetDir, 'bundles', 'bundle-1');
+  fs.mkdirSync(path.join(libraryDir, '.omics-library'), { recursive: true });
+  fs.mkdirSync(bundleDir, { recursive: true });
+  fs.writeFileSync(path.join(libraryDir, '.omics-library', 'library.yaml'), 'name: Synthetic\n', 'utf8');
+  snapshot.libraries = [{ id: 'LIB-SYNTH', name: 'Synthetic', path: libraryDir, online: true }];
+  snapshot.datasets = [{
+    dataset_id: 'SYNTHETIC-DEMO', library_id: 'LIB-SYNTH',
+    relative_path: path.join('datasets', 'public', 'SYNTHETIC-DEMO'),
+    components: [{ bundle_id: 'bundle-1', local_status: 'downloaded' }],
+  }];
+  fs.writeFileSync(path.join(tempHome, 'catalog.json'), JSON.stringify(snapshot), 'utf8');
+  const openRoute = cacheRoutes.find((route) => route.path === '/omicsds/api/open-folder');
+  const openedDataset = await invokeJson(openRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO',
+  });
+  assert.equal(openedDataset.status, 200);
+  assert.equal(openedDataset.payload.opened, true);
+  assert.equal(openedFolders.at(-1), fs.realpathSync(datasetDir));
+  const openedBundle = await invokeJson(openRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', bundle_id: 'bundle-1',
+  });
+  assert.equal(openedBundle.status, 200);
+  assert.equal(openedFolders.at(-1), fs.realpathSync(bundleDir));
+  const rejectedBundle = await invokeJson(openRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', bundle_id: '../outside',
+  });
+  assert.equal(rejectedBundle.status, 400);
+  assert.match(rejectedBundle.payload.error, /组件/);
+  assert.equal(openedFolders.length, 2);
+} finally {
+  fs.rmSync(tempHome, { recursive: true, force: true });
+}
+console.log('omicsds DSH host cache smoke ok');

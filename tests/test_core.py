@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from omicsds.assets import add_derived_asset
 from omicsds.catalog import refresh_catalog, resolve_dataset, search_datasets
+from omicsds.edit import DatasetEditError, update_dataset_metadata
 from omicsds.library import LibraryError, create_library, register_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
@@ -17,7 +18,7 @@ from omicsds.transfer import TransferError, _copy_one_file, apply_migration, ver
 from omicsds.util import dump_yaml, load_yaml, long_path, remove_tree
 
 
-def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, aliases=None, accession: str = "", components=None, summary_short: str = ""):
+def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, aliases=None, accession: str = "", components=None, summary_short: str = "", data_type: str = ""):
     base = lib_root / "datasets" / origin / dataset_id
     base.mkdir(parents=True, exist_ok=True)
     doc = {
@@ -36,6 +37,8 @@ def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, ali
     }
     if summary_short:
         doc["summary_short"] = summary_short
+    if data_type:
+        doc["data_type"] = data_type
     dump_yaml(base / "dataset.yaml", doc)
     fd = None
     fields = ["component_id", "name", "type", "purpose", "purpose_short", "scope", "local_status", "bundle_id", "local_size_gib", "source_url", "notes"]
@@ -133,7 +136,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
     def test_catalog_search_show_asset_and_excel(self):
         create_library(self.lib, "Main", home=self.home)
         add_dataset(self.lib, "public", "GSE900001", title="Demo single-cell atlas", aliases=["demo-atlas"], accession="GSE900001",
-                    summary_short="Demo atlas for method development.",
+                    summary_short="Demo atlas for method development.", data_type="单细胞转录组",
                     components=[
                         {"component_id": "raw_fastq", "name": "Raw FASTQ", "type": "raw", "purpose": "Re-align and re-quantify", "local_status": "not_downloaded"},
                         {"component_id": "counts", "name": "Author counts matrix", "type": "author_processed", "purpose": "Downstream expression analysis", "purpose_short": "表达矩阵", "local_status": "downloaded", "bundle_id": "b-001", "local_size_gib": 0.12},
@@ -149,6 +152,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(ds["local_state"], "partial")
         self.assertEqual(len(ds["components"]), 3)
         self.assertEqual(ds["summary_short"], "Demo atlas for method development.")
+        self.assertEqual(ds["data_type"], "单细胞转录组")
         self.assertEqual(ds["components"][1]["purpose_short"], "表达矩阵")
         self.assertEqual(len(search_datasets(cat, "表达矩阵")), 1)
         self.assertIn("doi:10.1000/demo", ds["paper_short"])
@@ -164,6 +168,54 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(wb["Components"].max_row, 5)
         self.assertEqual(wb["Derived_Assets"].max_row, 2)
         wb.close()
+
+    def test_edit_dataset_metadata_and_new_data_type(self):
+        create_library(self.lib, "Demo", home=self.home)
+        add_dataset(self.lib, "public", "GSE900001", title="Original agent title", accession="GSE900001", components=[])
+        meta_path = self.lib / "datasets" / "public" / "GSE900001" / "dataset.yaml"
+        original = load_yaml(meta_path) or {}
+        original["provenance_note"] = "keep-me"
+        dump_yaml(meta_path, original)
+
+        result = update_dataset_metadata(self.lib, "GSE900001", {
+            "title": "Researcher title",
+            "data_type": "空间代谢组",
+            "assay": "MALDI mass spectrometry imaging",
+            "species": "Homo sapiens; Mus musculus",
+            "tags": "single-cell, 图谱，图谱；review",
+            "summary_short": "",
+            "summary": "第一行说明\n第二行说明",
+        })
+        self.assertEqual(result["dataset_id"], "GSE900001")
+        saved = load_yaml(meta_path) or {}
+        self.assertEqual(saved["title"], "Researcher title")
+        self.assertEqual(saved["data_type"], "空间代谢组")
+        self.assertEqual(saved["tags"], ["single-cell", "图谱", "review"])
+        self.assertNotIn("summary_short", saved)
+        self.assertEqual(saved["summary"], "第一行说明\n第二行说明")
+        self.assertEqual(saved["provenance_note"], "keep-me")
+        self.assertEqual(saved["accession"], "GSE900001")
+        self.assertTrue(saved.get("updated_at"))
+
+        cat = refresh_catalog(self.home)
+        ds = next(d for d in cat["datasets"] if d["dataset_id"] == "GSE900001")
+        self.assertEqual(ds["data_type"], "空间代谢组")
+        self.assertEqual(ds["tags"], ["single-cell", "图谱", "review"])
+        self.assertEqual(len(search_datasets(cat, "空间代谢组")), 1)
+        self.assertEqual(len(search_datasets(cat, "图谱")), 1)
+
+        with self.assertRaises(DatasetEditError):
+            update_dataset_metadata(self.lib, "GSE900001", {"id": "changed"})
+        with self.assertRaises(DatasetEditError):
+            update_dataset_metadata(self.lib, "GSE900001", {"title": "   "})
+        with self.assertRaises(DatasetEditError):
+            update_dataset_metadata(self.lib, "../outside", {"title": "Bad"})
+        self.assertEqual((load_yaml(meta_path) or {}).get("title"), "Researcher title")
+
+        update_dataset_metadata(self.lib, "GSE900001", {"tags": "", "data_type": "新类型"})
+        saved = load_yaml(meta_path) or {}
+        self.assertNotIn("tags", saved)
+        self.assertEqual(saved["data_type"], "新类型")
 
     def test_offline_cached_catalog_and_duplicate_warning(self):
         create_library(self.lib, "Main", home=self.home)

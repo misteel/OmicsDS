@@ -106,31 +106,138 @@ function readJsonBody(req) {
   });
 }
 
+function isWithinPath(root, candidate) {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function resolveOpenFolder(catalog, body) {
+  const libraryId = String(body?.library_id || '').trim();
+  const datasetId = String(body?.dataset_id || '').trim();
+  const bundleId = String(body?.bundle_id || '').trim();
+  if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
+  if (!catalog) throw new Error('目录缓存不可用，请先刷新');
+  const lib = (catalog.libraries || []).find((item) => item.id === libraryId);
+  if (!lib) throw new Error('找不到数据集所属库，请先刷新目录');
+  if (!lib.online) throw new Error('库当前离线，无法打开文件夹');
+  const dataset = (catalog.datasets || []).find((item) => item.library_id === libraryId && item.dataset_id === datasetId);
+  if (!dataset) throw new Error('找不到该数据集，请先刷新目录');
+  if (!dataset.relative_path) throw new Error('该数据集缺少登记路径');
+
+  let libraryRoot;
+  try {
+    libraryRoot = fs.realpathSync(String(lib.path || ''));
+  } catch {
+    throw new Error('库路径当前不可用');
+  }
+  let target = path.resolve(libraryRoot, String(dataset.relative_path));
+  if (!isWithinPath(libraryRoot, target)) throw new Error('数据集登记路径不在库目录内');
+  if (bundleId) {
+    const component = (dataset.components || []).find((item) => item.bundle_id === bundleId
+      && (item.local_status === 'downloaded' || item.local_status === 'partial'));
+    if (!component) throw new Error('该组件没有可打开的本地文件夹');
+    target = path.join(target, 'bundles', bundleId);
+  }
+
+  let resolved;
+  try {
+    resolved = fs.realpathSync(target);
+  } catch {
+    throw new Error(bundleId ? '组件文件夹不存在或尚未下载' : '数据集文件夹不存在');
+  }
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error('目标路径当前不可访问');
+  }
+  if (!stat.isDirectory()) throw new Error('目标不是文件夹');
+  if (!isWithinPath(libraryRoot, resolved)) throw new Error('目标路径不在库目录内');
+  return resolved;
+}
+
 export function apply(ctx, config = {}) {
   const home = resolveHome(config);
   const getCli = () => resolveCli(config);
+  let refreshPromise = null;
+  const catalogPath = path.join(home, 'catalog.json');
+  const registryPath = path.join(home, 'registry.yaml');
 
-  async function refreshState() {
-    const cli = getCli();
-    let warning = null;
-    if (cli) {
-      try {
-        await callCli(cli, ['refresh', '--json'], home);
-      } catch (err) {
-        warning = `无法刷新目录：${err.message}`;
-      }
-    } else {
-      warning = '未找到 omicsds CLI；仅显示本地缓存（如有）。';
+  function fileSignature(filePath) {
+    try {
+      const stat = fs.statSync(filePath);
+      return `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return '0:0';
     }
+  }
+
+  function libraryAvailable(lib) {
+    try {
+      return fs.existsSync(path.join(String(lib.path || ''), '.omics-library', 'library.yaml'));
+    } catch {
+      return false;
+    }
+  }
+
+  function revisionFor(catalog) {
+    const libraries = (catalog.libraries || [])
+      .map((lib) => `${lib.id}:${libraryAvailable(lib) ? 'up' : 'down'}`)
+      .join(',');
+    return `${fileSignature(catalogPath)}|${fileSignature(registryPath)}|${libraries}`;
+  }
+
+  function catalogNeedsRefresh(catalog) {
+    try {
+      const catalogMtime = fs.statSync(catalogPath).mtimeMs;
+      const registryMtime = fs.statSync(registryPath).mtimeMs;
+      if (registryMtime > catalogMtime) return true;
+    } catch {
+      // A missing registry with a cached catalog has no new registration to pick up.
+    }
+    return (catalog.libraries || []).some((lib) => Boolean(lib.online) !== libraryAvailable(lib));
+  }
+
+  function cachedState() {
     const cached = readCache(home);
-    if (!cached) {
-      return { ok: false, error: warning || '未找到目录缓存；请先安装并运行 omicsds CLI，或检查库路径配置。' };
-    }
+    if (!cached) return null;
+    const cli = getCli();
     return {
       ...cached,
       ok: true,
-      cli: { found: !!cli, path: cli || '', home, warning },
+      cached: true,
+      revision: revisionFor(cached),
+      cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
+  }
+
+  async function refreshState() {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      const cli = getCli();
+      let warning = null;
+      if (cli) {
+        try {
+          await callCli(cli, ['refresh', '--json'], home);
+        } catch (err) {
+          warning = `无法刷新目录：${err.message}`;
+        }
+      } else {
+        warning = '未找到 omicsds CLI；仅显示本地缓存（如有）。';
+      }
+      const cached = readCache(home);
+      if (!cached) {
+        return { ok: false, error: warning || '未找到目录缓存；请先安装并运行 omicsds CLI，或检查库路径配置。' };
+      }
+      return {
+        ...cached,
+        ok: true,
+        cached: false,
+        revision: revisionFor(cached),
+        cli: { found: !!cli, path: cli || '', home, warning },
+      };
+    })().finally(() => { refreshPromise = null; });
+    return refreshPromise;
   }
 
   function collect(webServer) {
@@ -169,8 +276,94 @@ export function apply(ctx, config = {}) {
     });
 
     route('GET', `${API}/catalog`, async (_req, res) => {
+      // Hot path: return the last local snapshot immediately. Only an explicit
+      // refresh or a write runs the scanning CLI and INDEX regeneration.
+      const state = cachedState() || await refreshState();
+      sendJson(res, state.ok ? 200 : 503, state);
+    });
+
+    route('POST', `${API}/catalog/refresh`, async (_req, res) => {
       const state = await refreshState();
       sendJson(res, state.ok ? 200 : 503, state);
+    });
+
+    route('GET', `${API}/catalog/poll`, async (_req, res) => {
+      const cached = readCache(home);
+      if (!cached) {
+        const state = await refreshState();
+        sendJson(res, state.ok ? 200 : 503, { ...state, changed: state.ok });
+        return;
+      }
+      // Disk insertion/removal or a new registration changes the cheap live
+      // signature while the cached online flags are stale → rescan once.
+      if (catalogNeedsRefresh(cached)) {
+        const state = await refreshState();
+        sendJson(res, state.ok ? 200 : 503, { ...state, changed: state.ok });
+        return;
+      }
+      // A CLI refresh by the Skill/Agent already updated catalog.json. Report
+      // its new lightweight revision; the Client fetches that fresh snapshot.
+      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached) });
+    });
+
+    route('POST', `${API}/dataset/update`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      const changes = body.changes && typeof body.changes === 'object' && !Array.isArray(body.changes) ? body.changes : {};
+      if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
+      const allowed = ['title', 'data_type', 'assay', 'species', 'tags', 'summary_short', 'summary'];
+      const keys = Object.keys(changes);
+      if (!keys.length) throw new Error('没有可保存的修改');
+      const unknown = keys.filter((key) => !allowed.includes(key));
+      if (unknown.length) throw new Error(`字段不可编辑：${unknown.join('、')}`);
+      const catalog = readCache(home);
+      const lib = (catalog?.libraries || []).find((item) => item.id === libraryId);
+      if (!lib) throw new Error('找不到数据集所属库，请先刷新目录');
+      if (!lib.online) throw new Error('库当前离线，不能保存修改');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法保存数据集信息');
+      const args = ['edit', datasetId, '--library', lib.path];
+      for (const key of keys) {
+        const value = changes[key];
+        if (key === 'tags') {
+          if (!Array.isArray(value)) throw new Error('标签必须是列表');
+          args.push('--tags', value.map((item) => String(item)).join(','));
+        } else {
+          if (typeof value !== 'string') throw new Error(`${key} 必须是文本`);
+          args.push(`--${key.replaceAll('_', '-')}`, value);
+        }
+      }
+      args.push('--json');
+      const out = await callCli(cli, args, home);
+      const edited = JSON.parse(out);
+      // The CLI edit command already regenerated the cache and INDEX.xlsx.
+      const state = cachedState();
+      if (!state) return sendJson(res, 500, { ok: false, error: '信息已保存，但读取目录缓存失败' });
+      sendJson(res, 200, {
+        ...state,
+        cached: false,
+        updated: { dataset_id: edited.dataset_id, updated_fields: edited.updated_fields, updated_at: edited.updated_at },
+      });
+    });
+
+    route('POST', `${API}/open-folder`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const catalog = readCache(home);
+      const target = resolveOpenFolder(catalog, body);
+      // Optional Host service: use the safe lookup; reading ctx.desktopFiles
+      // directly throws under Cordis when it was not declared in inject.
+      const desktopFiles = ctx.get?.('desktopFiles');
+      if (!desktopFiles || typeof desktopFiles.open !== 'function') {
+        throw new Error('当前 DSH 环境不支持打开本地文件夹');
+      }
+      if (typeof desktopFiles.canOpen === 'function' && !(await desktopFiles.canOpen())) {
+        throw new Error('当前环境未启用本地文件夹打开');
+      }
+      // DSH owns the verified desktop hand-off; this plugin only resolves a
+      // folder inside an explicitly registered, online library.
+      await desktopFiles.open({ path: target }, new AbortController().signal);
+      sendJson(res, 200, { ok: true, opened: true });
     });
 
     route('POST', `${API}/library/create`, async (req, res) => {

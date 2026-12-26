@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 DATASET_COLUMNS = [
     ("dataset_id", "数据集 ID"),
     ("title", "名称"),
+    ("data_type", "数据类型"),
     ("origin", "来源类型"),
     ("source", "来源"),
     ("accession", "Accession / 外部 ID"),
@@ -118,6 +119,7 @@ def build_index_rows(datasets: list[dict], assets: list[dict]) -> tuple[list[dic
         ds = {
             "dataset_id": d.get("dataset_id", ""),
             "title": d.get("title", ""),
+            "data_type": d.get("data_type", ""),
             "origin": d.get("origin", ""),
             "source": d.get("source", ""),
             "accession": d.get("accession") or ", ".join(map(str, d.get("external_ids") or [])),
