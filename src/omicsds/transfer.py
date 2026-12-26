@@ -22,7 +22,7 @@ from .util import dump_yaml, load_yaml, long_path, now_iso, read_json, remove_tr
 
 COMPONENT_FIELDS = [
     "component_id", "name", "type", "purpose", "purpose_short", "scope",
-    "local_status", "bundle_id", "local_size_gib", "source_url", "notes",
+    "local_status", "bundle_id", "local_dir", "local_size_gib", "source_url", "notes",
 ]
 VALID_COMPONENT_STATUS = {"downloaded", "partial", "not_downloaded", "unknown"}
 

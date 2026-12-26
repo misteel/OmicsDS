@@ -41,7 +41,7 @@ def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, ali
         doc["data_type"] = data_type
     dump_yaml(base / "dataset.yaml", doc)
     fd = None
-    fields = ["component_id", "name", "type", "purpose", "purpose_short", "scope", "local_status", "bundle_id", "local_size_gib", "source_url", "notes"]
+    fields = ["component_id", "name", "type", "purpose", "purpose_short", "scope", "local_status", "bundle_id", "local_dir", "local_size_gib", "source_url", "notes"]
     with open(base / "components.tsv", "w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, delimiter="\t")
         w.writeheader()
@@ -139,7 +139,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
                     summary_short="Demo atlas for method development.", data_type="单细胞转录组",
                     components=[
                         {"component_id": "raw_fastq", "name": "Raw FASTQ", "type": "raw", "purpose": "Re-align and re-quantify", "local_status": "not_downloaded"},
-                        {"component_id": "counts", "name": "Author counts matrix", "type": "author_processed", "purpose": "Downstream expression analysis", "purpose_short": "表达矩阵", "local_status": "downloaded", "bundle_id": "b-001", "local_size_gib": 0.12},
+                        {"component_id": "counts", "name": "Author counts matrix", "type": "author_processed", "purpose": "Downstream expression analysis", "purpose_short": "表达矩阵", "local_status": "downloaded", "bundle_id": "b-001", "local_dir": "batches/counts", "local_size_gib": 0.12},
                         {"component_id": "author_de", "name": "Author DE table", "type": "author_result", "purpose": "Reuse or compare against own DE", "local_status": "not_downloaded"},
                     ])
         add_dataset(self.lib, "own", "OWN-900001", title="Own collaboration project", components=[
@@ -154,6 +154,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(ds["summary_short"], "Demo atlas for method development.")
         self.assertEqual(ds["data_type"], "单细胞转录组")
         self.assertEqual(ds["components"][1]["purpose_short"], "表达矩阵")
+        self.assertEqual(ds["components"][1]["local_dir"], "batches/counts")
         self.assertEqual(len(search_datasets(cat, "表达矩阵")), 1)
         self.assertIn("doi:10.1000/demo", ds["paper_short"])
         self.assertEqual(len(ds["derived_assets"]), 1)
@@ -166,6 +167,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
         wb = load_workbook(self.lib / "INDEX.xlsx", read_only=True)
         self.assertEqual(wb["Datasets"].max_row, 3)
         self.assertEqual(wb["Components"].max_row, 5)
+        self.assertIn("本地目录", [cell.value for cell in next(wb["Components"].iter_rows(min_row=1, max_row=1))])
         self.assertEqual(wb["Derived_Assets"].max_row, 2)
         wb.close()
 

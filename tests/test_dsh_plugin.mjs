@@ -137,14 +137,25 @@ try {
   const libraryDir = path.join(tempHome, 'library');
   const datasetDir = path.join(libraryDir, 'datasets', 'public', 'SYNTHETIC-DEMO');
   const bundleDir = path.join(datasetDir, 'bundles', 'bundle-1');
+  const filesDir = path.join(bundleDir, 'files');
+  const componentDir = path.join(filesDir, 'sub', 'dir');
+  const otherComponentDir = path.join(filesDir, 'other', 'place');
   fs.mkdirSync(path.join(libraryDir, '.omics-library'), { recursive: true });
-  fs.mkdirSync(bundleDir, { recursive: true });
+  fs.mkdirSync(componentDir, { recursive: true });
+  fs.mkdirSync(otherComponentDir, { recursive: true });
+  fs.writeFileSync(path.join(filesDir, 'root.txt'), 'synthetic\n', 'utf8');
+  fs.writeFileSync(path.join(otherComponentDir, 'data.txt'), 'synthetic\n', 'utf8');
   fs.writeFileSync(path.join(libraryDir, '.omics-library', 'library.yaml'), 'name: Synthetic\n', 'utf8');
   snapshot.libraries = [{ id: 'LIB-SYNTH', name: 'Synthetic', path: libraryDir, online: true }];
   snapshot.datasets = [{
     dataset_id: 'SYNTHETIC-DEMO', library_id: 'LIB-SYNTH',
     relative_path: path.join('datasets', 'public', 'SYNTHETIC-DEMO'),
-    components: [{ bundle_id: 'bundle-1', local_status: 'downloaded' }],
+    components: [
+      { component_id: 'component-1', bundle_id: 'bundle-1', local_status: 'downloaded', local_dir: 'sub/dir' },
+      { component_id: 'component-2', bundle_id: 'bundle-1', local_status: 'downloaded', local_dir: 'other/place' },
+      { component_id: 'component-root', bundle_id: 'bundle-1', local_status: 'downloaded', local_dir: '' },
+      { component_id: 'bad-traversal', bundle_id: 'bundle-1', local_status: 'downloaded', local_dir: '../../outside' },
+    ],
   }];
   fs.writeFileSync(path.join(tempHome, 'catalog.json'), JSON.stringify(snapshot), 'utf8');
   const openRoute = cacheRoutes.find((route) => route.path === '/omicsds/api/open-folder');
@@ -153,18 +164,29 @@ try {
   });
   assert.equal(openedDataset.status, 200);
   assert.equal(openedDataset.payload.opened, true);
-  assert.equal(openedFolders.at(-1), fs.realpathSync(datasetDir));
+  assert.equal(openedFolders.at(-1), fs.realpathSync(filesDir));
   const openedBundle = await invokeJson(openRoute, 'POST', {
-    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', bundle_id: 'bundle-1',
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'component-1',
   });
   assert.equal(openedBundle.status, 200);
-  assert.equal(openedFolders.at(-1), fs.realpathSync(bundleDir));
+  assert.equal(openedFolders.at(-1), fs.realpathSync(componentDir));
+  const openedOther = await invokeJson(openRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'component-2',
+  });
+  assert.equal(openedOther.status, 200);
+  assert.equal(openedFolders.at(-1), fs.realpathSync(otherComponentDir));
+  assert.notEqual(openedFolders.at(-1), fs.realpathSync(componentDir));
+  const openedRootLegacy = await invokeJson(openRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'component-root',
+  });
+  assert.equal(openedRootLegacy.status, 200);
+  assert.equal(openedFolders.at(-1), fs.realpathSync(filesDir));
   const rejectedBundle = await invokeJson(openRoute, 'POST', {
-    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', bundle_id: '../outside',
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'bad-traversal',
   });
   assert.equal(rejectedBundle.status, 400);
-  assert.match(rejectedBundle.payload.error, /组件/);
-  assert.equal(openedFolders.length, 2);
+  assert.match(rejectedBundle.payload.error, /不在数据文件目录内/);
+  assert.equal(openedFolders.length, 4);
 } finally {
   fs.rmSync(tempHome, { recursive: true, force: true });
 }

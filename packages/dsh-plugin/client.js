@@ -604,11 +604,12 @@ window.__ModuleLoader__.load({
                       h('dl', { className: 'od-facts od-facts-comp' },
                         h(Fact, { label: '组件 ID' }, c.component_id ? h('code', { className: 'od-code' }, c.component_id) : ''),
                         h(Fact, { label: 'Bundle' }, c.bundle_id ? h('code', { className: 'od-code' }, c.bundle_id) : ''),
-                        online && c.bundle_id && (c.local_status === 'downloaded' || c.local_status === 'partial')
+                        online && c.component_id && c.bundle_id && (c.local_status === 'downloaded' || c.local_status === 'partial')
                           ? h(Fact, { label: '本地文件' }, h('button', {
-                              type: 'button', className: 'od-linkbtn', title: '在文件管理器中打开组件文件夹',
-                              onClick: () => onOpenFolder(d, c.bundle_id),
-                            }, '打开组件文件夹'))
+                              type: 'button', className: 'od-linkbtn',
+                              title: `在文件管理器中打开组件文件所在文件夹${c.local_dir ? `：${c.local_dir}` : ''}`,
+                              onClick: () => onOpenFolder(d, c.component_id),
+                            }, '打开所在文件夹'))
                           : null,
                         c.source_url ? h(Fact, { label: '来源' }, h('a', { className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url }, sourceLinkLabel(c.source_url))) : null,
                       ),
@@ -647,8 +648,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-detail-actions' },
             h('button', {
               type: 'button', className: 'od-btn', onClick: () => onOpenFolder(d), disabled: !online,
-              title: online ? '在文件管理器中打开数据集文件夹' : '库离线，无法打开文件夹',
-            }, '打开文件夹'),
+              title: online ? '在文件管理器中打开主数据文件所在文件夹' : '库离线，无法打开文件夹',
+            }, '打开数据文件夹'),
             h('button', {
               type: 'button', className: 'od-btn', onClick: () => onEdit(d), disabled: !online,
               title: online ? '编辑数据集展示与检索信息' : '库离线，不能保存修改',
@@ -1240,7 +1241,7 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const openLocalFolder = async (dataset, bundleId) => {
+      const openLocalFolder = async (dataset, componentId) => {
         if (!dataset?.library_online) { setToast('库当前离线，无法打开文件夹'); return; }
         try {
           await api('/open-folder', {
@@ -1249,10 +1250,10 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({
               library_id: dataset.library_id,
               dataset_id: dataset.dataset_id,
-              ...(bundleId ? { bundle_id: bundleId } : {}),
+              ...(componentId ? { component_id: componentId } : {}),
             }),
           });
-          setToast(bundleId ? '已打开组件文件夹' : '已打开数据集文件夹');
+          setToast(componentId ? '已打开组件所在文件夹' : '已打开数据文件夹');
         } catch (err) {
           setToast(`无法打开文件夹：${err?.message || String(err)}`);
         }
@@ -1507,7 +1508,7 @@ window.__ModuleLoader__.load({
 .od-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .od-back { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
 .od-back:hover { color: var(--dsw-alias-label-primary); }
-.od-detail-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.od-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .od-dossier { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .od-dossier-head { padding: 18px 20px 14px; }
 .od-eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }

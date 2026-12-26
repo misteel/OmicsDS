@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Omics data",
-    "description": "Browse and manage local omics datasets in native DSH style: open from cache, automatically detect attached libraries and new CLI-registered data, edit metadata and English scientific species names in-page, open dataset and component folders, switch between equal libraries, and create or register libraries with a native folder picker.",
+    "description": "Browse and manage local omics datasets in native DSH style: open from cache, automatically detect attached libraries and new CLI-registered data, edit metadata and English scientific species names in-page, open the primary data files folder or the exact component folder, switch between equal libraries, and create or register libraries with a native folder picker.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -117,6 +117,7 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     "scope": (raw.get("scope") or "").strip(),
                     "local_status": (raw.get("local_status") or "unknown").strip() or "unknown",
                     "bundle_id": (raw.get("bundle_id") or "").strip(),
+                    "local_dir": (raw.get("local_dir") or "").strip().replace("\\", "/"),
                     "local_size_gib": _num(raw.get("local_size_gib")),
                     "source_url": (raw.get("source_url") or "").strip(),
                     "notes": (raw.get("notes") or "").strip(),

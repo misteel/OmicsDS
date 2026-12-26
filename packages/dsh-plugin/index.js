@@ -114,7 +114,7 @@ function isWithinPath(root, candidate) {
 function resolveOpenFolder(catalog, body) {
   const libraryId = String(body?.library_id || '').trim();
   const datasetId = String(body?.dataset_id || '').trim();
-  const bundleId = String(body?.bundle_id || '').trim();
+  const componentId = String(body?.component_id || '').trim();
   if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
   if (!catalog) throw new Error('目录缓存不可用，请先刷新');
   const lib = (catalog.libraries || []).find((item) => item.id === libraryId);
@@ -123,6 +123,19 @@ function resolveOpenFolder(catalog, body) {
   const dataset = (catalog.datasets || []).find((item) => item.library_id === libraryId && item.dataset_id === datasetId);
   if (!dataset) throw new Error('找不到该数据集，请先刷新目录');
   if (!dataset.relative_path) throw new Error('该数据集缺少登记路径');
+  const components = dataset.components || [];
+  const active = components.filter((item) => item.bundle_id
+    && (item.local_status === 'downloaded' || item.local_status === 'partial'));
+  let component = null;
+  if (componentId) {
+    component = components.find((item) => item.component_id === componentId) || null;
+    if (!component) throw new Error('找不到该组件，请先刷新目录');
+    if (!component.bundle_id || !(component.local_status === 'downloaded' || component.local_status === 'partial')) {
+      throw new Error('该组件没有可打开的本地文件夹');
+    }
+  }
+  const bundleId = component ? component.bundle_id : active[0]?.bundle_id;
+  if (!bundleId) throw new Error('该数据集没有可打开的本地数据文件夹');
 
   let libraryRoot;
   try {
@@ -130,20 +143,35 @@ function resolveOpenFolder(catalog, body) {
   } catch {
     throw new Error('库路径当前不可用');
   }
-  let target = path.resolve(libraryRoot, String(dataset.relative_path));
-  if (!isWithinPath(libraryRoot, target)) throw new Error('数据集登记路径不在库目录内');
-  if (bundleId) {
-    const component = (dataset.components || []).find((item) => item.bundle_id === bundleId
-      && (item.local_status === 'downloaded' || item.local_status === 'partial'));
-    if (!component) throw new Error('该组件没有可打开的本地文件夹');
-    target = path.join(target, 'bundles', bundleId);
+  const datasetRoot = path.resolve(libraryRoot, String(dataset.relative_path));
+  if (!isWithinPath(libraryRoot, datasetRoot)) throw new Error('数据集登记路径不在库目录内');
+  const bundleFiles = path.resolve(datasetRoot, 'bundles', bundleId, 'files');
+  if (!isWithinPath(libraryRoot, bundleFiles)) throw new Error('数据目录不在库目录内');
+  let filesRoot;
+  try {
+    filesRoot = fs.realpathSync(bundleFiles);
+  } catch {
+    throw new Error('数据文件目录不存在或尚未下载');
+  }
+  try {
+    if (!fs.statSync(filesRoot).isDirectory()) throw new Error('not a directory');
+  } catch {
+    throw new Error('数据文件路径不是文件夹');
+  }
+  let target = filesRoot;
+  if (component) {
+    const localDir = String(component.local_dir || '').trim();
+    if (localDir) {
+      target = path.resolve(filesRoot, localDir);
+      if (!isWithinPath(filesRoot, target)) throw new Error('组件目录不在数据文件目录内');
+    }
   }
 
   let resolved;
   try {
     resolved = fs.realpathSync(target);
   } catch {
-    throw new Error(bundleId ? '组件文件夹不存在或尚未下载' : '数据集文件夹不存在');
+    throw new Error(component ? '组件文件夹不存在' : '数据集文件夹不存在');
   }
   let stat;
   try {
@@ -153,6 +181,7 @@ function resolveOpenFolder(catalog, body) {
   }
   if (!stat.isDirectory()) throw new Error('目标不是文件夹');
   if (!isWithinPath(libraryRoot, resolved)) throw new Error('目标路径不在库目录内');
+  if (!isWithinPath(filesRoot, resolved)) throw new Error('目标路径不在数据文件目录内');
   return resolved;
 }
 
