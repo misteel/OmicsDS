@@ -69,6 +69,7 @@ python -m venv .venv
 - `dataset.yaml` 的 `summary_short`：一句面向用户的简介，说明是什么数据、可用于什么；`summary` 保留完整说明，在详情页折叠展示。
 - `components.tsv` 的 `purpose_short`：组件的简短用途标签；完整 `purpose`、`scope`、`notes` 保留，核验证据与技术细节放在 `notes` 中按需展开。
 - `components.tsv` 的 `local_dir`：该组件本地文件所在的目录，相对 `bundles/<bundle_id>/files/`，使用正斜杠；未下载组件留空。
+- 组件 `name` 中括号内的补充说明（例如文件清单、数量、平台标记）不在内容列表主行显示，完整名称保留在展开详情的「完整名称」中；这只是展示层精简，不改写组件元数据。
 
 ### 库内数据路径
 
@@ -95,7 +96,7 @@ python -m venv .venv
 插件是 `packages/dsh-plugin/` 下的独立 DSH bundle（`omicsds-dsh-plugin`）。在 DSH 的 Plugins 页面使用本地目录安装，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。
 
 - 界面直接使用 DSH 原生颜色、字体、输入与表面层，不引入独立主题；
-- 插件 `0.4.3` 声明兼容 DSH `^0.4.0-alpha.2`：Host 使用标准具名 `apply` + `inject: ['webServer']` 导出，待 HTTP 服务就绪后注册路由，并沿用 DSH 的默认鉴权策略；
+- 插件 `0.4.4` 声明兼容 DSH `^0.4.0-alpha.2`：Host 使用标准具名 `apply` + `inject: ['webServer']` 导出，待 HTTP 服务就绪后注册路由，并沿用 DSH 的默认鉴权策略；
 - **性能与状态保持**：进入页面时直接读取本地目录缓存，不触发全库扫描；切到其他页面再回来会立即恢复原库范围、分类、搜索、筛选、排序与当前详情，后台请求也不会因切出而取消；
 - **自动检测磁盘与目录变化**：页面可见时每 2.5 秒轻量检查目录快照、注册表与各库标记文件，不扫描数据文件。插拔库自动更新在线/离线状态；Agent/Skill 用 CLI 新增、编辑或登记数据并刷新目录后，打开中的插件自动更新列表，不弹确认横幅、不需要手动点「刷新」。只有状态确有变化、手动刷新或写入时才运行 `omicsds refresh`；切到后台时暂停检查；
 - **顶部库范围**始终并列显示「所有库」及每个已登记库，带在线/离线状态与数据集数量；点击即可切换范围。库是平等的数据位置，没有默认库或主从角色；

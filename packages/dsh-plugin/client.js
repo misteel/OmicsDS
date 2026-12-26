@@ -576,11 +576,14 @@ window.__ModuleLoader__.load({
                   const fullPurpose = compact(c.purpose);
                   const shownPurpose = compact(c.purpose_short) || briefPurpose;
                   const sizeText = formatSize(c.local_size_gib);
+                  const rawName = compact(c.name) || c.component_id || '未命名内容';
+                  const displayName = withoutParentheticals(rawName) || rawName;
+                  const hasNameDetail = displayName !== rawName;
                   return h('details', { key: c.component_id || c.name, className: 'od-comp' },
                     h('summary', { className: 'od-comp-sum' },
                       h('span', { className: 'od-chev', 'aria-hidden': true }, '›'),
                       h('span', { className: 'od-comp-main' },
-                        h('span', { className: 'od-comp-name' }, c.name || c.component_id || '未命名内容'),
+                        h('span', { className: 'od-comp-name' }, displayName),
                         briefPurpose ? h('span', { className: 'od-comp-purpose' }, briefPurpose) : null,
                       ),
                       h('span', { className: 'od-comp-side' },
@@ -589,6 +592,10 @@ window.__ModuleLoader__.load({
                       ),
                     ),
                     h('div', { className: 'od-comp-body' },
+                      hasNameDetail ? h('div', { className: 'od-block' },
+                        h('div', { className: 'od-label' }, '完整名称'),
+                        h('p', { className: 'od-longtext' }, rawName),
+                      ) : null,
                       fullPurpose && fullPurpose !== shownPurpose ? h('div', { className: 'od-block' },
                         h('div', { className: 'od-label' }, '用途'),
                         h('p', { className: 'od-lead' }, fullPurpose),
