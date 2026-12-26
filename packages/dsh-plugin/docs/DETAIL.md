@@ -42,4 +42,6 @@
 
 插件读取本机 `omicsds` CLI 生成的目录与缓存。需要先安装并可使用 `omicsds` 命令（开发环境会自动使用仓库 `.venv` 中的 CLI），并已完成 `omicsds library create` 或 `register`。CLI 同样把所有库视为平等节点，`library create/register` 不接受角色或默认库参数，旧注册表中的相关字段会被忽略并在下一次保存时清理。
 
+插件 `0.3.1` 适配 DSH `0.4.0-alpha.2`：Host 使用标准具名 `apply` 与 `inject: ['webServer']`，只在 HTTP 服务就绪后注册只读查询与库管理路由；Client 的槽位注入、主题变量和原生目录选择器继续沿用 DSH 接口。升级 DSH 后如页面提示无法读取本地目录，请先确认插件版本与 DSH 版本满足 `engines.dsh`，再在插件管理中重新启用；不要通过放宽版本检查掩盖接口变化。
+
 数据登记的元数据撰写约定见仓库的 `skills/omics-data-steward/SKILL.md`：`summary_short` 与 `purpose_short` 用于简洁展示，完整说明、范围与核验备注保留在对应长字段中并折叠展示。当前版本仍是只读浏览 + 新建/登记库；数据登记、迁移、实际资产晋升与清理由 Agent / `omicsds` CLI 在用户确认后完成。

@@ -88,6 +88,7 @@ python -m venv .venv
 插件是 `packages/dsh-plugin/` 下的独立 DSH bundle（`omicsds-dsh-plugin`）。在 DSH 的 Plugins 页面使用本地目录安装，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。
 
 - 界面直接使用 DSH 原生颜色、字体、输入与表面层，不引入独立主题；
+- 插件 `0.3.1` 声明兼容 DSH `^0.4.0-alpha.2`：Host 使用标准具名 `apply` + `inject: ['webServer']` 导出，待 HTTP 服务就绪后注册路由，并沿用 DSH 的默认鉴权策略；
 - **顶部库范围**始终并列显示「所有库」及每个已登记库，带在线/离线状态与数据集数量；点击即可切换范围。库是平等的数据位置，没有默认库或主从角色；
 - **列表按列组织**：数据集（标题、ID、来源与紧凑论文引用）、数据类型、物种、可用内容、大小；跨库查看「所有库」且存在多个库时增加「所在库」列。数据类型从结构化 Assay 概括为稳定短标签；标题中已有的类型前缀只在展示层拆到独立列，元数据原文不改写；
 - 支持关键词高亮、快速切换「含原始数据 / 资料待补 / 多版本 / 有可复用资产」等有区分度的条件（数量为 0 的条件自动隐藏），以及可展开的类型 / Assay / 物种 / 标签筛选和排序；库范围与搜索筛选联动；
@@ -110,6 +111,7 @@ python -m venv .venv
 
 ```powershell
 .venv\Scripts\python -m unittest discover -s tests -v
+node tests/test_dsh_plugin.mjs
 ```
 
 ## License

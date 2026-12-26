@@ -15,6 +15,9 @@ const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const API = '/omicsds/api';
 
+// Hard dependency: DSH only calls apply once the HTTP carrier is available.
+export const inject = ['webServer'];
+
 function resolveHome(config = {}) {
   if (config && typeof config.home === 'string' && config.home.trim()) return path.resolve(config.home.trim());
   if (process.env.OMICSDS_HOME) return path.resolve(process.env.OMICSDS_HOME);
@@ -203,31 +206,16 @@ export function apply(ctx, config = {}) {
     return disposers;
   }
 
-  const setup = () => {
-    let webServer;
-    try {
-      webServer = ctx.get?.('webServer') ?? ctx.webServer;
-    } catch {
-      webServer = null;
+  ctx.effect(() => {
+    const webServer = ctx.webServer ?? ctx.get?.('webServer');
+    if (!webServer || typeof webServer.register !== 'function') {
+      throw new Error('[omicsds] webServer service is unavailable');
     }
-    if (!webServer || typeof webServer.register !== 'function') return undefined;
     const disposers = collect(webServer);
     return () => {
       for (const dispose of disposers) {
         try { dispose(); } catch { /* ignore single disposer errors */ }
       }
     };
-  };
-
-  try {
-    if (ctx.get?.('webServer') ?? ctx.webServer) {
-      ctx.effect(() => setup());
-    } else if (typeof ctx.inject === 'function') {
-      ctx.effect(() => ctx.inject(['webServer'], () => setup()));
-    }
-  } catch (err) {
-    console.error(`[omicsds] host setup failed: ${err.message}`);
-  }
+  });
 }
-
-export default { apply };

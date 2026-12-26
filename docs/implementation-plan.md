@@ -25,8 +25,8 @@
 - `asset add`：将用户确认的稳定、大型、早期、可复用产物复制到 `derived/<asset_id>/files/`，逐文件 SHA-256 校验，写 `asset.yaml` / `manifest.tsv` / `README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留
 - `verify`：检查在线库 dataset bundle、references、legacy、derived manifest 的存在性与大小；`--hash` 重算全文件 SHA-256
 - `project audit`：只读扫描项目工作区，读取可选 `project.yaml` / `datasets.yaml`，输出可复用晋升候选（按大小/格式启发式提示，需人工确认）、可清理候选与最大文件；**不删除、不移动、不晋升**；清理与晋升仍需用户确认后分别执行
-- 单元测试：`tests/test_core.py`（14 项，覆盖库/目录/Excel、旧注册表字段兼容清理、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）
-- DSH 插件（`packages/dsh-plugin/`，v0.3.0）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 使用 DSH 原生主题变量与原生交互风格
+- 单元测试：`tests/test_core.py`（14 项，覆盖库/目录/Excel、旧注册表字段兼容清理、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）；`tests/test_dsh_plugin.mjs` 为 Host 插件回归测试，覆盖具名导出、`webServer` 注入、4 条路由注册/卸载与默认鉴权策略
+- DSH 插件（`packages/dsh-plugin/`，v0.3.1，compat `^0.4.0-alpha.2`）：Host 通过本地 HTTP 路由桥接 `omicsds`，使用标准具名 `apply` + `inject: ['webServer']` 导出，由 DSH 注入 HTTP 载体后注册路由；Client 使用 DSH 原生主题变量与原生交互风格。DSH `0.4.0-alpha.2` 升级修复：移除会让新 Loader 忽略注入声明的默认对象导出，改用显式硬注入避免在服务就绪前读取 `webServer`，并增加运行时回归测试
   - 顶部库范围：始终并列显示「所有库」和每个库标签（在线/离线、数量），点击切换范围；没有主次、默认库或角色
   - 数据集列表：独立列为数据集（标题、ID、来源、紧凑论文引用）、数据类型、物种、可用内容、大小；跨库多库时增加所在库列；数据类型由 Assay 概括，已知类型前缀仅在展示层与标题拆分；关键词高亮、有区分度的快速筛选（含原始数据/资料待补/多版本/有可复用资产，空条件自动隐藏）与可展开高级筛选、排序
   - 详情档案页：顶部库标签仍可切换；标题/状态/详情页签/正文统一左对齐；概览（优先 `summary_short`；旧长说明自动去括号统计/清单与状态尾注并取概述性短句，完整说明折叠原文保留）、内容（按类型分组；优先 `purpose_short`，否则取「用于……」任务短语或简短分句，完整用途/范围/备注折叠）、版本、可复用资产；复制 ID/引用/路径
