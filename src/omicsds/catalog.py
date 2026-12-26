@@ -320,7 +320,6 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
             "id": rec.get("id"),
             "name": rec.get("name") or rec.get("id"),
             "path": rec.get("path", ""),
-            "role": rec.get("role", "other"),
             "online": bool(online),
             "error": error,
             "last_seen": rec.get("last_seen"),

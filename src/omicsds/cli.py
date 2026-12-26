@@ -12,7 +12,7 @@ from typing import Any
 from . import __version__
 from .assets import add_derived_asset
 from .catalog import refresh_catalog, resolve_dataset, search_datasets
-from .library import LibraryError, create_library, register_library, set_default_library
+from .library import LibraryError, create_library, register_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
 from .transfer import TransferError, apply_migration, verify_library
@@ -31,7 +31,7 @@ def _cmd_library(args: argparse.Namespace) -> int:
     sub = args.library_command
     home = args.home
     if sub == "create":
-        result = create_library(args.path, args.name, library_id=args.id, role=args.role, home=home, set_default=args.set_default)
+        result = create_library(args.path, args.name, library_id=args.id, home=home)
         cat = refresh_catalog(home, update_registry=False)
         if args.json:
             _print_json(result)
@@ -40,12 +40,11 @@ def _cmd_library(args: argparse.Namespace) -> int:
             print(f"已创建库：{lib['name']}")
             print(f"  ID：{lib['id']}")
             print(f"  路径：{lib['path']}")
-            print(f"  角色：{lib['role']}")
             print("已初始化目录、README.md、INDEX.xlsx，并登记到本机库注册表。")
         _warn(cat.get("warnings", []))
         return 0
     if sub == "register":
-        result = register_library(args.path, home=home, set_default=args.set_default)
+        result = register_library(args.path, home=home)
         cat = refresh_catalog(home, update_registry=False)
         if args.json:
             _print_json(result)
@@ -74,10 +73,6 @@ def _cmd_library(args: argparse.Namespace) -> int:
             n_ds = sum(1 for d in cat.get("datasets", []) if d.get("library_id") == lib.get("id"))
             print(f"- {lib['id']} | {lib['name']} | {status}{extra} | {n_ds} 个数据集 | {lib.get('path','')}")
         _warn(cat.get("warnings", []))
-        return 0
-    if sub == "default":
-        set_default_library(args.library_id, home=home)
-        print(f"默认库已设为：{args.library_id}")
         return 0
     raise LibraryError(f"unknown library subcommand: {sub}")
 
@@ -324,19 +319,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %LOCALAPPDATA%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)
 
-    lib = sub.add_parser("library", help="库管理：新建、登记、列表、设为默认")
+    lib = sub.add_parser("library", help="库管理：新建、登记、列表（所有库地位平等）")
     libsub = lib.add_subparsers(dest="library_command", required=True)
     c = libsub.add_parser("create", help="新建一个空库（初始化目录与索引，不搬数据）")
     c.add_argument("--path", required=True, help="新库根目录，例如 X:\\OmicsStore")
     c.add_argument("--name", required=True, help="库的显示名称")
     c.add_argument("--id", dest="id", default=None, help="库 ID（默认自动生成）")
-    c.add_argument("--role", default="other", choices=["main", "other"], help="库角色：main 或 other")
-    c.add_argument("--set-default", action="store_true", help="设为默认库")
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=_cmd_library)
     r = libsub.add_parser("register", help="登记一个已存在的库（不修改库内容）")
     r.add_argument("--path", required=True)
-    r.add_argument("--set-default", action="store_true")
     r.add_argument("--json", action="store_true")
     r.set_defaults(func=_cmd_library)
     ls = libsub.add_parser("list", help="列出已登记的库及在线状态")
@@ -345,10 +337,6 @@ def build_parser() -> argparse.ArgumentParser:
     st = libsub.add_parser("status", help="显示库状态（同 list）")
     st.add_argument("--json", action="store_true")
     st.set_defaults(func=_cmd_library)
-    de = libsub.add_parser("default", help="设置默认库")
-    de.add_argument("library_id")
-    de.set_defaults(func=_cmd_library)
-
     q = sub.add_parser("search", help="在本地目录中搜索数据集（支持离线缓存）")
     q.add_argument("query", nargs="?", default="", help="关键词：ID、别名、标题、论文、组件名/用途等")
     q.add_argument("--library", default=None, help="限定库 ID 或库名")

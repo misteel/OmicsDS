@@ -23,6 +23,8 @@ description: "本地组学数据管理秘书。当你在组学项目中提到数
 
 ```powershell
 omicsds library status
+omicsds library create --path <新空文件夹> --name "<库显示名>"
+omicsds library register --path <已有库根目录>
 omicsds search "关键词" --json
 omicsds show <dataset_id> --json
 omicsds verify --hash
@@ -33,6 +35,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 ```
 
 不要假装存在尚未实现的命令或操作。当前没有全自动项目收尾/清理执行；`project audit` 只读列候选，`asset add` 是确认后的晋升动作，删除/移动仍需用户确认。
+
+所有库都是平等的数据位置：没有主库、其他库、默认库或主从关系。不要使用已移除的 `--role`、`--set-default` 或 `library default`；不给库编造角色。`search` / `show` 默认覆盖全部已登记库，需要限定时使用明确的 `--library` 或路径。插件顶部并列显示所有库及在线/离线状态，由用户在「所有库」和某个库之间切换范围；可复用资产属于对应数据集，在数据集详情内展示，不是独立的顶层资产库。
 
 ## 面向界面的文案约定
 

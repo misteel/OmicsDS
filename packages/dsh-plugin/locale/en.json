@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Omics data",
-    "description": "Browse local omics datasets in native DSH style: concise summaries, task-oriented short purposes, available content, versions, reusable assets, search, filters, and library management.",
+    "description": "Browse local omics datasets in native DSH style: switch between equal libraries, scan separate data-type and species columns, choose folders natively when creating or registering a library, and view reusable assets inside their datasets.",
     "detail": "docs/DETAIL.md"
   }
 }

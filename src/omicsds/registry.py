@@ -20,7 +20,7 @@ def catalog_cache_path(home: str | Path | None = None) -> Path:
 
 
 def default_registry() -> dict[str, Any]:
-    return {"schema": REGISTRY_SCHEMA, "default_library": None, "libraries": []}
+    return {"schema": REGISTRY_SCHEMA, "libraries": []}
 
 
 def load_registry(home: str | Path | None = None) -> dict[str, Any]:
@@ -31,9 +31,13 @@ def load_registry(home: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"registry is not a mapping: {p}")
     data.setdefault("schema", REGISTRY_SCHEMA)
-    data.setdefault("default_library", None)
+    # All libraries are peers. Ignore legacy single-default / main-role metadata.
+    data.pop("default_library", None)
     libs = data.get("libraries")
     data["libraries"] = libs if isinstance(libs, list) else []
+    for record in data["libraries"]:
+        if isinstance(record, dict):
+            record.pop("role", None)
     return data
 
 
@@ -57,15 +61,13 @@ def find_registered(registry: dict[str, Any], *, library_id: str | None = None, 
     return None
 
 
-def add_library_record(registry: dict[str, Any], record: dict[str, Any], *, make_default: bool = False) -> dict[str, Any]:
+def add_library_record(registry: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     """Insert or refresh a library registration. Returns the registry."""
     existing = find_registered(registry, library_id=record.get("id"))
     if existing:
-        existing.update({k: v for k, v in record.items() if k in {"name", "path", "role", "last_seen"}})
+        existing.update({k: v for k, v in record.items() if k in {"name", "path", "last_seen"}})
     else:
         registry.setdefault("libraries", []).append(record)
-    if make_default or not registry.get("default_library"):
-        registry["default_library"] = record.get("id")
     return registry
 
 

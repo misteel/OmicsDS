@@ -5,9 +5,10 @@
 ### 已实现
 
 - Python 包 `omicsds`（`pyproject.toml`，入口命令 `omicsds`）
-- 库管理：`library create / register / list / status / default`
+- 库管理：`library create / register / list / status`；所有库地位平等，不设默认库、主库或其他角色
   - 新建空库只创建目录、`.omics-library/library.yaml`、`README.md` 与空 `INDEX.xlsx`
   - 拒绝覆盖非空目录、已登记库或其子目录
+  - 注册表与库标记不再写入角色/默认库；旧数据里的兼容字段在读取时忽略，下一次保存时清理
 - 本机 SSD 注册表与离线 catalog 缓存（`%LOCALAPPDATA%\OmicsDS` 或 `OMICSDS_HOME`）
 - 元数据模型：`dataset.yaml`、`components.tsv`、`reference.yaml`、`derived/*/asset.yaml`、`bundle.yaml` / `manifest.tsv`
   - 可选展示字段：数据集 `summary_short`（一句简介）与组件 `purpose_short`（短用途标签）；完整 `summary` / `purpose` / `notes` 保留并在界面按需展开，旧数据无短字段时自动兼容
@@ -24,12 +25,13 @@
 - `asset add`：将用户确认的稳定、大型、早期、可复用产物复制到 `derived/<asset_id>/files/`，逐文件 SHA-256 校验，写 `asset.yaml` / `manifest.tsv` / `README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留
 - `verify`：检查在线库 dataset bundle、references、legacy、derived manifest 的存在性与大小；`--hash` 重算全文件 SHA-256
 - `project audit`：只读扫描项目工作区，读取可选 `project.yaml` / `datasets.yaml`，输出可复用晋升候选（按大小/格式启发式提示，需人工确认）、可清理候选与最大文件；**不删除、不移动、不晋升**；清理与晋升仍需用户确认后分别执行
-- 单元测试：`tests/test_core.py`（13 项，覆盖库/目录/Excel、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）
-- DSH 插件（`packages/dsh-plugin/`，v0.2.1）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 使用 DSH 原生主题变量与原生交互风格
-  - 数据集列表：标题/来源元数据/紧凑论文引用、内容就绪度与中性「原始数据未下载」提示、关键词高亮、有区分度的快速筛选（含原始数据/资料待补/多版本/有可复用资产，空条件自动隐藏）与可展开高级筛选、排序；单库时头部直接显示库名与状态，不显示库切换
-  - 详情档案页：概览（优先 `summary_short`；旧长说明自动去括号统计/清单与状态尾注并取概述性短句，完整说明折叠原文保留）、内容（按类型分组；优先 `purpose_short`，否则取「用于……」任务短语或简短分句，完整用途/范围/备注折叠）、版本、可复用资产；复制 ID/引用/路径
-  - 顶级页签「数据集 / 可复用资产」；资产可反查来源数据集
-  - 新建/登记库弹窗：原生表单语义、Esc 关闭、路径提示、主库/其他库、可选设为默认库；新建库在模态内先展示核对摘要，返回可保留输入，确认后提交，不使用浏览器原生 confirm
+- 单元测试：`tests/test_core.py`（14 项，覆盖库/目录/Excel、旧注册表字段兼容清理、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）
+- DSH 插件（`packages/dsh-plugin/`，v0.3.0）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 使用 DSH 原生主题变量与原生交互风格
+  - 顶部库范围：始终并列显示「所有库」和每个库标签（在线/离线、数量），点击切换范围；没有主次、默认库或角色
+  - 数据集列表：独立列为数据集（标题、ID、来源、紧凑论文引用）、数据类型、物种、可用内容、大小；跨库多库时增加所在库列；数据类型由 Assay 概括，已知类型前缀仅在展示层与标题拆分；关键词高亮、有区分度的快速筛选（含原始数据/资料待补/多版本/有可复用资产，空条件自动隐藏）与可展开高级筛选、排序
+  - 详情档案页：顶部库标签仍可切换；标题/状态/详情页签/正文统一左对齐；概览（优先 `summary_short`；旧长说明自动去括号统计/清单与状态尾注并取概述性短句，完整说明折叠原文保留）、内容（按类型分组；优先 `purpose_short`，否则取「用于……」任务短语或简短分句，完整用途/范围/备注折叠）、版本、可复用资产；复制 ID/引用/路径
+  - 可复用资产不设独立全域页，仅在所属数据集详情内展示并可反查来源数据集
+  - 新建/登记库弹窗：使用 `uiWorkspace.pickDirectory()` 原生文件夹选择器并回填路径，也支持手动填写；半透明模糊遮罩保留上下文；原生表单语义、Esc 关闭；没有角色或默认库选项；新建库在模态内展示名称/路径核对摘要，返回保留输入，确认后提交，不使用浏览器原生 confirm
 - 数据管理 Skill（`skills/omics-data-steward/SKILL.md`）：本地核查、复用检查、面向界面的短文案约定（`summary_short` / `purpose_short` 与长字段分层）、迁移决策规则、`asset add`、`project audit` 项目收尾建议；同步安装到 Agent 技能目录
 
 ### 本机私有验收摘要

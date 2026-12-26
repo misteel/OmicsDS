@@ -174,15 +174,11 @@ export function apply(ctx, config = {}) {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '').trim();
       const name = String(body.name || '').trim();
-      const role = body.role === 'main' ? 'main' : 'other';
-      const setDefault = body.setDefault === true;
       if (!targetPath) throw new Error('请填写库根目录路径');
       if (!name) throw new Error('请填写库名称');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法创建库');
-      const args = ['library', 'create', '--path', targetPath, '--name', name, '--role', role];
-      if (setDefault) args.push('--set-default');
-      args.push('--json');
+      const args = ['library', 'create', '--path', targetPath, '--name', name, '--json'];
       const out = await callCli(cli, args, home);
       const created = JSON.parse(out);
       const state = await refreshState();
@@ -193,12 +189,10 @@ export function apply(ctx, config = {}) {
     route('POST', `${API}/library/register`, async (req, res) => {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '').trim();
-      const setDefault = body.setDefault === true;
       if (!targetPath) throw new Error('请填写已有库的根目录路径');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法登记库');
       const args = ['library', 'register', '--path', targetPath];
-      if (setDefault) args.push('--set-default');
       args.push('--json');
       const out = await callCli(cli, args, home);
       const registered = JSON.parse(out);

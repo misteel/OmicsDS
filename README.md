@@ -6,7 +6,7 @@
 
 ## 已具备
 
-- 多库注册表（保存在本机 SSD，不依赖数据盘在线）
+- 多库注册表（保存在本机 SSD，不依赖数据盘在线）；所有库地位平等，不设默认库、主库或其他角色
 - 新建空库 / 登记已有库 / 库状态查看（`library.yaml`、目录骨架、README）
 - 数据集 `dataset.yaml` + `components.tsv`、自产资产 `asset.yaml` 的读取与校验
 - 本地目录缓存 + 离线库缓存元数据
@@ -18,7 +18,7 @@
 - **多版本数据集**：已核验的 `merge_versions` 版本组可合并为一个 dataset 记录，保留各版本文件与 `versions` / `aliases` / `merged_from_dataset_ids` 元数据，并拒绝把成员单独迁移造成重复记录
 - **可复用资产晋升**（`asset add`）：把工作区中稳定的大型早期产物复制进 `derived/<asset_id>/files/`，逐文件 SHA-256 校验并写 `asset.yaml`、`manifest.tsv`、`README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留不删除
 - `verify`：检查在线库的 dataset bundle、references、legacy 与 derived manifest；加 `--hash` 时重算并校验 SHA-256
-- **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「组学数据」原生风格页面，以短简介与结构化内容状态浏览数据集，支持检索、快速筛选、详情页签、可复用资产独立页、离线库提示和新建/登记库
+- **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「组学数据」原生风格页面，以短简介与结构化内容状态浏览数据集，支持顶部并列切换所有库/单个库、分列列表、检索与快速筛选、详情页签、按数据集归属的可复用资产、离线库提示和带原生文件夹选择的新建/登记库
 - **数据管理 Skill**（`skills/omics-data-steward/`）：本地数据核查、复用检查、面向界面的短文案约定与项目收尾建议（不负责联网找候选数据集）
 
 ## 快速开始（开发版）
@@ -28,7 +28,7 @@
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e .
-.venv\Scripts\omicsds.exe library create --path X:\OmicsStore --name "5TB 组学主库" --role main
+.venv\Scripts\omicsds.exe library create --path X:\OmicsStore --name "组学数据仓库"
 .venv\Scripts\omicsds.exe library status
 .venv\Scripts\omicsds.exe search 示例关键词
 .venv\Scripts\omicsds.exe show GSE12345
@@ -88,11 +88,12 @@ python -m venv .venv
 插件是 `packages/dsh-plugin/` 下的独立 DSH bundle（`omicsds-dsh-plugin`）。在 DSH 的 Plugins 页面使用本地目录安装，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。
 
 - 界面直接使用 DSH 原生颜色、字体、输入与表面层，不引入独立主题；
-- 列表显示短标题、来源/Assay/物种、紧凑论文引用与「内容可用 / 仅元数据 / 资料待补」状态；「原始数据未下载」作为中性信息展示；
-- 支持关键词高亮、快速切换「含原始数据 / 资料待补 / 多版本 / 有可复用资产」等有区分度的条件（数量为 0 的条件自动隐藏），以及可展开的类型 / Assay / 物种 / 标签筛选和排序；单库时直接显示库名与在线状态，不显示冗余的库切换；
-- 详情为档案页：概览（短简介、基本信息、论文与来源链接）、内容（按类型分组，短用途主视图，备注折叠）、版本、可复用资产；支持复制 ID、引用与相对路径；
-- 顶部提供「数据集 / 可复用资产」独立视图；可复用资产显示来源数据集、项目、Run、状态与复用说明；
-- 右上角「新建库」「登记已有库」调用 `omicsds` CLI（确认后执行，只初始化/登记，不搬数据），创建时可选主库/其他库与「设为默认库」；新建库的最终确认在原生风格模态内完成，可返回修改并保留输入，Esc 关闭；
+- **顶部库范围**始终并列显示「所有库」及每个已登记库，带在线/离线状态与数据集数量；点击即可切换范围。库是平等的数据位置，没有默认库或主从角色；
+- **列表按列组织**：数据集（标题、ID、来源与紧凑论文引用）、数据类型、物种、可用内容、大小；跨库查看「所有库」且存在多个库时增加「所在库」列。数据类型从结构化 Assay 概括为稳定短标签；标题中已有的类型前缀只在展示层拆到独立列，元数据原文不改写；
+- 支持关键词高亮、快速切换「含原始数据 / 资料待补 / 多版本 / 有可复用资产」等有区分度的条件（数量为 0 的条件自动隐藏），以及可展开的类型 / Assay / 物种 / 标签筛选和排序；库范围与搜索筛选联动；
+- 详情为档案页：顶部库标签仍可切换，详情内「概览 / 内容 / 版本 / 可复用资产」页签与标题、正文统一左对齐；概览、内容、版本行为保持简洁可读；支持复制 ID、引用与相对路径；
+- 可复用资产只属于对应数据集，在详情页签内显示来源、项目、Run、状态与复用说明；主界面不再设独立的资产浏览页；
+- 右上角「新建库」「登记已有库」调用 `omicsds` CLI（确认后执行，只初始化/登记，不搬数据）。路径既可手动填写，也可点击「选择文件夹…」调用 DSH 原生目录选择器；模态使用半透明模糊遮罩保留页面上下文。新建库只核对名称与路径，不询问库角色或默认库；最终确认仍在模态内完成，可返回修改并保留输入，Esc 关闭；
 - 插件自动发现 CLI 的顺序：配置/环境变量 `OMICSDS_CLI` → 仓库 `.venv` → PATH 中的 `omicsds`。数据目录注册表默认 `%LOCALAPPDATA%\OmicsDS`（或 `OMICSDS_HOME`）。
 
 ## 数据管理 Skill

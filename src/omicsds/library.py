@@ -23,7 +23,7 @@ LIBRARY_DIRS = [
     "legacy",
 ]
 
-LIBRARY_README = """# 组学数据主库
+LIBRARY_README = """# 组学数据仓库
 
 - 库名：{name}
 - 库 ID：{library_id}
@@ -78,7 +78,7 @@ def _overlaps(a: Path, b: Path) -> bool:
         return False
 
 
-def create_library(root: str | os.PathLike[str], name: str, *, library_id: str | None = None, role: str = "other", home: str | os.PathLike[str] | None = None, set_default: bool | None = None) -> dict[str, Any]:
+def create_library(root: str | os.PathLike[str], name: str, *, library_id: str | None = None, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Create an empty library by initializing directories and a marker. No data is copied."""
     name = (name or "").strip()
     if not name:
@@ -119,21 +119,19 @@ def create_library(root: str | os.PathLike[str], name: str, *, library_id: str |
         "schema": LIBRARY_SCHEMA,
         "id": library_id,
         "name": name,
-        "role": role,
         "created_at": created_at,
     }
     dump_yaml(marker_path(target), marker)
     (target / "README.md").write_text(LIBRARY_README.format(name=name, library_id=library_id, created_at=created_at), encoding="utf-8", newline="\n")
     write_index_xlsx(target / "INDEX.xlsx", [], [], [])
 
-    record = {"id": library_id, "name": name, "path": str(target), "role": role, "added_at": created_at, "last_seen": created_at}
-    make_default = True if set_default is None and not registry.get("libraries") else bool(set_default)
-    add_library_record(registry, record, make_default=make_default)
+    record = {"id": library_id, "name": name, "path": str(target), "added_at": created_at, "last_seen": created_at}
+    add_library_record(registry, record)
     save_registry(registry, home)
     return {"library": record, "marker": marker, "created": True}
 
 
-def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[str] | None = None, set_default: bool = False) -> dict[str, Any]:
+def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Register an existing library (marker already present) without modifying its contents."""
     target = resolve_path(root)
     marker = read_marker(target)
@@ -149,21 +147,12 @@ def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[st
         "id": marker["id"],
         "name": marker.get("name", marker["id"]),
         "path": str(target),
-        "role": marker.get("role", "other"),
         "added_at": (same_id or {}).get("added_at") or marker.get("created_at") or now_iso(),
         "last_seen": now_iso(),
     }
-    add_library_record(registry, record, make_default=set_default)
+    add_library_record(registry, record)
     save_registry(registry, home)
     return {"library": record, "marker": marker, "created": same_id is None}
-
-
-def set_default_library(library_id: str, *, home: str | os.PathLike[str] | None = None) -> None:
-    registry = load_registry(home)
-    if not find_registered(registry, library_id=library_id):
-        raise LibraryError(f"library not registered: {library_id}")
-    registry["default_library"] = library_id
-    save_registry(registry, home)
 
 
 def probe_library(record: dict[str, Any]) -> tuple[bool, str | None]:

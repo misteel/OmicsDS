@@ -12,7 +12,7 @@ from omicsds.catalog import refresh_catalog, resolve_dataset, search_datasets
 from omicsds.library import LibraryError, create_library, register_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
-from omicsds.registry import load_registry
+from omicsds.registry import load_registry, registry_path
 from omicsds.transfer import TransferError, _copy_one_file, apply_migration, verify_library
 from omicsds.util import dump_yaml, load_yaml, long_path, remove_tree
 
@@ -78,7 +78,7 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_create_library_structure_and_registry(self):
-        res = create_library(self.lib, "Test main library", home=self.home, role="main")
+        res = create_library(self.lib, "Test demo library", home=self.home)
         lib_id = res["library"]["id"]
         self.assertTrue((self.lib / ".omics-library" / "library.yaml").exists())
         for rel in ["datasets/public", "datasets/own", "derived", "references", "staging", "legacy"]:
@@ -90,7 +90,8 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(wb["Datasets"]["A1"].value, "数据集 ID")
         wb.close()
         reg = load_registry(self.home)
-        self.assertEqual(reg["default_library"], lib_id)
+        self.assertNotIn("default_library", reg)
+        self.assertNotIn("role", reg["libraries"][0])
         self.assertEqual(len(reg["libraries"]), 1)
 
     def test_create_rejects_non_empty_and_overlap(self):
@@ -107,11 +108,27 @@ class LibraryAndCatalogTest(unittest.TestCase):
     def test_register_existing_library(self):
         res = create_library(self.lib, "Main", home=self.home)
         self.home2 = self.root / "home2"
-        # drop registry copy and register existing library from another home
-        self.assertIsNone(load_registry(self.home2).get("default_library"))
+        # Drop registry copy and register the existing library from another home.
+        self.assertNotIn("default_library", load_registry(self.home2))
         out = register_library(self.lib, home=self.home2)
         self.assertEqual(out["library"]["id"], res["library"]["id"])
         self.assertTrue(load_registry(self.home2)["libraries"])
+
+    def test_legacy_registry_fields_are_normalized(self):
+        create_library(self.lib, "Demo", home=self.home)
+        p = registry_path(self.home)
+        legacy = load_yaml(p) or {}
+        legacy["default_library"] = legacy["libraries"][0]["id"]
+        legacy["libraries"][0]["role"] = "main"
+        dump_yaml(p, legacy)
+        reg = load_registry(self.home)
+        self.assertNotIn("default_library", reg)
+        self.assertNotIn("role", reg["libraries"][0])
+        # The next persisted operation cleans legacy fields from disk too.
+        register_library(self.lib, home=self.home)
+        saved = load_yaml(p) or {}
+        self.assertNotIn("default_library", saved)
+        self.assertNotIn("role", saved["libraries"][0])
 
     def test_catalog_search_show_asset_and_excel(self):
         create_library(self.lib, "Main", home=self.home)

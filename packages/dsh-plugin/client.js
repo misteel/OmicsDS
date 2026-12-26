@@ -171,6 +171,59 @@ window.__ModuleLoader__.load({
       return d.origin === 'own' ? '自有 / 合作项目' : '未记录来源论文';
     }
 
+    // Presentation-only columns: never rewrite dataset metadata for the list.
+    function titleParts(d) {
+      const raw = compact(d.title) || compact(d.dataset_id);
+      const m = raw.match(/^(single-cell RNA-seq|single-nucleus RNA-seq|single-cell ATAC-seq|single-nucleus ATAC-seq|bulk RNA-seq|scATAC-seq|snATAC-seq|scRNA-seq|snRNA-seq|RNA-seq|ATAC-seq|CUT&Tag|ChIP-seq)\s*[—–-]\s*(.+)$/i);
+      if (m) return { title: m[2].trim(), prefix: m[1].trim() };
+      return { title: raw, prefix: '' };
+    }
+
+    function dataTypeOf(d) {
+      const raw = compact(d.assay);
+      const a = raw.toLowerCase();
+      if (/spatial|stereo-seq|visium|slide-seq/.test(a)) return '空间转录组';
+      if (/multiome|multimodal|multi-modal/.test(a)) return '单细胞多组学';
+      if (/proteom|mass.?spec|lc-ms|tmt/.test(a)) return '蛋白质组';
+      if (/methyl/.test(a)) return 'DNA 甲基化';
+      if (/single[- ]?(?:cell|nucleus).*atac|scatac|snatac/.test(a)) return '单细胞 ATAC-seq';
+      if (/single[- ]?(?:cell|nucleus).*(?:rna|transcript)|scrna|snrna|smart-seq|drop-seq|cel-seq/.test(a)) return '单细胞转录组';
+      if (/bulk.*rna|rna-seq/.test(a)) return 'bulk RNA-seq';
+      if (/atac/.test(a)) return 'ATAC-seq';
+      if (/chip/.test(a)) return 'ChIP-seq';
+      return raw.split(/[（(]/)[0].trim() || '未标注';
+    }
+
+    const SPECIES_LABEL = {
+      'Homo sapiens': '人',
+      'Mus musculus': '小鼠',
+      'Rattus norvegicus': '大鼠',
+      'Macaca fascicularis': '食蟹猴',
+      'Canis lupus familiaris': '犬',
+      'Sus scrofa': '猪',
+      'Danio rerio': '斑马鱼',
+      'Drosophila melanogaster': '果蝇',
+      'Arabidopsis thaliana': '拟南芥',
+      'Saccharomyces cerevisiae': '酿酒酵母',
+    };
+
+    function speciesLabels(raw) {
+      return compact(raw).split(';').map((s) => s.trim()).filter(Boolean).map((s) => SPECIES_LABEL[s] || s);
+    }
+
+    function speciesText(raw) {
+      const labels = speciesLabels(raw);
+      if (!labels.length) return '未标注';
+      if (labels.length <= 2) return labels.join(' / ');
+      return `${labels.slice(0, 2).join(' / ')} +${labels.length - 2}`;
+    }
+
+    function folderNameOf(raw) {
+      const s = compact(raw).replace(/[\\/]+$/, '');
+      const parts = s.split(/[\\/]/).filter(Boolean);
+      return parts.length ? parts[parts.length - 1] : '';
+    }
+
     function shortPurpose(c) {
       const explicit = compact(c.purpose_short);
       if (explicit) return explicit;
@@ -369,45 +422,13 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function AssetPanel({ assets, query, setQuery, onOpenDataset }) {
-      const tokens = tokensOf(query);
-      const rows = assets.filter((a) => {
-        if (!tokens.length) return true;
-        const s = [a.title, a.asset_id, a.description, a.asset_type, a.project, a.run, a.reuse_notes, ...(a.derived_from || [])].join(' ').toLowerCase();
-        return tokens.every((t) => s.includes(t));
-      }).slice().sort((a, b) => String(a.title || a.asset_id).localeCompare(String(b.title || b.asset_id), 'zh-CN'));
-      return h('div', { className: 'od-view' },
-        h('div', { className: 'od-toolbar' },
-          h('div', { className: 'od-searchrow' },
-            h('label', { className: 'od-searchbox' },
-              h(SearchIcon),
-              h('input', {
-                className: 'od-input od-search', type: 'search', value: query,
-                placeholder: '搜索资产、用途、项目或来源数据集',
-                onChange: (e) => setQuery(e.target.value), 'aria-label': '搜索可复用资产',
-              }),
-            ),
-            query ? h('button', { type: 'button', className: 'od-btn od-btn-ghost', onClick: () => setQuery('') }, '清除') : null,
-          ),
-        ),
-        !rows.length ? h('div', { className: 'od-empty' },
-          h('div', { className: 'od-empty-title' }, assets.length ? '没有匹配的可复用资产' : '还没有可复用资产'),
-          h('div', { className: 'od-muted' }, assets.length ? '试试更换关键词或清除搜索。' : '由 Agent 使用 omicsds asset add 登记后，会显示在这里。'),
-        ) : h('div', { className: 'od-list od-list-assets' },
-          h('div', { className: 'od-listhead' },
-            h('span', null, `${rows.length}${rows.length === assets.length ? '' : ` / ${assets.length}`} 项可复用资产`),
-            h('span', { className: 'od-muted' }, '点击展开详情'),
-          ),
-          rows.map((a) => h(AssetCard, { key: `${a.library_id}::${a.asset_id}`, asset: a, onOpenDataset })),
-        ),
-      );
-    }
-
     function DatasetDetail({ dataset: d, onBack, duplicates, onOpenDataset, toast }) {
       const [section, setSection] = React.useState('overview');
       const lib = { name: d.library_name || d.library_id || '' };
       const readiness = readinessOf(d);
       const intro = introOf(d);
+      const titleInfo = titleParts(d);
+      const typeName = titleInfo.prefix || dataTypeOf(d);
       const comps = d.components || [];
       const versions = d.versions || [];
       const assets = d.derived_assets || [];
@@ -573,9 +594,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'od-eyebrow' },
               h('span', { className: 'od-mono' }, d.dataset_id || ''),
               h('span', { className: 'od-tag' }, ORIGIN_LABEL[d.origin] || d.origin || '数据集'),
+              h('span', { className: 'od-tag' }, typeName),
               h('span', { className: 'od-muted' }, online ? '在线' : '离线缓存'),
             ),
-            h('h2', { className: 'od-detail-title' }, d.title || d.dataset_id || ''),
+            h('h2', { className: 'od-detail-title', title: d.title || '' }, titleInfo.title || d.dataset_id || ''),
             h('div', { className: 'od-detail-status' },
               h(StatusLine, { tone: readiness.tone }, readiness.label),
               h('span', { className: 'od-muted' }, readiness.detail),
@@ -584,7 +606,7 @@ window.__ModuleLoader__.load({
             !online ? h('div', { className: 'od-inline-note' }, `库「${lib.name}」当前离线，仅显示缓存元数据。`) : null,
             dups.length ? h('div', { className: 'od-inline-note' }, '此数据集在多个库中存在；不会自动合并或删除。') : null,
           ),
-          h('div', { className: 'od-tabs', role: 'tablist', 'aria-label': '数据集详情' },
+          h('div', { className: 'od-tabs od-detail-tabs', role: 'tablist', 'aria-label': '数据集详情' },
             tabs.map(([key, label, count]) => h('button', {
               key, type: 'button', role: 'tab', id: `od-tab-${key}`, 'aria-selected': section === key,
               'aria-controls': 'od-detail-panel', tabIndex: section === key ? 0 : -1,
@@ -597,15 +619,17 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function DatasetList({ datasets, libraries, duplicates, needsCount, query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen, onOpen }) {
+    function DatasetList({ datasets, libraries, scope, setScope, query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen, onOpen }) {
       const tokens = tokensOf(query);
       const advancedKeys = ['origin', 'assay', 'species', 'tag'];
       const activeFilters = advancedKeys.filter((k) => filters[k]).map((k) => [k, k === 'origin' ? (ORIGIN_LABEL[filters[k]] || filters[k]) : filters[k]]);
-      const assayOptions = Array.from(new Set(datasets.map((d) => compact(d.assay)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
-      const speciesOptions = Array.from(new Set(datasets.map((d) => compact(d.species)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
-      const tagOptions = Array.from(new Set(datasets.flatMap((d) => d.tags || []).map(compact).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
-      const rows = datasets.filter((d) => {
-        if (libraries.length > 1 && filters.library && d.library_id !== filters.library) return false;
+      const currentLibrary = scope === 'all' ? null : (libraries.find((l) => l.id === scope) || null);
+      const scoped = scope === 'all' ? datasets : datasets.filter((d) => d.library_id === scope);
+      const showLibrary = scope === 'all' && libraries.length > 1;
+      const assayOptions = Array.from(new Set(scoped.map((d) => compact(d.assay)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      const speciesOptions = Array.from(new Set(scoped.map((d) => compact(d.species)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      const tagOptions = Array.from(new Set(scoped.flatMap((d) => d.tags || []).map(compact).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      const rows = scoped.filter((d) => {
         if (filters.origin && d.origin !== filters.origin) return false;
         if (filters.assay && compact(d.assay) !== filters.assay) return false;
         if (filters.species && compact(d.species) !== filters.species) return false;
@@ -631,39 +655,32 @@ window.__ModuleLoader__.load({
         if (r === 0) r = compact(a.title || a.dataset_id).localeCompare(compact(b.title || b.dataset_id), 'zh-CN');
         return r * sort.dir;
       });
-      const anyFilter = !!query || quick !== 'all' || !!(filters.library && libraries.length > 1) || activeFilters.length > 0;
+      const anyFilter = !!query || quick !== 'all' || activeFilters.length > 0;
       const clearAll = () => {
         setQuery('');
         setQuick('all');
-        setFilters({ library: '', origin: '', assay: '', species: '', tag: '' });
+        setFilters({ origin: '', assay: '', species: '', tag: '' });
       };
-      const withRaw = datasets.filter((d) => (d.components || []).some((c) => c.type === 'raw' && c.local_status === 'downloaded')).length;
-      const multiVersion = datasets.filter((d) => (d.versions || []).length >= 2).length;
-      const withAssets = datasets.filter((d) => (d.derived_assets || []).length).length;
+      const withRaw = scoped.filter((d) => (d.components || []).some((c) => c.type === 'raw' && c.local_status === 'downloaded')).length;
+      const needs = scoped.filter((d) => missingInfo(d).length > 0).length;
+      const multiVersion = scoped.filter((d) => (d.versions || []).length >= 2).length;
+      const withAssets = scoped.filter((d) => (d.derived_assets || []).length).length;
       const quickItems = [
-        ['all', '全部', datasets.length],
+        ['all', '全部', scoped.length],
         ['raw', '含原始数据', withRaw],
-        ['needs', '资料待补', needsCount],
+        ['needs', '资料待补', needs],
         ['versions', '多版本', multiVersion],
         ['assets', '有可复用资产', withAssets],
       ].filter(([key, , count]) => key === 'all' || count > 0);
 
       return h('div', { className: 'od-view' },
         h('div', { className: 'od-toolbar' },
-          libraries.length > 1 ? h('div', { className: 'od-libstrip', role: 'group', 'aria-label': '按库筛选' },
-            libraries.map((l) => h('button', {
-              key: l.id, type: 'button', title: l.path,
-              className: `od-chip${filters.library === l.id ? ' od-chip-on' : ''}${l.online ? '' : ' od-chip-off'}`,
-              'aria-pressed': filters.library === l.id,
-              onClick: () => setFilters((f) => ({ ...f, library: f.library === l.id ? '' : l.id })),
-            }, h(StatusDot, { tone: l.online ? 'ok' : 'off' }), l.name, l.online ? '' : ' · 离线')),
-          ) : null,
           h('div', { className: 'od-searchrow' },
             h('label', { className: 'od-searchbox' },
               h(SearchIcon),
               h('input', {
                 className: 'od-input od-search', type: 'search', value: query,
-                placeholder: '搜索名称、ID、论文、标签、内容用途',
+                placeholder: '搜索数据集名称、ID、论文、标签、用途',
                 onChange: (e) => setQuery(e.target.value), 'aria-label': '搜索数据集',
               }),
             ),
@@ -713,63 +730,97 @@ window.__ModuleLoader__.load({
           ) : null,
         ),
         !rows.length ? h('div', { className: 'od-empty' },
-          h('div', { className: 'od-empty-title' }, '没有匹配的数据集'),
-          h('div', { className: 'od-muted' }, '试试更换关键词，或清除当前筛选条件。'),
-          anyFilter ? h('button', { type: 'button', className: 'od-btn', onClick: clearAll }, '清除搜索与筛选') : null,
-        ) : h('div', { className: 'od-list' },
-          h('div', { className: 'od-listhead' },
-            h('span', null, rows.length === datasets.length ? `${datasets.length} 个数据集` : `${rows.length} / ${datasets.length} 个数据集`),
+          h('div', { className: 'od-empty-title' }, scoped.length ? '没有匹配的数据集' : (currentLibrary ? '这个库还没有数据集' : '库里还没有数据集')),
+          h('div', { className: 'od-muted' }, scoped.length ? '试试更换关键词，或清除当前筛选条件。' : '使用 Agent 和 omicsds CLI 登记或迁移后，刷新即可看到。'),
+          anyFilter ? h('button', { type: 'button', className: 'od-btn', onClick: clearAll }, '清除搜索与筛选') : (scope !== 'all' ? h('button', { type: 'button', className: 'od-btn', onClick: () => setScope('all') }, '查看所有库') : null),
+        ) : h(React.Fragment, null,
+          h('div', { className: 'od-resultbar' },
+            h('span', null, rows.length === scoped.length ? `${scoped.length} 个数据集` : `${rows.length} / ${scoped.length} 个数据集`),
             h('span', { className: 'od-muted' }, '选择一行查看详情'),
           ),
-          rows.map((d) => {
-            const ready = readinessOf(d);
-            const paper = paperLine(d);
-            const size = formatSize(d.size_gib);
-            return h('button', {
-              key: `${d.library_id}::${d.dataset_id}`, type: 'button', className: 'od-row',
-              onClick: () => onOpen(`${d.library_id}::${d.dataset_id}`),
-              'aria-label': `${d.title || d.dataset_id}，${ready.label}`,
-            },
-              h('span', { className: 'od-row-main' },
-                h('span', { className: 'od-row-title' }, h(Highlight, { text: d.title || d.dataset_id, tokens })),
-                h('span', { className: 'od-row-meta' },
-                  h('span', { className: 'od-mono od-row-id' }, h(Highlight, { text: d.dataset_id, tokens })),
-                  h('span', { className: 'od-tag od-tag-soft' }, ORIGIN_LABEL[d.origin] || d.origin || '数据集'),
-                  compact(d.assay) ? h('span', { className: 'od-sep' }, '·') : null,
-                  compact(d.assay) ? h('span', { className: 'od-row-assay' }, h(Highlight, { text: compact(d.assay), tokens })) : null,
-                  compact(d.species) ? h('span', { className: 'od-sep' }, '·') : null,
-                  compact(d.species) ? h('span', { className: 'od-row-species' }, compact(d.species)) : null,
+          h('div', { className: `od-list od-table${showLibrary ? ' od-table-with-lib' : ''}` },
+            h('div', { className: 'od-listhead' },
+              h('span', null, '数据集'),
+              h('span', null, '数据类型'),
+              h('span', { className: 'od-col-species' }, '物种'),
+              h('span', null, '可用内容'),
+              h('span', { className: 'od-col-size' }, '大小'),
+              showLibrary ? h('span', { className: 'od-col-lib' }, '所在库') : null,
+            ),
+            rows.map((d) => {
+              const ready = readinessOf(d);
+              const paper = paperLine(d);
+              const size = formatSize(d.size_gib);
+              const info = titleParts(d);
+              const typeName = info.prefix || dataTypeOf(d);
+              const speciesFull = speciesLabels(d.species).join(' / ') || '未标注';
+              const assetsCount = (d.derived_assets || []).length;
+              return h('button', {
+                key: `${d.library_id}::${d.dataset_id}`, type: 'button', className: 'od-row',
+                onClick: () => onOpen(`${d.library_id}::${d.dataset_id}`),
+                title: `查看详情：${d.title || d.dataset_id}`,
+                'aria-label': `${info.title || d.dataset_id}，数据类型 ${typeName}，${ready.label}`,
+              },
+                h('span', { className: 'od-cell od-cell-main' },
+                  h('span', { className: 'od-row-title' }, h(Highlight, { text: info.title || d.dataset_id, tokens })),
+                  h('span', { className: 'od-row-sub' },
+                    h('span', { className: 'od-mono od-row-id' }, h(Highlight, { text: d.dataset_id, tokens })),
+                    h('span', { className: 'od-tag od-tag-soft' }, ORIGIN_LABEL[d.origin] || d.origin || '数据集'),
+                    h('span', { className: 'od-row-paper' }, h(Highlight, { text: paper, tokens })),
+                  ),
                 ),
-                h('span', { className: 'od-row-paper' }, paper ? h(Highlight, { text: paper, tokens }) : '未记录来源论文'),
-              ),
-              h('span', { className: 'od-row-ready' },
-                h(StatusLine, { tone: ready.tone }, ready.label),
-                h('span', { className: 'od-ready-detail' }, ready.detail),
-              ),
-              h('span', { className: 'od-row-side' },
-                size ? h('span', { className: 'od-row-size' }, size) : null,
-                h('span', { className: 'od-row-lib' }, d.library_name || d.library_id || '', d.library_online ? '' : ' · 离线'),
-                (d.derived_assets || []).length ? h('span', { className: 'od-row-assets' }, `${(d.derived_assets || []).length} 项可复用资产`) : null,
-              ),
-            );
-          }),
+                h('span', { className: 'od-cell od-cell-type', title: compact(d.assay) || typeName }, h('span', { className: 'od-type-name' }, typeName)),
+                h('span', { className: 'od-cell od-cell-species', title: speciesFull }, speciesText(d.species)),
+                h('span', { className: 'od-cell od-row-ready' },
+                  h(StatusLine, { tone: ready.tone }, ready.label),
+                  h('span', { className: 'od-ready-detail' }, ready.detail),
+                  assetsCount ? h('span', { className: 'od-row-assets' }, `${assetsCount} 项可复用资产`) : null,
+                ),
+                h('span', { className: 'od-cell od-cell-size' }, size || '—'),
+                showLibrary ? h('span', { className: 'od-cell od-cell-lib', title: d.library_name || d.library_id || '' },
+                  h('span', { className: 'od-truncate' }, d.library_name || d.library_id || '', d.library_online ? '' : ' · 离线')) : null,
+              );
+            }),
+          ),
         ),
       );
     }
 
-    function Panel() {
+    function LibraryTabs({ libraries, datasets, scope, onChange }) {
+      if (!libraries.length) return null;
+      const countFor = (id) => (id === 'all' ? datasets.length : datasets.filter((d) => d.library_id === id).length);
+      return h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
+        h('button', {
+          type: 'button', role: 'tab', 'aria-selected': scope === 'all',
+          className: `od-libtab${scope === 'all' ? ' od-libtab-on' : ''}`,
+          onClick: () => onChange('all'),
+        }, h('span', { className: 'od-libtab-name' }, '所有库'), h('span', { className: 'od-tab-count' }, countFor('all'))),
+        libraries.map((l) => h('button', {
+          key: l.id, type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
+          className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
+          onClick: () => onChange(l.id),
+        },
+          h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
+          h('span', { className: 'od-libtab-name' }, l.name),
+          h('span', { className: 'od-libtab-state' }, l.online ? '在线' : '离线'),
+          h('span', { className: 'od-tab-count' }, countFor(l.id)),
+        )),
+      );
+    }
+
+    function Panel({ pickDirectory }) {
       const [state, setState] = React.useState({ loading: true, error: null, catalog: null });
-      const [tab, setTab] = React.useState('datasets');
+      const [libraryScope, setLibraryScope] = React.useState('all');
       const [query, setQuery] = React.useState('');
-      const [assetQuery, setAssetQuery] = React.useState('');
-      const [filters, setFilters] = React.useState({ library: '', origin: '', assay: '', species: '', tag: '' });
+      const [filters, setFilters] = React.useState({ origin: '', assay: '', species: '', tag: '' });
       const [quick, setQuick] = React.useState('all');
       const [filterOpen, setFilterOpen] = React.useState(false);
       const [sort, setSort] = React.useState({ key: 'updated_at', dir: -1 });
       const [selectedKey, setSelectedKey] = React.useState(null);
       const [dialog, setDialog] = React.useState(null);
-      const [form, setForm] = React.useState({ path: '', name: '', role: 'other', setDefault: false });
+      const [form, setForm] = React.useState({ path: '', name: '' });
       const [confirming, setConfirming] = React.useState(false);
+      const [picking, setPicking] = React.useState(false);
       const [dialogError, setDialogError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [toast, setToast] = React.useState(null);
@@ -802,32 +853,56 @@ window.__ModuleLoader__.load({
       const cat = state.catalog || { libraries: [], datasets: [], assets: [], duplicates: [], warnings: [] };
       const datasets = cat.datasets || [];
       const libraries = cat.libraries || [];
-      const assets = cat.assets || [];
+      React.useEffect(() => {
+        if (state.catalog && libraryScope !== 'all' && !libraries.some((l) => l.id === libraryScope)) setLibraryScope('all');
+      }, [state.catalog, libraryScope, libraries]);
       const selected = React.useMemo(() => datasets.find((d) => `${d.library_id}::${d.dataset_id}` === selectedKey) || null, [datasets, selectedKey]);
-      const needsCount = React.useMemo(() => datasets.filter((d) => missingInfo(d).length > 0).length, [datasets]);
       const totalSize = datasets.reduce((n, d) => n + (Number(d.size_gib) || 0), 0);
       const onlineCount = libraries.filter((l) => l.online).length;
       const offline = libraries.filter((l) => !l.online);
       const dupCount = (cat.duplicates || []).length;
       let hud;
       if (!state.catalog && state.loading) hud = '正在读取本地目录…';
-      else if (libraries.length === 1) {
-        const only = libraries[0];
-        hud = `${only.name} · ${only.online ? '在线' : '离线'} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
-      } else if (libraries.length > 1) {
-        hud = `${onlineCount}/${libraries.length} 个库在线 · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
+      else if (libraries.length) {
+        const onlineText = onlineCount === libraries.length ? `${libraries.length} 个库在线` : `${onlineCount}/${libraries.length} 个库在线`;
+        hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
       } else hud = '尚未登记本地库';
 
       const openDialog = (mode) => {
         setDialogError('');
         setConfirming(false);
-        setForm({ path: '', name: '', role: 'other', setDefault: false });
+        setPicking(false);
+        setForm({ path: '', name: '' });
         setDialog(mode);
+      };
+
+      const chooseFolder = async () => {
+        if (busy || picking) return;
+        if (typeof pickDirectory !== 'function') { setDialogError('当前环境不支持文件夹选择，请手动填写路径'); return; }
+        setPicking(true);
+        setDialogError('');
+        try {
+          const chosen = await pickDirectory();
+          if (chosen) {
+            const selectedPath = String(chosen).trim();
+            if (selectedPath) {
+              setForm((f) => ({
+                ...f,
+                path: selectedPath,
+                name: dialog === 'create' && !f.name.trim() ? folderNameOf(selectedPath) : f.name,
+              }));
+            }
+          }
+        } catch (err) {
+          setDialogError(err?.message || String(err));
+        } finally {
+          setPicking(false);
+        }
       };
 
       const submitLibrary = async (ev) => {
         ev.preventDefault();
-        if (busy || !dialog) return;
+        if (busy || picking || !dialog) return;
         const path = form.path.trim();
         const name = form.name.trim();
         if (!path) { setDialogError('请填写库根目录'); return; }
@@ -840,11 +915,11 @@ window.__ModuleLoader__.load({
           const result = await api(`/library/${dialog}`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(dialog === 'create'
-              ? { path, name, role: form.role, setDefault: form.setDefault }
-              : { path, setDefault: form.setDefault }),
+            body: JSON.stringify(dialog === 'create' ? { path, name } : { path }),
           });
           setState({ loading: false, error: null, catalog: result });
+          const addedId = result.created?.library?.id || result.registered?.library?.id;
+          if (addedId) setLibraryScope(addedId);
           setDialog(null);
           setToast(dialog === 'create' ? `已创建空库：${name}` : '已登记已有库');
         } catch (err) {
@@ -857,8 +932,12 @@ window.__ModuleLoader__.load({
       const openDatasetById = (id) => {
         const d = datasets.find((x) => x.dataset_id === id);
         if (!d) { setToast(`未找到数据集：${id}`); return; }
-        setTab('datasets');
         setSelectedKey(`${d.library_id}::${d.dataset_id}`);
+      };
+
+      const changeScope = (id) => {
+        setLibraryScope(id);
+        setSelectedKey(null);
       };
 
       const manualRefresh = async () => {
@@ -899,8 +978,6 @@ window.__ModuleLoader__.load({
               h('div', { className: 'od-confirm' },
                 h('dl', { className: 'od-facts od-facts-comp' },
                   h(Fact, { label: '库名称' }, form.name.trim()),
-                  h(Fact, { label: '库角色' }, form.role === 'main' ? '主库' : '其他库'),
-                  h(Fact, { label: '设为默认库' }, form.setDefault ? '是' : '否'),
                 ),
                 h('div', null,
                   h('div', { className: 'od-label' }, '库根目录'),
@@ -910,36 +987,27 @@ window.__ModuleLoader__.load({
             )
           : h(React.Fragment, null,
               h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记磁盘上已有的 omicsds 库，不移动或修改其中的数据文件。'),
-              h('label', { className: 'od-field' },
-                h('span', null, dialog === 'create' ? '库根目录' : '已有库根目录'),
-                h('input', {
-                  className: 'od-input od-full', value: form.path,
-                  placeholder: dialog === 'create' ? '例如 X:\\OmicsStore' : '包含 .omics-library 的库根目录',
-                  onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true,
-                }),
-                h('span', { className: 'od-hint' }, dialog === 'create' ? '建议选择一个空目录或尚不存在的位置。' : '路径需指向已存在的 omicsds 库。'),
+              h('div', { className: 'od-field' },
+                h('label', { htmlFor: 'od-lib-path' }, dialog === 'create' ? '库根目录' : '已有库根目录'),
+                h('div', { className: 'od-pathrow' },
+                  h('input', {
+                    id: 'od-lib-path', className: 'od-input od-pathinput', value: form.path, disabled: busy || picking,
+                    placeholder: dialog === 'create' ? '例如 X:\\OmicsStore' : '包含 .omics-library 的库根目录',
+                    onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true,
+                  }),
+                  h('button', { type: 'button', className: 'od-btn od-pickbtn', onClick: chooseFolder, disabled: busy || picking }, picking ? '选择中…' : '选择文件夹…'),
+                ),
+                h('span', { className: 'od-hint' }, dialog === 'create' ? '可手动填写，也可选择现有文件夹；新建库请选择空文件夹或尚不存在的位置。' : '选择包含 .omics-library 的库文件夹，也可以手动填写路径。'),
               ),
               dialog === 'create' ? h(React.Fragment, null,
-          h('label', { className: 'od-field' },
-            h('span', null, '库名称'),
-            h('input', {
-              className: 'od-input od-full', value: form.name, placeholder: '例如 组学主库',
-              onChange: (e) => setForm((f) => ({ ...f, name: e.target.value })),
-            }),
-          ),
-          h('label', { className: 'od-field' },
-            h('span', null, '库角色'),
-            h('select', { className: 'od-select od-full', value: form.role, onChange: (e) => setForm((f) => ({ ...f, role: e.target.value })) },
-              h('option', { value: 'main' }, '主库'),
-              h('option', { value: 'other' }, '其他库'),
-            ),
-            h('span', { className: 'od-hint' }, '主库用于默认检索与后续登记；仍可同时登记其他库。'),
-          ),
+                h('label', { className: 'od-field' },
+                  h('span', null, '库名称'),
+                  h('input', {
+                    className: 'od-input od-full', value: form.name, placeholder: '例如 实验组学库', disabled: busy || picking,
+                    onChange: (e) => setForm((f) => ({ ...f, name: e.target.value })),
+                  }),
+                ),
               ) : null,
-              h('label', { className: 'od-check' },
-                h('input', { type: 'checkbox', checked: form.setDefault, onChange: (e) => setForm((f) => ({ ...f, setDefault: e.target.checked })) }),
-                '设为默认库',
-              ),
             ),
         dialogError ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, dialogError) : null,
         h('div', { className: 'od-modal-actions' },
@@ -948,7 +1016,7 @@ window.__ModuleLoader__.load({
             onClick: () => { if (confirmingCreate) { setDialogError(''); setConfirming(false); } else setDialog(null); },
           }, confirmingCreate ? '返回修改' : '取消'),
           h('button', {
-            type: 'submit', className: 'od-btn od-btn-primary', disabled: busy, autoFocus: confirmingCreate,
+            type: 'submit', className: 'od-btn od-btn-primary', disabled: busy || picking, autoFocus: confirmingCreate,
           }, busy ? '处理中…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库'))),
         ),
       )) : null;
@@ -957,43 +1025,31 @@ window.__ModuleLoader__.load({
         head,
         h('div', { className: 'od-main' },
           h('div', { className: 'od-page' },
+            h(LibraryTabs, { libraries, datasets, scope: libraryScope, onChange: changeScope }),
             toast ? h('div', { className: 'od-notice od-notice-ok', role: 'status' }, toast) : null,
             state.error && datasets.length ? h('div', { className: 'od-notice od-notice-warn' }, `刷新目录失败：${state.error}。当前显示本地缓存。`) : null,
             offline.length ? h('div', { className: 'od-notice od-notice-warn' }, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
             dupCount ? h('div', { className: 'od-notice od-notice-warn' }, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null,
             (cat.warnings || []).filter((w) => !/offline/i.test(w) && !/离线/.test(w)).slice(0, 2).map((w, i) => h('div', { className: 'od-notice od-notice-warn', key: i }, w)),
 
-            !selected ? h(React.Fragment, null,
-              h('div', { className: 'od-tabs od-top-tabs', role: 'tablist', 'aria-label': '组学数据视图' },
-                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'datasets', className: `od-tab${tab === 'datasets' ? ' od-tab-on' : ''}`, onClick: () => { setTab('datasets'); setQuery(''); } },
-                  '数据集', h('span', { className: 'od-tab-count' }, datasets.length)),
-                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'assets', className: `od-tab${tab === 'assets' ? ' od-tab-on' : ''}`, onClick: () => { setTab('assets'); setSelectedKey(null); } },
-                  '可复用资产', h('span', { className: 'od-tab-count' }, assets.length)),
+            state.error && !datasets.length ? h('div', { className: 'od-notice od-notice-error' }, `无法读取本地目录：${state.error}`) : null,
+            !state.loading && !state.error && !libraries.length ? h('div', { className: 'od-empty' },
+              h('div', { className: 'od-empty-title' }, '还没有登记本地库'),
+              h('div', { className: 'od-muted' }, '创建空库，或登记磁盘上已有的库。'),
+              h('div', { className: 'od-empty-actions' },
+                h('button', { type: 'button', className: 'od-btn', onClick: () => openDialog('register') }, '登记已有库'),
+                h('button', { type: 'button', className: 'od-btn od-btn-primary', onClick: () => openDialog('create') }, '新建库'),
               ),
-              state.error && !datasets.length ? h('div', { className: 'od-notice od-notice-error' }, `无法读取本地目录：${state.error}`) : null,
-              !state.loading && !state.error && !libraries.length ? h('div', { className: 'od-empty' },
-                h('div', { className: 'od-empty-title' }, '还没有登记本地库'),
-                h('div', { className: 'od-muted' }, '创建空库，或登记磁盘上已有的库。'),
-                h('div', { className: 'od-empty-actions' },
-                  h('button', { type: 'button', className: 'od-btn', onClick: () => openDialog('register') }, '登记已有库'),
-                  h('button', { type: 'button', className: 'od-btn od-btn-primary', onClick: () => openDialog('create') }, '新建库'),
-                ),
-              ) : null,
-              tab === 'datasets' && (datasets.length || libraries.length) ? (
-                datasets.length ? h(DatasetList, {
-                  datasets, libraries, duplicates: cat.duplicates || [], needsCount,
-                  query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen,
-                  onOpen: setSelectedKey,
-                }) : h('div', { className: 'od-empty' },
-                  h('div', { className: 'od-empty-title' }, '库里还没有数据集'),
-                  h('div', { className: 'od-muted' }, '使用 Agent 和 omicsds CLI 登记或迁移后，刷新即可看到。'),
-                )
-              ) : null,
-              tab === 'assets' && libraries.length ? h(AssetPanel, { assets, query: assetQuery, setQuery: setAssetQuery, onOpenDataset: openDatasetById }) : null,
-            ) : h(DatasetDetail, {
+            ) : null,
+            !selected && libraries.length ? h(DatasetList, {
+              datasets, libraries, scope: libraryScope, setScope: setLibraryScope,
+              query, setQuery, filters, setFilters, quick, setQuick, sort, setSort, filterOpen, setFilterOpen,
+              onOpen: setSelectedKey,
+            }) : null,
+            selected ? h(DatasetDetail, {
               key: selectedKey, dataset: selected, onBack: () => setSelectedKey(null),
               duplicates: cat.duplicates || [], onOpenDataset: openDatasetById, toast: setToast,
-            }),
+            }) : null,
           ),
         ),
         dialogs,
@@ -1020,17 +1076,26 @@ window.__ModuleLoader__.load({
 .od-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: transparent; color: var(--dsw-alias-label-primary); }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-quickchip:focus-visible, .od-tab:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-quickchip:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
 .od-notice-error { border-color: var(--dsw-alias-state-error-primary); }
 .od-tabs { display: flex; align-items: center; gap: 20px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .od-top-tabs { margin-top: 2px; }
+.od-detail-tabs { padding: 0 20px; }
 .od-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 8px 1px 9px; margin-bottom: -1px; cursor: pointer; }
 .od-tab:hover { color: var(--dsw-alias-label-primary); }
 .od-tab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom: 2px solid var(--dsw-alias-brand-primary); }
 .od-tab-count { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border-radius: 999px; padding: 0 6px; line-height: 17px; }
+.od-libtabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-bottom: 2px; }
+.od-libtab { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 7px 11px 8px; cursor: pointer; }
+.od-libtab:first-child { padding-left: 1px; }
+.od-libtab:hover { color: var(--dsw-alias-label-primary); }
+.od-libtab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom-color: var(--dsw-alias-brand-primary); }
+.od-libtab-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-libtab-state { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.od-libtab-offline .od-libtab-state { color: var(--dsw-alias-state-warn-primary); }
 .od-toolbar { display: flex; flex-direction: column; gap: 10px; }
 .od-libstrip { display: flex; flex-wrap: wrap; gap: 6px; }
 .od-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; white-space: nowrap; }
@@ -1065,19 +1130,27 @@ window.__ModuleLoader__.load({
 .od-fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .od-fld-label { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .od-filter-actions { display: flex; align-items: center; justify-content: flex-end; }
+.od-resultbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 2px 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .od-list { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
-.od-listhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.od-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px 132px; grid-template-areas: "main ready side"; align-items: center; gap: 16px; width: 100%; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); background: transparent; color: inherit; font: inherit; text-align: left; padding: 12px 14px; cursor: pointer; }
+.od-table .od-listhead, .od-table .od-row { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(124px, .82fr) minmax(84px, .5fr) minmax(172px, .95fr) 82px; align-items: center; column-gap: 18px; }
+.od-table.od-table-with-lib .od-listhead, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(230px, 1.8fr) minmax(118px, .78fr) minmax(80px, .48fr) minmax(166px, .92fr) 78px 110px; }
+.od-listhead { padding: 8px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: 1.45; color: var(--dsw-alias-label-secondary); }
+.od-table .od-listhead span { min-width: 0; white-space: nowrap; }
+.od-col-size { text-align: right; }
+.od-row { width: 100%; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); background: transparent; color: inherit; font: inherit; text-align: left; padding: 11px 14px; cursor: pointer; }
 .od-row:last-child { border-bottom: 0; }
 .od-row:hover { background: var(--dsw-alias-bg-layer-2); }
 .od-row:focus-visible { outline-offset: -2px; }
-.od-row-main { grid-area: main; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.od-cell { display: block; min-width: 0; }
+.od-cell-main { display: flex; flex-direction: column; gap: 3px; }
 .od-row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; font-weight: 550; line-height: 1.45; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
-.od-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; }
-.od-row-id { font-size: 11.5px; }
-.od-row-assay, .od-row-species { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.od-row-paper { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.od-row-ready { grid-area: ready; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.od-row-sub { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; }
+.od-row-id { flex: none; font-size: 11.5px; }
+.od-row-sub .od-tag { flex: none; }
+.od-row-paper { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; }
+.od-type-name { display: block; font-size: 12.5px; line-height: 1.45; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.od-cell-species { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.45; }
+.od-row-ready { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .od-statusline { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.45; white-space: nowrap; color: var(--dsw-alias-label-primary); }
 .od-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; flex: none; }
 .od-dot-ok { background: var(--dsw-alias-state-success-primary); }
@@ -1086,10 +1159,10 @@ window.__ModuleLoader__.load({
 .od-dot-idle { background: var(--dsw-alias-state-idle-primary); }
 .od-dot-off { background: transparent; border: 1px solid var(--dsw-alias-label-secondary); opacity: .8; }
 .od-ready-detail { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; }
-.od-row-side { grid-area: side; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; min-width: 0; }
-.od-row-size { font-size: 12.5px; line-height: 1.45; color: var(--dsw-alias-label-primary); }
-.od-row-lib { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
-.od-row-assets { color: var(--dsw-alias-brand-primary); font-size: 11.5px; }
+.od-cell-size { color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.45; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.od-cell-lib { min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; }
+.od-truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-row-assets { color: var(--dsw-alias-brand-primary); font-size: 11.5px; line-height: 1.4; white-space: nowrap; }
 .od-mono { font-family: "SF Mono", "Cascadia Mono", Consolas, monospace; font-size: .94em; letter-spacing: 0; }
 .od-code { font-family: "SF Mono", "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .od-sep { color: var(--dsw-alias-label-secondary); opacity: .55; }
@@ -1183,7 +1256,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-asset-side { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 12px; }
 .od-asset-body { padding: 2px 14px 16px 35px; display: flex; flex-direction: column; gap: 10px; }
 .od-linkrow { display: inline-flex; flex-wrap: wrap; gap: 10px; }
-.od-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--dsw-alias-bg-overlay); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.od-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--dsw-alias-bg-base) 58%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .od-modal { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-sizing: border-box; }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -1191,20 +1264,33 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-closebtn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
 .od-modal-desc { margin: -4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.55; }
 .od-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.od-pathrow { display: flex; align-items: center; gap: 8px; }
+.od-pathinput { flex: 1; min-width: 0; width: auto; }
+.od-pickbtn { flex: none; height: 34px; box-sizing: border-box; }
 .od-hint { font-size: 11.5px; line-height: 1.45; color: var(--dsw-alias-label-secondary); }
 .od-check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dsw-alias-label-primary); cursor: pointer; width: fit-content; }
 .od-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
 .od-confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
-.od-confirm .od-facts-comp { margin: 0; padding: 0; border-top: 0; row-gap: 4px; }
+.od-confirm .od-facts-comp { margin: 0; padding: 0; border-top: 0; row-gap: 4px; grid-template-columns: 1fr; }
 .od-confirm-path { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
 .od-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+@media (max-width: 1000px) {
+  .od-table .od-listhead, .od-table .od-row, .od-table.od-table-with-lib .od-listhead, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(0, 1fr) minmax(112px, .68fr) minmax(166px, .9fr) 76px; column-gap: 14px; }
+  .od-col-species, .od-cell-species, .od-col-lib, .od-cell-lib { display: none; }
+}
 @media (max-width: 880px) {
   .od-head { padding: 14px 18px 10px; align-items: flex-start; }
   .od-main { padding: 6px 18px 40px; }
-  .od-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main side" "ready ready"; gap: 7px 14px; }
-  .od-row-ready { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 7px; }
+  .od-table .od-listhead { display: none; }
+  .od-table .od-row, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 5px; column-gap: 12px; align-items: start; }
+  .od-cell-main { grid-column: 1; grid-row: 1; }
+  .od-cell-size { grid-column: 2; grid-row: 1; align-self: start; }
+  .od-cell-type { grid-column: 1; grid-row: 2; }
+  .od-row-ready { grid-column: 1 / -1; grid-row: 3; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 7px; }
   .od-facts { grid-template-columns: 1fr; }
   .od-quickspacer { display: none; }
+  .od-libtabs { flex-wrap: nowrap; overflow-x: auto; }
+  .od-libtab { flex: none; }
 }
 @media (max-width: 560px) {
   .od-title { font-size: 18px; }
@@ -1226,12 +1312,18 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     return {
       inject: ['slots'],
       apply(ctx) {
+        const pickDirectory = async () => {
+          const ui = ctx.get?.('uiWorkspace');
+          if (!ui || typeof ui.pickDirectory !== 'function') throw new Error('当前 DSH 环境不支持文件夹选择，请手动填写路径');
+          return ui.pickDirectory();
+        };
+        const MainPanel = (props) => h(Panel, { ...props, pickDirectory });
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: 'omicsds', order: 40, label: '组学数据',
         }, PanelIcon)));
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main', key: 'omicsds',
-        }, Panel)));
+        }, MainPanel)));
         ctx.effect(() => {
           const el = document.createElement('style');
           el.setAttribute('data-omicsds-plugin', 'styles');
