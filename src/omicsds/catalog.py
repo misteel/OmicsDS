@@ -113,6 +113,7 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     "name": (raw.get("name") or "").strip(),
                     "type": (raw.get("type") or "").strip(),
                     "purpose": (raw.get("purpose") or "").strip(),
+                    "purpose_short": (raw.get("purpose_short") or "").strip(),
                     "scope": (raw.get("scope") or "").strip(),
                     "local_status": (raw.get("local_status") or "unknown").strip() or "unknown",
                     "bundle_id": (raw.get("bundle_id") or "").strip(),
@@ -165,6 +166,7 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "title": title,
         "aliases": [str(a) for a in _as_list(doc.get("aliases"))],
         "summary": _str_or_blank(doc.get("summary")),
+        "summary_short": _str_or_blank(doc.get("summary_short")),
         "origin": origin,
         "source": _str_or_blank(doc.get("source")),
         "source_type": _str_or_blank(doc.get("source_type")),
@@ -408,14 +410,14 @@ def search_datasets(catalog: dict[str, Any], query: str = "", *, library: str | 
             continue
         if q:
             fields = [
-                d.get("dataset_id"), d.get("title"), " ".join(d.get("aliases", [])), d.get("summary"), d.get("source"),
+                d.get("dataset_id"), d.get("title"), " ".join(d.get("aliases", [])), d.get("summary"), d.get("summary_short"), d.get("source"),
                 d.get("accession"), d.get("assay"), d.get("species"), " ".join(d.get("tags", [])), d.get("paper_short"), d.get("source_type"),
             ]
             for s in d.get("study", {}).values():
                 if isinstance(s, (str, int, float)):
                     fields.append(str(s))
             for c in d.get("components", []):
-                fields.extend([c.get("name"), c.get("purpose"), c.get("component_id")])
+                fields.extend([c.get("name"), c.get("purpose"), c.get("purpose_short"), c.get("component_id")])
             haystack = " ".join(str(x) for x in fields if x).lower()
             if q not in haystack:
                 continue

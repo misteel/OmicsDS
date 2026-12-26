@@ -17,7 +17,7 @@ from omicsds.transfer import TransferError, _copy_one_file, apply_migration, ver
 from omicsds.util import dump_yaml, load_yaml, long_path, remove_tree
 
 
-def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, aliases=None, accession: str = "", components=None):
+def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, aliases=None, accession: str = "", components=None, summary_short: str = ""):
     base = lib_root / "datasets" / origin / dataset_id
     base.mkdir(parents=True, exist_ok=True)
     doc = {
@@ -34,9 +34,11 @@ def add_dataset(lib_root: Path, origin: str, dataset_id: str, *, title: str, ali
         "summary": "Demo dataset for tests.",
         "study": {"title": "A demo study", "first_author": "Doe", "year": 2024, "journal": "Demo Journal", "doi": "10.1000/demo"},
     }
+    if summary_short:
+        doc["summary_short"] = summary_short
     dump_yaml(base / "dataset.yaml", doc)
     fd = None
-    fields = ["component_id", "name", "type", "purpose", "scope", "local_status", "bundle_id", "local_size_gib", "source_url", "notes"]
+    fields = ["component_id", "name", "type", "purpose", "purpose_short", "scope", "local_status", "bundle_id", "local_size_gib", "source_url", "notes"]
     with open(base / "components.tsv", "w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, delimiter="\t")
         w.writeheader()
@@ -114,9 +116,10 @@ class LibraryAndCatalogTest(unittest.TestCase):
     def test_catalog_search_show_asset_and_excel(self):
         create_library(self.lib, "Main", home=self.home)
         add_dataset(self.lib, "public", "GSE900001", title="Demo single-cell atlas", aliases=["demo-atlas"], accession="GSE900001",
+                    summary_short="Demo atlas for method development.",
                     components=[
                         {"component_id": "raw_fastq", "name": "Raw FASTQ", "type": "raw", "purpose": "Re-align and re-quantify", "local_status": "not_downloaded"},
-                        {"component_id": "counts", "name": "Author counts matrix", "type": "author_processed", "purpose": "Downstream expression analysis", "local_status": "downloaded", "bundle_id": "b-001", "local_size_gib": 0.12},
+                        {"component_id": "counts", "name": "Author counts matrix", "type": "author_processed", "purpose": "Downstream expression analysis", "purpose_short": "表达矩阵", "local_status": "downloaded", "bundle_id": "b-001", "local_size_gib": 0.12},
                         {"component_id": "author_de", "name": "Author DE table", "type": "author_result", "purpose": "Reuse or compare against own DE", "local_status": "not_downloaded"},
                     ])
         add_dataset(self.lib, "own", "OWN-900001", title="Own collaboration project", components=[
@@ -128,6 +131,9 @@ class LibraryAndCatalogTest(unittest.TestCase):
         ds = resolve_dataset(cat, "GSE900001")[0]
         self.assertEqual(ds["local_state"], "partial")
         self.assertEqual(len(ds["components"]), 3)
+        self.assertEqual(ds["summary_short"], "Demo atlas for method development.")
+        self.assertEqual(ds["components"][1]["purpose_short"], "表达矩阵")
+        self.assertEqual(len(search_datasets(cat, "表达矩阵")), 1)
         self.assertIn("doi:10.1000/demo", ds["paper_short"])
         self.assertEqual(len(ds["derived_assets"]), 1)
         # search by component purpose / alias

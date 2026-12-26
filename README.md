@@ -2,7 +2,7 @@
 
 面向个人与小型团队的本地组学数据资产管理工具：区分来源数据、稳定可复用的早期产物与项目下游结果，提供可独立运行的 CLI、自动生成的 `INDEX.xlsx`、DSH 插件和数据管理 Skill。
 
-> **状态：核心 CLI、DSH 插件（只读浏览 + 新建/登记库）与数据管理 Skill MVP 已实现；批量迁移正在推进。** 已支持复核决策门禁、按规则排除重复/残留、参考/legacy 归档和 derived 资产晋升；正式发行流程尚未完成。
+> **状态：核心 CLI、DSH 插件（本地数据集浏览 + 新建/登记库）与数据管理 Skill 已实现，并在本机真实库完成验收。** 正式发行流程尚未完成。
 
 ## 已具备
 
@@ -18,8 +18,8 @@
 - **多版本数据集**：已核验的 `merge_versions` 版本组可合并为一个 dataset 记录，保留各版本文件与 `versions` / `aliases` / `merged_from_dataset_ids` 元数据，并拒绝把成员单独迁移造成重复记录
 - **可复用资产晋升**（`asset add`）：把工作区中稳定的大型早期产物复制进 `derived/<asset_id>/files/`，逐文件 SHA-256 校验并写 `asset.yaml`、`manifest.tsv`、`README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留不删除
 - `verify`：检查在线库的 dataset bundle、references、legacy 与 derived manifest；加 `--hash` 时重算并校验 SHA-256
-- **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「组学数据」页，搜索/筛选/排序本地数据集、查看详情与来源论文、离线库提示、新建/登记库
-- **数据管理 Skill**（`skills/omics-data-steward/`）：本地数据核查、复用检查与项目收尾建议（不负责联网找候选数据集）
+- **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「组学数据」原生风格页面，以短简介与结构化内容状态浏览数据集，支持检索、快速筛选、详情页签、可复用资产独立页、离线库提示和新建/登记库
+- **数据管理 Skill**（`skills/omics-data-steward/`）：本地数据核查、复用检查、面向界面的短文案约定与项目收尾建议（不负责联网找候选数据集）
 
 ## 快速开始（开发版）
 
@@ -60,6 +60,17 @@ python -m venv .venv
 
 复核结论只有达到 `verified/high` 才能被自动应用；排除的文件仍保留在旧盘、不复制进新库；迁移后的 `dataset.yaml`（或 `reference.yaml`）会保存 `migration_decision` 供追溯。`references` / `legacy` 归档不需要元数据 YAML。
 
+`migrate plan` 可用可选的 `--review-flags <mapping.json>` 传入私有复核标记（`dataset_id -> 说明`）；真实数据集的复核标记不随公开代码分发。
+
+## 界面文案与展示字段
+
+为让插件保持简洁可读，元数据可使用两个可选短字段（旧数据缺少时保持兼容）：
+
+- `dataset.yaml` 的 `summary_short`：一句面向用户的简介，说明是什么数据、可用于什么；`summary` 保留完整说明，在详情页折叠展示。
+- `components.tsv` 的 `purpose_short`：组件的简短用途标签；完整 `purpose`、`scope`、`notes` 保留，核验证据与技术细节放在 `notes` 中按需展开。
+
+没有短字段时，界面会从完整说明/用途提取简洁的首句或首段展示；详细内容不会丢失。
+
 可复用资产晋升（仅在用户确认后执行；不会删除源文件）：
 
 ```powershell
@@ -76,13 +87,17 @@ python -m venv .venv
 
 插件是 `packages/dsh-plugin/` 下的独立 DSH bundle（`omicsds-dsh-plugin`）。在 DSH 的 Plugins 页面使用本地目录安装，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。
 
-- 浏览器面板显示 `omicsds` 的本地目录：按库/来源/本地状态筛选、按列排序、查看详情与论文、多版本数据集的版本信息、提示离线库与跨库重复；
-- 右上角「新建库」「登记已有库」调用 `omicsds` CLI（确认后执行，只初始化/登记，不搬数据）；
+- 界面直接使用 DSH 原生颜色、字体、输入与表面层，不引入独立主题；
+- 列表显示短标题、来源/Assay/物种、紧凑论文引用与「内容可用 / 仅元数据 / 资料待补」状态；「原始数据未下载」作为中性信息展示；
+- 支持关键词高亮、常用快速筛选、可展开的类型 / Assay / 物种 / 标签筛选和排序；
+- 详情为档案页：概览（短简介、基本信息、论文与来源链接）、内容（按类型分组，短用途主视图，备注折叠）、版本、可复用资产；支持复制 ID、引用与相对路径；
+- 顶部提供「数据集 / 可复用资产」独立视图；可复用资产显示来源数据集、项目、Run、状态与复用说明；
+- 右上角「新建库」「登记已有库」调用 `omicsds` CLI（确认后执行，只初始化/登记，不搬数据），创建时可选主库/其他库与「设为默认库」；
 - 插件自动发现 CLI 的顺序：配置/环境变量 `OMICSDS_CLI` → 仓库 `.venv` → PATH 中的 `omicsds`。数据目录注册表默认 `%LOCALAPPDATA%\OmicsDS`（或 `OMICSDS_HOME`）。
 
 ## 数据管理 Skill
 
-把 `skills/omics-data-steward/` 复制到 Agent 的 skills 目录（本机为 `~/.agents/skills/omics-data-steward/`），新会话即可在技能目录中看到 `omics-data-steward`。它会指导 Agent 使用 `omicsds` 做本地核查、复用检查与收尾建议；当前不执行未实现的自动移动/删除。
+把 `skills/omics-data-steward/` 复制到 Agent 的 skills 目录（本机为 `~/.agents/skills/omics-data-steward/`），新会话即可在技能目录中看到 `omics-data-steward`。它会指导 Agent 使用 `omicsds` 做本地核查、复用检查、按短文案规范写元数据与收尾建议；当前不执行未实现的自动移动/删除。
 
 ## 仓库边界
 

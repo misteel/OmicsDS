@@ -1,6 +1,6 @@
 # 实现计划与进度
 
-## 当前阶段：批量迁移与可用化（本机验收完成）
+## 当前阶段：批量迁移与可用化（本机验收完成）+ 界面体验升级
 
 ### 已实现
 
@@ -10,6 +10,7 @@
   - 拒绝覆盖非空目录、已登记库或其子目录
 - 本机 SSD 注册表与离线 catalog 缓存（`%LOCALAPPDATA%\OmicsDS` 或 `OMICSDS_HOME`）
 - 元数据模型：`dataset.yaml`、`components.tsv`、`reference.yaml`、`derived/*/asset.yaml`、`bundle.yaml` / `manifest.tsv`
+  - 可选展示字段：数据集 `summary_short`（一句简介）与组件 `purpose_short`（短用途标签）；完整 `summary` / `purpose` / `notes` 保留并在界面按需展开，旧数据无短字段时自动兼容
 - `refresh`：扫描在线库、保留离线库缓存、提示跨库重复数据集，重新生成在线库的 `INDEX.xlsx`
 - `search` / `show`：关键词、库、来源、assay、本地状态筛选；详情包含来源论文、组件状态、版本信息与关联可复用资产
 - `migrate plan`：从盘点清单生成旧盘 → 新库的 dry-run 计划（JSON + Markdown）；只读源路径存在性
@@ -24,8 +25,12 @@
 - `verify`：检查在线库 dataset bundle、references、legacy、derived manifest 的存在性与大小；`--hash` 重算全文件 SHA-256
 - `project audit`：只读扫描项目工作区，读取可选 `project.yaml` / `datasets.yaml`，输出可复用晋升候选（按大小/格式启发式提示，需人工确认）、可清理候选与最大文件；**不删除、不移动、不晋升**；清理与晋升仍需用户确认后分别执行
 - 单元测试：`tests/test_core.py`（13 项，覆盖库/目录/Excel、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理；全部使用合成标识与夹具）
-- DSH 插件（`packages/dsh-plugin/`）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 在侧栏「组学数据」提供数据集列表（搜索/筛选/列排序）、详情（基本信息/来源论文/组件/版本/可复用资产）、库状态提示、新建/登记库；已安装到当前 desktop profile
-- 数据管理 Skill（`skills/omics-data-steward/SKILL.md`）：本地核查、复用检查、迁移决策规则、`asset add`、`project audit` 项目收尾建议；已安装到 Agent 技能目录并被识别
+- DSH 插件（`packages/dsh-plugin/`，v0.2.0）：Host 通过本地 HTTP 路由桥接 `omicsds`；Client 使用 DSH 原生主题变量与原生交互风格
+  - 数据集列表：标题/来源元数据/紧凑论文引用、内容就绪度与中性「原始数据未下载」提示、关键词高亮、快速筛选与可展开高级筛选、排序
+  - 详情档案页：概览（优先短简介、完整说明折叠、基本信息、论文与来源链接）、内容（按类型分组、短用途、备注折叠）、版本、可复用资产；复制 ID/引用/路径
+  - 顶级页签「数据集 / 可复用资产」；资产可反查来源数据集
+  - 新建/登记库弹窗：原生表单语义、Esc 关闭、路径提示、主库/其他库、可选设为默认库
+- 数据管理 Skill（`skills/omics-data-steward/SKILL.md`）：本地核查、复用检查、面向界面的短文案约定（`summary_short` / `purpose_short` 与长字段分层）、迁移决策规则、`asset add`、`project audit` 项目收尾建议；同步安装到 Agent 技能目录
 
 ### 本机私有验收摘要
 

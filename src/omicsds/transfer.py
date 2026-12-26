@@ -21,7 +21,7 @@ from .migrate import LEGACY, MIGRATION_BUNDLE_ID, OWN, PUBLIC, REF
 from .util import dump_yaml, load_yaml, long_path, now_iso, read_json, remove_tree
 
 COMPONENT_FIELDS = [
-    "component_id", "name", "type", "purpose", "scope",
+    "component_id", "name", "type", "purpose", "purpose_short", "scope",
     "local_status", "bundle_id", "local_size_gib", "source_url", "notes",
 ]
 VALID_COMPONENT_STATUS = {"downloaded", "partial", "not_downloaded", "unknown"}
@@ -203,7 +203,7 @@ def render_dataset_readme(dataset: dict, components: list[dict], assets: list[di
     lines += ["", "## 作者/来源组件", "", "| 组件 | 说明 | 类型 | 本地状态 |", "|---|---|---|---|"]
     for c in components:
         status = c.get("local_status", "unknown")
-        lines.append(f"| {c.get('name', '')} | {c.get('purpose', '')} | {c.get('type', '')} | {status} |")
+        lines.append(f"| {c.get('name', '')} | {c.get('purpose_short') or c.get('purpose', '')} | {c.get('type', '')} | {status} |")
     if assets:
         lines += ["", "## 可复用资产", "", "| 资产 | 用途 | 状态 |", "|---|---|---|"]
         for a in assets:
