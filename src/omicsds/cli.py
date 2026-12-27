@@ -395,16 +395,12 @@ def _cmd_delete(args: argparse.Namespace) -> int:
         print(f"已将数据集移入回收站：{payload.get('dataset_id') or entry.get('dataset_id')}（条目 {entry.get('trash_id') or entry.get('id') or '—'}）")
         print(f"  内容文件已永久删除：{payload.get('content_bytes', entry.get('content_bytes', 0))} 字节")
     elif sub == "content" and args.dry_run:
-        print(f"将删除本地内容：{payload.get('component_id')}")
-        affected = payload.get("affected_components") or []
-        print(f"  受影响内容 {len(affected)} 项；文件约 {payload.get('estimated_files', 0)} 个、{payload.get('estimated_bytes', 0)} 字节")
-        if len(affected) > 1:
-            print("  共享/嵌套目录，将一并清除：" + "、".join(str(a.get("name") or a.get("component_id")) for a in affected))
+        print(f"将物理删除本地内容：{payload.get('component_id')}（一个组件对应一个文件或文件夹）")
+        print(f"  将删除归属于该内容的全部文件：{payload.get('estimated_files', 0)} 个、约 {payload.get('estimated_bytes', 0)} 字节")
+        print("  组件条目、来源与 downloads.tsv 保留，状态改为未下载，之后可重新下载；其他组件不受影响。")
     else:
-        print(f"已删除本地内容：{payload.get('component_id')}；移除文件 {payload.get('removed_files', 0)} 个、{payload.get('freed_bytes', 0)} 字节")
-        affected = payload.get("affected_components") or []
-        if len(affected) > 1:
-            print("  一并恢复为未下载的内容：" + "、".join(str(a.get("name") or a.get("component_id")) for a in affected))
+        print(f"已物理删除本地内容：{payload.get('component_id')}；移除文件 {payload.get('removed_files', 0)} 个、释放 {payload.get('freed_bytes', 0)} 字节")
+        print("  组件条目保留并改为未下载，之后可重新下载。")
     _warn(payload.get("warnings", []) or [])
     return 0
 
@@ -690,7 +686,7 @@ def build_parser() -> argparse.ArgumentParser:
     dd.add_argument("--yes", action="store_true", help="明确确认执行不可逆操作")
     dd.add_argument("--json", action="store_true")
     dd.set_defaults(func=_cmd_delete)
-    dc = dlsub.add_parser("content", help="删除一个内容的本地文件；共享或嵌套目录会整组确认后清理")
+    dc = dlsub.add_parser("content", help="物理删除一个组件的本地内容并保留未下载条目（一个组件对应一个文件或文件夹）")
     dc.add_argument("dataset", help="数据集 ID")
     dc.add_argument("--library", required=True, help="数据集所在库根目录")
     dc.add_argument("--component", required=True, help="内容 ID")

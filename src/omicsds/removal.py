@@ -21,6 +21,8 @@ from typing import Any, Iterable, Sequence
 from .component_files import (
     COMPONENT_FILES_NAME,
     ComponentFilesError,
+    content_roots_overlap,
+    derive_component_root,
     normalize_component_file_path,
     read_component_files,
     write_component_files,
@@ -1547,15 +1549,29 @@ def _content_plan(
         item["explicit_paths"] = sorted(set(item["rows_b"]))
         item["has_explicit"] = bool(item["explicit_paths"])
         item["has_foreign"] = bool(item["rows_foreign"])
+        item["explicit_root"] = (
+            derive_component_root(item["explicit_paths"]) if item["has_explicit"] else None
+        )
     for item in active:
         item["overlaps_other"] = any(
             other["index"] != item["index"] and _dirs_overlap(item["dir"], other["dir"])
+            for other in active
+        )
+        # 一个组件只能是一个文件或文件夹；旧组件没有归属时，它的 local_dir 视为一个
+        # 文件夹内容根，不能包含或嵌入其他组件已登记的单一内容根。
+        item["legacy_explicit_overlap"] = any(
+            other["index"] != item["index"]
+            and other["explicit_root"] is not None
+            and content_roots_overlap(
+                {"path": item["dir"], "kind": "dir"}, other["explicit_root"]
+            )
             for other in active
         )
         item["legacy_eligible"] = (
             (not item["has_explicit"])
             and (not item["has_foreign"])
             and (not item["overlaps_other"])
+            and (not item["legacy_explicit_overlap"])
         )
         item["unknown"] = (not item["has_explicit"]) and (not item["legacy_eligible"])
     target_c = next((item for item in active if item["index"] == target_index), None)
@@ -1581,9 +1597,12 @@ def _content_plan(
             f"（bundle_id={', '.join(foreign_bundles)}），归属不一致，拒绝文件级删除。"
         )
     if not target_c["has_explicit"] and not target_c["legacy_eligible"]:
-        if target_c["overlaps_other"]:
+        if target_c["overlaps_other"] or target_c["legacy_explicit_overlap"]:
             warnings.append(
-                "目标组件目录与其他组件共享/嵌套，未登记文件归属，请补充 component_files.tsv，不会整目录删除。"
+                "目标组件目录与其他组件目录或内容根相等、嵌套或重叠，且未登记合法内容归属。"
+                "一个组件只能是一个文件或文件夹，不同组件内容不能嵌套或关联；"
+                "请把组件文件拆分到互不重叠的独立文件夹或独立 bundle，或补齐符合规则的"
+                " component_files.tsv 后再删除，不会整目录删除。"
             )
         warnings.extend(ownership_blockers)
         return plan
@@ -1661,10 +1680,6 @@ def _content_plan(
     manifest_paths_map = {
         _norm_manifest_path(row.get("path")): row for row in (manifest_rows or [])
     }
-    other_explicit_paths: set[str] = set()
-    for item in active:
-        if item["index"] != target_index and item["has_explicit"]:
-            other_explicit_paths.update(item["explicit_paths"])
     target_files_map: dict[str, int] = {}
     file_blockers: list[str] = []
     if ownership_source == "component_files":
@@ -1682,11 +1697,14 @@ def _content_plan(
             else:
                 target_files_map[safe_rel] = size
     else:
+        # 旧组件没有显式归属时，只按独占目录推断；其他 active 组件显式拥有的文件
+        # 仍归其他组件（显式归属优先），不纳入 target 的推断集合。
+        other_explicit_paths: set[str] = set()
+        for item in active:
+            if item["index"] != target_index and item["has_explicit"]:
+                other_explicit_paths.update(item["explicit_paths"])
         target_parts = target_c["dir"].split("/") if target_c["dir"] else []
-        try:
-            _assert_no_links(bundle_files, target_parts)
-        except RemovalError:
-            raise
+        _assert_no_links(bundle_files, target_parts)
         ds_dir_real = _ensure_real_inside(ds_dir, root, "dataset directory")
         bundle_files_real = _ensure_real_inside(bundle_files, ds_dir_real, "bundle files")
         target_path = bundle_files.joinpath(*target_parts) if target_parts else bundle_files
@@ -1713,64 +1731,41 @@ def _content_plan(
     if file_blockers:
         warnings.extend(file_blockers)
         return plan
-    if ownership_source == "exclusive_directory" and not target_files_map:
-        # 空目录仍是合法目标（仅清理该组件状态/归属，不猜其他文件归属）。
-        pass
 
-    # 其他 active 组件若 ownership 未知且可能覆盖目标文件，保守阻止。
-    coverage_blockers: list[str] = []
-    for item in other_active_items:
-        if not item["unknown"]:
-            continue
-        if any(_dir_covers(item["dir"], path) for path in target_files_map):
-            coverage_blockers.append(
-                f"其他 active 组件 {item['component_id'] or item['index']} 未登记文件归属且目录可能覆盖目标文件"
-                f"（local_dir={item['dir'] or '.'}），请补充 component_files.tsv；已保守阻止删除。"
-            )
-    if coverage_blockers:
-        warnings.extend(coverage_blockers)
-        return plan
-
-    shared_paths = sorted(set(target_files_map) & other_explicit_paths)
-    deleted_paths = sorted(set(target_files_map) - set(shared_paths))
+    # 独占归属：目标组件显式行中的全部文件，或旧独占目录推断出的全部文件，
+    # 都是目标组件自己的文件；不存在“共享文件物理保留”的情况。
+    deleted_paths = sorted(target_files_map)
     files_to_delete = [
         {"bundle_id": bundle_id, "path": path, "size_bytes": target_files_map[path]}
         for path in deleted_paths
     ]
-    kept_shared_files = [
-        {"bundle_id": bundle_id, "path": path, "size_bytes": target_files_map[path]}
-        for path in shared_paths
-    ]
+    kept_shared_files: list[dict[str, Any]] = []
     remaining_manifest = [
         row
         for row in (manifest_rows or [])
         if _norm_manifest_path(row.get("path")) not in set(deleted_paths)
     ]
-    if kept_shared_files:
-        warnings.append(
-            f"目标组件与其他 active 组件共享 {len(kept_shared_files)} 个文件：保留物理文件，"
-            "仅移除目标组件的归属行；其他组件状态、归属行与文件均保持不动。"
-        )
     if ownership_source == "exclusive_directory":
         warnings.append(
-            "目标组件未登记 component_files.tsv 文件归属，且其 local_dir 与其他 active 组件目录均不重叠；"
-            "按独占目录推断文件归属（排除其他 active 组件显式拥有的文件）。"
+            "目标组件未登记 component_files.tsv 内容归属，且其 local_dir 与其他组件目录/内容根均不重叠；"
+            "按独占目录推断文件归属（一个组件即一个文件夹，仅删除该目录内归属于它的文件）。"
         )
     warnings.append(
-        "仅删除目标组件拥有且未被其他 active 组件引用的文件；其余组件、共享文件与孤立文件保持不动。"
+        "每个文件只归属一个组件；仅物理删除归属于目标组件的全部文件，"
+        "其他组件内容、归属行与未归属孤立文件保持不动。"
     )
-    if not other_active_items and not remaining_manifest and not kept_shared_files:
+    if not other_active_items and not remaining_manifest:
         warnings.append(
             f"若 bundle 内没有其他保留文件，删除后将移除整个 bundle 目录（含 manifest.tsv、bundle.yaml）。"
         )
     public.update(
         {
-            "shared": bool(kept_shared_files),
+            "shared": False,
             "estimated_files": len(files_to_delete),
             "estimated_bytes": sum(item["size_bytes"] for item in files_to_delete),
             "files_to_delete": files_to_delete,
             "kept_shared_files": kept_shared_files,
-            "estimated_shared_files": len(kept_shared_files),
+            "estimated_shared_files": 0,
             "can_delete": True,
         }
     )
@@ -1804,7 +1799,7 @@ def delete_component_content(
     *,
     yes: bool = False,
 ) -> dict[str, Any]:
-    """Delete only target-owned files not referenced by other active components."""
+    """Physically delete all files owned by the target component, then reset its metadata."""
     if not yes:
         raise RemovalError(
             "delete_component_content requires explicit confirmation (yes=True); nothing was changed"

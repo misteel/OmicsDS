@@ -483,19 +483,19 @@ class ComponentContentRemovalTest(RemovalBase):
         self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
         self.assertEqual(list((self.lib / "staging").iterdir()), [])
 
-    def test_explicit_shared_file_is_kept_and_other_components_untouched(self):
+    def test_three_components_explicit_ownership_deletes_only_target_files(self):
         ds_dir, _ = add_dataset(
             self.lib,
             "public",
-            "DS-SHARED-FILE",
+            "DS-THREE-EXPLICIT",
             components=[
                 make_component(
                     "comp-a", local_status="downloaded", bundle_id="b1",
-                    local_dir="shared", local_size_gib="0.3",
+                    local_dir="a", local_size_gib="0.3",
                 ),
                 make_component(
                     "comp-b", local_status="downloaded", bundle_id="b1",
-                    local_dir="shared", local_size_gib="0.2",
+                    local_dir="b", local_size_gib="0.2",
                 ),
                 make_component(
                     "comp-c", local_status="downloaded", bundle_id="b1",
@@ -508,94 +508,98 @@ class ComponentContentRemovalTest(RemovalBase):
             ds_dir,
             "b1",
             {
-                "shared/common.bin": b"S" * 50,
-                "a/only-a.bin": b"A" * 10,
-                "b/only-b.bin": b"B" * 20,
-                "c/c.bin": b"C" * 30,
+                "a/a1.bin": b"A" * 10,
+                "a/a2.bin": b"A" * 20,
+                "b/b.bin": b"B" * 30,
+                "c/c.bin": b"C" * 40,
             },
-            dataset_id="DS-SHARED-FILE",
+            dataset_id="DS-THREE-EXPLICIT",
         )
         write_ownership(
             ds_dir,
             [
-                {"component_id": "comp-a", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-a", "bundle_id": "b1", "path": "a/only-a.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/only-b.bin"},
+                {"component_id": "comp-a", "bundle_id": "b1", "path": "a/a1.bin"},
+                {"component_id": "comp-a", "bundle_id": "b1", "path": "a/a2.bin"},
+                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/b.bin"},
                 {"component_id": "comp-c", "bundle_id": "b1", "path": "c/c.bin"},
             ],
         )
         downloads_before = (ds_dir / "downloads.tsv").read_bytes()
-        preview = preview_content_delete(self.lib, "DS-SHARED-FILE", "comp-a")
-        self.assertEqual([c["component_id"] for c in preview["affected_components"]], ["comp-a"])
+        before = snapshot_tree(ds_dir)
+        preview = preview_content_delete(self.lib, "DS-THREE-EXPLICIT", "comp-a")
+        self.assertTrue(preview["can_delete"])
         self.assertEqual(preview["ownership_source"], "component_files")
+        self.assertEqual([c["component_id"] for c in preview["affected_components"]], ["comp-a"])
         self.assertEqual(
             preview["files_to_delete"],
-            [{"bundle_id": "b1", "path": "a/only-a.bin", "size_bytes": 10}],
+            [
+                {"bundle_id": "b1", "path": "a/a1.bin", "size_bytes": 10},
+                {"bundle_id": "b1", "path": "a/a2.bin", "size_bytes": 20},
+            ],
         )
-        self.assertEqual(
-            preview["kept_shared_files"],
-            [{"bundle_id": "b1", "path": "shared/common.bin", "size_bytes": 50}],
-        )
-        self.assertEqual(preview["estimated_files"], 1)
-        self.assertEqual(preview["estimated_bytes"], 10)
-        self.assertEqual(preview["estimated_shared_files"], 1)
-        self.assertTrue(preview["shared"])
-        self.assertTrue(preview["can_delete"])
-        self.assertTrue(any("共享" in warning for warning in preview["warnings"]))
+        self.assertEqual(preview["kept_shared_files"], [])
+        self.assertEqual(preview["estimated_files"], 2)
+        self.assertEqual(preview["estimated_bytes"], 30)
+        self.assertEqual(preview["estimated_shared_files"], 0)
+        self.assertFalse(preview["shared"])
+        self.assertFalse(any("共享" in warning for warning in preview["warnings"]))
+        self.assertEqual(snapshot_tree(ds_dir), before, "preview must not modify files")
 
-        result = delete_component_content(self.lib, "DS-SHARED-FILE", "comp-a", yes=True)
-        self.assertEqual(
-            result["deleted_files"],
-            [{"bundle_id": "b1", "path": "a/only-a.bin", "size_bytes": 10}],
-        )
-        self.assertEqual(
-            result["kept_shared_files"],
-            [{"bundle_id": "b1", "path": "shared/common.bin", "size_bytes": 50}],
-        )
-        self.assertEqual(result["removed_files"], 1)
-        self.assertEqual(result["freed_bytes"], 10)
+        result = delete_component_content(self.lib, "DS-THREE-EXPLICIT", "comp-a", yes=True)
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["component_id"], "comp-a")
+        self.assertEqual(result["affected_components"], preview["affected_components"])
+        self.assertEqual(result["removed_components"], ["comp-a"])
+        self.assertEqual(result["deleted_files"], preview["files_to_delete"])
+        self.assertEqual(result["kept_shared_files"], [])
+        self.assertEqual(result["removed_files"], 2)
+        self.assertEqual(result["freed_bytes"], 30)
         self.assertEqual(result["removed_bundles"], [])
-        files_dir = ds_dir / "bundles" / "b1" / "files"
-        self.assertTrue((files_dir / "shared" / "common.bin").exists())
-        self.assertFalse((files_dir / "a" / "only-a.bin").exists())
-        self.assertIn("shared/common.bin", [item["path"] for item in result["kept_shared_files"]])
-        self.assertTrue((files_dir / "b" / "only-b.bin").exists())
-        self.assertTrue((files_dir / "c" / "c.bin").exists())
+        self.assertFalse(any("共享" in warning for warning in result["warnings"]))
 
+        files_dir = ds_dir / "bundles" / "b1" / "files"
+        self.assertFalse((files_dir / "a").exists(), "emptied component folder pruned")
+        self.assertEqual((files_dir / "b" / "b.bin").read_bytes(), b"B" * 30)
+        self.assertEqual((files_dir / "c" / "c.bin").read_bytes(), b"C" * 40)
         self.assertEqual(
             read_ownership(ds_dir),
             [
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/only-b.bin"},
+                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/b.bin"},
                 {"component_id": "comp-c", "bundle_id": "b1", "path": "c/c.bin"},
             ],
         )
         _, rows = read_tsv(ds_dir / "components.tsv")
         by_id = {row["component_id"]: row for row in rows}
+        self.assertEqual(set(by_id), {"comp-a", "comp-b", "comp-c"}, "target entry must remain")
         self.assertEqual(by_id["comp-a"]["local_status"], "not_downloaded")
+        self.assertEqual(by_id["comp-a"]["bundle_id"], "")
+        self.assertEqual(by_id["comp-a"]["local_dir"], "")
+        self.assertEqual(by_id["comp-a"]["local_size_gib"], "")
+        self.assertEqual(by_id["comp-a"]["extra_note"], EXTRA_COMPONENT_VALUE)
         self.assertEqual(by_id["comp-b"]["local_status"], "downloaded")
         self.assertEqual(by_id["comp-b"]["bundle_id"], "b1")
-        self.assertEqual(by_id["comp-b"]["local_dir"], "shared")
+        self.assertEqual(by_id["comp-b"]["local_dir"], "b")
+        self.assertEqual(by_id["comp-b"]["local_size_gib"], "0.2")
         self.assertEqual(by_id["comp-c"]["local_status"], "downloaded")
         self.assertEqual(by_id["comp-c"]["bundle_id"], "b1")
         self.assertEqual(by_id["comp-c"]["local_dir"], "c")
 
         _, mrows = read_tsv(ds_dir / "bundles" / "b1" / "manifest.tsv")
-        self.assertEqual(
-            [row["path"] for row in mrows],
-            ["shared/common.bin", "b/only-b.bin", "c/c.bin"],
-        )
+        self.assertEqual([row["path"] for row in mrows], ["b/b.bin", "c/c.bin"])
         bundle_doc = load_yaml(ds_dir / "bundles" / "b1" / "bundle.yaml")
-        self.assertEqual(bundle_doc["files_count"], 3)
-        self.assertEqual(bundle_doc["size_bytes"], 100)
+        self.assertEqual(bundle_doc["files_count"], 2)
+        self.assertEqual(bundle_doc["size_bytes"], 70)
         dataset_doc = load_yaml(ds_dir / "dataset.yaml")
         self.assertEqual(dataset_doc["local_state"], "partial")
         self.assertEqual(dataset_doc["size_gib"], 0.3)
+        readme = (ds_dir / "README.md").read_text(encoding="utf-8")
+        self.assertIn("comp-a", readme)
+        self.assertIn("not_downloaded", readme)
         self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
         self.assertEqual(list((self.lib / "staging").iterdir()), [])
 
-    def test_nested_explicit_ownership_keeps_child_files_and_orphan_until_last_owner(self):
+    def test_single_file_components_in_nested_storage_directories_are_independent(self):
+        # 两个组件各自只占一个文件：内容根是各自文件，存储目录的嵌套不构成组件内容嵌套。
         ds_dir, _ = add_dataset(
             self.lib,
             "public",
@@ -701,14 +705,14 @@ class ComponentContentRemovalTest(RemovalBase):
         self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
         self.assertEqual(list((self.lib / "staging").iterdir()), [])
 
-    def test_all_owned_files_shared_only_resets_target_and_removes_ownership(self):
+    def test_duplicate_file_ownership_rejected_without_changes(self):
         ds_dir, _ = add_dataset(
             self.lib,
             "public",
-            "DS-ALL-SHARED",
+            "DS-DUPLICATE-OWN",
             components=[
                 make_component(
-                    "comp-a", local_status="partial", bundle_id="b1",
+                    "comp-a", local_status="downloaded", bundle_id="b1",
                     local_dir="shared", local_size_gib="0.1",
                 ),
                 make_component(
@@ -721,64 +725,77 @@ class ComponentContentRemovalTest(RemovalBase):
         add_bundle(
             ds_dir,
             "b1",
-            {"shared/common.bin": b"C" * 10, "b/only-b.bin": b"B" * 20},
-            dataset_id="DS-ALL-SHARED",
+            {"shared/common.bin": b"C" * 10, "shared/other.bin": b"O" * 20},
+            dataset_id="DS-DUPLICATE-OWN",
         )
-        write_ownership(
+        # Bypass the validating writer to simulate a legacy/hand-edited table where
+        # the same physical file is assigned to two components.
+        (ds_dir / COMPONENT_FILES_NAME).write_text(
+            "component_id\tbundle_id\tpath\n"
+            "comp-a\tb1\tshared/common.bin\n"
+            "comp-b\tb1\tshared/common.bin\n"
+            "comp-b\tb1\tshared/other.bin\n",
+            encoding="utf-8",
+        )
+        before = snapshot_tree(ds_dir)
+        for target in ("comp-a", "comp-b"):
+            with self.subTest(target=target):
+                with self.assertRaises(RemovalError):
+                    preview_content_delete(self.lib, "DS-DUPLICATE-OWN", target)
+                with self.assertRaises(RemovalError):
+                    delete_component_content(self.lib, "DS-DUPLICATE-OWN", target, yes=True)
+                self.assertEqual(snapshot_tree(ds_dir), before)
+        self.assertTrue((ds_dir / "bundles" / "b1" / "files" / "shared" / "common.bin").exists())
+        self.assertTrue((ds_dir / "bundles" / "b1" / "files" / "shared" / "other.bin").exists())
+
+    def test_nested_folder_ownership_rejected_without_changes(self):
+        ds_dir, _ = add_dataset(
+            self.lib,
+            "public",
+            "DS-NESTED-FOLDERS",
+            components=[
+                make_component(
+                    "comp-parent", local_status="downloaded", bundle_id="b1",
+                    local_dir="group", local_size_gib="0.3",
+                ),
+                make_component(
+                    "comp-child", local_status="downloaded", bundle_id="b1",
+                    local_dir="group/sub", local_size_gib="0.2",
+                ),
+            ],
+            bundles=[],
+        )
+        add_bundle(
             ds_dir,
-            [
-                {"component_id": "comp-a", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/only-b.bin"},
-            ],
+            "b1",
+            {
+                "group/p1.bin": b"P" * 10,
+                "group/p2.bin": b"P" * 20,
+                "group/sub/c1.bin": b"C" * 30,
+            },
+            dataset_id="DS-NESTED-FOLDERS",
         )
-        downloads_before = (ds_dir / "downloads.tsv").read_bytes()
-        preview = preview_content_delete(self.lib, "DS-ALL-SHARED", "comp-a")
-        self.assertTrue(preview["can_delete"])
-        self.assertEqual(preview["files_to_delete"], [])
-        self.assertEqual(
-            preview["kept_shared_files"],
-            [{"bundle_id": "b1", "path": "shared/common.bin", "size_bytes": 10}],
+        # Bypass the validating writer to simulate a hand-edited/legacy table where
+        # comp-parent owns folder group and comp-child owns folder group/sub inside it.
+        (ds_dir / COMPONENT_FILES_NAME).write_text(
+            "component_id\tbundle_id\tpath\n"
+            "comp-parent\tb1\tgroup/p1.bin\n"
+            "comp-parent\tb1\tgroup/p2.bin\n"
+            "comp-child\tb1\tgroup/sub/c1.bin\n",
+            encoding="utf-8",
         )
-        self.assertEqual(preview["estimated_files"], 0)
-        self.assertEqual(preview["estimated_bytes"], 0)
-        self.assertEqual(preview["estimated_shared_files"], 1)
-        self.assertTrue(preview["shared"])
-        result = delete_component_content(self.lib, "DS-ALL-SHARED", "comp-a", yes=True)
-        self.assertTrue(result["deleted"])
-        self.assertEqual(result["removed_components"], ["comp-a"])
-        self.assertEqual(result["affected_components"], preview["affected_components"])
-        self.assertEqual(result["deleted_files"], [])
-        self.assertEqual(result["kept_shared_files"], preview["kept_shared_files"])
-        self.assertEqual(result["removed_files"], 0)
-        self.assertEqual(result["freed_bytes"], 0)
-        self.assertEqual(result["removed_bundles"], [])
-        files_dir = ds_dir / "bundles" / "b1" / "files"
-        self.assertEqual((files_dir / "shared" / "common.bin").read_bytes(), b"C" * 10)
-        self.assertEqual((files_dir / "b" / "only-b.bin").read_bytes(), b"B" * 20)
-        self.assertEqual(
-            read_ownership(ds_dir),
-            [
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "shared/common.bin"},
-                {"component_id": "comp-b", "bundle_id": "b1", "path": "b/only-b.bin"},
-            ],
-        )
-        _, rows = read_tsv(ds_dir / "components.tsv")
-        by_id = {row["component_id"]: row for row in rows}
-        self.assertEqual(by_id["comp-a"]["local_status"], "not_downloaded")
-        self.assertEqual(by_id["comp-a"]["bundle_id"], "")
-        self.assertEqual(by_id["comp-b"]["local_status"], "downloaded")
-        self.assertEqual(by_id["comp-b"]["local_dir"], "shared")
-        _, mrows = read_tsv(ds_dir / "bundles" / "b1" / "manifest.tsv")
-        self.assertEqual([row["path"] for row in mrows], ["shared/common.bin", "b/only-b.bin"])
-        bundle_doc = load_yaml(ds_dir / "bundles" / "b1" / "bundle.yaml")
-        self.assertEqual(bundle_doc["files_count"], 2)
-        self.assertEqual(bundle_doc["size_bytes"], 30)
-        dataset_doc = load_yaml(ds_dir / "dataset.yaml")
-        self.assertEqual(dataset_doc["local_state"], "partial")
-        self.assertEqual(dataset_doc["size_gib"], 0.2)
-        self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
-        self.assertEqual(list((self.lib / "staging").iterdir()), [])
+        before = snapshot_tree(ds_dir)
+        for target in ("comp-parent", "comp-child"):
+            with self.subTest(target=target):
+                with self.assertRaises(RemovalError) as ctx:
+                    preview_content_delete(self.lib, "DS-NESTED-FOLDERS", target)
+                self.assertIn("相等或互相嵌套", str(ctx.exception))
+                self.assertIn("一个组件只能是一个文件或文件夹", str(ctx.exception))
+                with self.assertRaises(RemovalError):
+                    delete_component_content(self.lib, "DS-NESTED-FOLDERS", target, yes=True)
+                self.assertEqual(snapshot_tree(ds_dir), before)
+        for rel in ("group/p1.bin", "group/p2.bin", "group/sub/c1.bin"):
+            self.assertTrue((ds_dir / "bundles" / "b1" / "files" / rel).exists())
 
     def test_legacy_overlapping_or_nested_directories_blocked_without_changes(self):
         cases = [
@@ -823,9 +840,10 @@ class ComponentContentRemovalTest(RemovalBase):
                 self.assertFalse(preview["shared"])
                 joined = "\n".join(preview["warnings"])
                 self.assertIn(
-                    "目录与其他组件共享/嵌套，未登记文件归属，请补充 component_files.tsv，不会整目录删除",
+                    "一个组件只能是一个文件或文件夹，不同组件内容不能嵌套或关联",
                     joined,
                 )
+                self.assertIn("不会整目录删除", joined)
                 with self.assertRaises(RemovalError):
                     delete_component_content(self.lib, dataset_id, target, yes=True)
                 self.assertEqual(snapshot_tree(ds_dir), before)
@@ -906,7 +924,7 @@ class ComponentContentRemovalTest(RemovalBase):
         self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
         self.assertEqual(list((self.lib / "staging").iterdir()), [])
 
-    def test_legacy_exclusive_directory_excludes_files_explicitly_owned_by_other_component(self):
+    def test_legacy_directory_containing_other_component_content_root_is_blocked(self):
         ds_dir, _ = add_dataset(
             self.lib,
             "public",
@@ -940,49 +958,23 @@ class ComponentContentRemovalTest(RemovalBase):
                 {"component_id": "comp-other", "bundle_id": "b1", "path": "other/o.bin"},
             ],
         )
+        before = snapshot_tree(ds_dir)
         preview = preview_content_delete(self.lib, "DS-LEGACY-EXCLUDE", "comp-legacy")
-        self.assertTrue(preview["can_delete"])
-        self.assertEqual(preview["ownership_source"], "exclusive_directory")
-        self.assertEqual(
-            preview["files_to_delete"],
-            [{"bundle_id": "b1", "path": "legacy/legacy.bin", "size_bytes": 10}],
-        )
-        self.assertEqual(preview["kept_shared_files"], [])
-        self.assertEqual(preview["estimated_files"], 1)
-        self.assertEqual(preview["estimated_bytes"], 10)
-        self.assertEqual(preview["estimated_shared_files"], 0)
-        result = delete_component_content(self.lib, "DS-LEGACY-EXCLUDE", "comp-legacy", yes=True)
-        self.assertEqual(result["removed_files"], 1)
-        self.assertEqual(result["freed_bytes"], 10)
-        self.assertEqual(result["removed_bundles"], [])
-        files_dir = ds_dir / "bundles" / "b1" / "files"
-        self.assertFalse((files_dir / "legacy" / "legacy.bin").exists())
-        self.assertEqual((files_dir / "legacy" / "other_owned.bin").read_bytes(), b"X" * 15)
-        self.assertEqual((files_dir / "other" / "o.bin").read_bytes(), b"O" * 20)
-        self.assertEqual(
-            read_ownership(ds_dir),
-            [
-                {"component_id": "comp-other", "bundle_id": "b1", "path": "legacy/other_owned.bin"},
-                {"component_id": "comp-other", "bundle_id": "b1", "path": "other/o.bin"},
-            ],
-        )
-        _, rows = read_tsv(ds_dir / "components.tsv")
-        by_id = {row["component_id"]: row for row in rows}
-        self.assertEqual(by_id["comp-legacy"]["local_status"], "not_downloaded")
-        self.assertEqual(by_id["comp-other"]["local_status"], "downloaded")
-        self.assertEqual(by_id["comp-other"]["local_dir"], "other")
-        _, mrows = read_tsv(ds_dir / "bundles" / "b1" / "manifest.tsv")
-        self.assertEqual([row["path"] for row in mrows], ["legacy/other_owned.bin", "other/o.bin"])
-        bundle_doc = load_yaml(ds_dir / "bundles" / "b1" / "bundle.yaml")
-        self.assertEqual(bundle_doc["files_count"], 2)
-        self.assertEqual(bundle_doc["size_bytes"], 35)
-        self.assertEqual(load_yaml(ds_dir / "dataset.yaml")["size_gib"], 0.2)
+        self.assertFalse(preview["can_delete"])
+        self.assertEqual(preview["ownership_source"], "none")
+        self.assertEqual(preview["files_to_delete"], [])
+        joined = "\n".join(preview["warnings"])
+        self.assertIn("一个组件只能是一个文件或文件夹", joined)
+        self.assertIn("不会整目录删除", joined)
+        with self.assertRaises(RemovalError):
+            delete_component_content(self.lib, "DS-LEGACY-EXCLUDE", "comp-legacy", yes=True)
+        self.assertEqual(snapshot_tree(ds_dir), before)
 
-    def test_unknown_other_active_component_covering_target_files_blocks(self):
+    def test_explicit_target_is_not_blocked_by_unknown_legacy_components(self):
         ds_dir, _ = add_dataset(
             self.lib,
             "public",
-            "DS-UNKNOWN-OTHER",
+            "DS-EXPLICIT-UNKNOWN-OTHER",
             components=[
                 make_component(
                     "comp-a", local_status="downloaded", bundle_id="b1",
@@ -1007,23 +999,62 @@ class ComponentContentRemovalTest(RemovalBase):
                 "group/other.bin": b"O" * 5,
                 "group/sub/c.bin": b"C" * 7,
             },
-            dataset_id="DS-UNKNOWN-OTHER",
+            dataset_id="DS-EXPLICIT-UNKNOWN-OTHER",
         )
         write_ownership(
             ds_dir,
             [{"component_id": "comp-a", "bundle_id": "b1", "path": "group/target.bin"}],
         )
-        before = snapshot_tree(ds_dir)
-        preview = preview_content_delete(self.lib, "DS-UNKNOWN-OTHER", "comp-a")
-        self.assertFalse(preview["can_delete"])
+        downloads_before = (ds_dir / "downloads.tsv").read_bytes()
+        preview = preview_content_delete(self.lib, "DS-EXPLICIT-UNKNOWN-OTHER", "comp-a")
+        self.assertTrue(preview["can_delete"])
         self.assertEqual(preview["ownership_source"], "component_files")
-        self.assertEqual(preview["files_to_delete"], [])
-        joined = "\n".join(preview["warnings"])
-        self.assertIn("其他 active 组件 comp-b", joined)
-        self.assertIn("未登记文件归属且目录可能覆盖目标文件", joined)
-        with self.assertRaises(RemovalError):
-            delete_component_content(self.lib, "DS-UNKNOWN-OTHER", "comp-a", yes=True)
-        self.assertEqual(snapshot_tree(ds_dir), before)
+        self.assertEqual(preview["files_to_delete"], [
+            {"bundle_id": "b1", "path": "group/target.bin", "size_bytes": 10}
+        ])
+        self.assertEqual(preview["kept_shared_files"], [])
+        self.assertEqual(preview["estimated_files"], 1)
+        self.assertEqual(preview["estimated_bytes"], 10)
+        self.assertEqual(preview["estimated_shared_files"], 0)
+        self.assertFalse(preview["shared"])
+        self.assertFalse(any("共享" in warning for warning in preview["warnings"]))
+
+        result = delete_component_content(self.lib, "DS-EXPLICIT-UNKNOWN-OTHER", "comp-a", yes=True)
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["removed_components"], ["comp-a"])
+        self.assertEqual(result["deleted_files"], preview["files_to_delete"])
+        self.assertEqual(result["kept_shared_files"], [])
+        self.assertEqual(result["removed_files"], 1)
+        self.assertEqual(result["freed_bytes"], 10)
+        self.assertEqual(result["removed_bundles"], [])
+        files_dir = ds_dir / "bundles" / "b1" / "files"
+        self.assertFalse((files_dir / "group" / "target.bin").exists())
+        self.assertEqual((files_dir / "group" / "other.bin").read_bytes(), b"O" * 5)
+        self.assertEqual((files_dir / "group" / "sub" / "c.bin").read_bytes(), b"C" * 7)
+        self.assertEqual(read_ownership(ds_dir), [])
+        self.assertEqual(
+            (ds_dir / COMPONENT_FILES_NAME).read_text(encoding="utf-8"),
+            "component_id\tbundle_id\tpath\n",
+        )
+        _, rows = read_tsv(ds_dir / "components.tsv")
+        by_id = {row["component_id"]: row for row in rows}
+        self.assertEqual(by_id["comp-a"]["local_status"], "not_downloaded")
+        self.assertEqual(by_id["comp-b"]["local_status"], "downloaded")
+        self.assertEqual(by_id["comp-b"]["local_dir"], "group")
+        self.assertEqual(by_id["comp-c"]["local_status"], "downloaded")
+        self.assertEqual(by_id["comp-c"]["local_dir"], "group/sub")
+        _, mrows = read_tsv(ds_dir / "bundles" / "b1" / "manifest.tsv")
+        self.assertEqual(
+            [row["path"] for row in mrows], ["group/other.bin", "group/sub/c.bin"]
+        )
+        bundle_doc = load_yaml(ds_dir / "bundles" / "b1" / "bundle.yaml")
+        self.assertEqual(bundle_doc["files_count"], 2)
+        self.assertEqual(bundle_doc["size_bytes"], 12)
+        dataset_doc = load_yaml(ds_dir / "dataset.yaml")
+        self.assertEqual(dataset_doc["local_state"], "partial")
+        self.assertEqual(dataset_doc["size_gib"], 0.3)
+        self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
+        self.assertEqual(list((self.lib / "staging").iterdir()), [])
 
     def test_explicit_ownership_missing_manifest_disk_or_foreign_bundle_blocks(self):
         # 1) Ownership row references a file on disk that is absent from manifest.tsv.
@@ -1098,7 +1129,7 @@ class ComponentContentRemovalTest(RemovalBase):
             delete_component_content(self.lib, "DS-EXPLICIT-DISK", "comp-a", yes=True)
         self.assertEqual(snapshot_tree(ds_disk), before)
 
-        # 3) Target component owns rows for a different bundle -> inconsistent, refuse.
+        # 3) Target component owns rows for a different bundle -> invalid ownership, refuse.
         ds_foreign, _ = add_dataset(
             self.lib,
             "public",
@@ -1111,21 +1142,18 @@ class ComponentContentRemovalTest(RemovalBase):
             ],
             bundles=[("b1", {"a/f.bin": b"F" * 6})],
         )
-        write_ownership(
-            ds_foreign,
-            [
-                {"component_id": "comp-a", "bundle_id": "b1", "path": "a/f.bin"},
-                {"component_id": "comp-a", "bundle_id": "other-bundle", "path": "x/y.bin"},
-            ],
+        # Bypass the validating writer to simulate a hand-edited/legacy table.
+        (ds_foreign / COMPONENT_FILES_NAME).write_text(
+            "component_id\tbundle_id\tpath\n"
+            "comp-a\tb1\ta/f.bin\n"
+            "comp-a\tother-bundle\tx/y.bin\n",
+            encoding="utf-8",
         )
         before = snapshot_tree(ds_foreign)
-        preview = preview_content_delete(self.lib, "DS-EXPLICIT-FOREIGN", "comp-a")
-        self.assertFalse(preview["can_delete"])
-        self.assertEqual(preview["ownership_source"], "component_files")
-        self.assertEqual(preview["files_to_delete"], [])
-        joined = "\n".join(preview["warnings"])
-        self.assertIn("不属于当前 bundle b1", joined)
-        self.assertIn("other-bundle", joined)
+        with self.assertRaises(RemovalError) as ctx:
+            preview_content_delete(self.lib, "DS-EXPLICIT-FOREIGN", "comp-a")
+        self.assertIn("同时归属多个 bundle", str(ctx.exception))
+        self.assertIn("other-bundle", str(ctx.exception))
         with self.assertRaises(RemovalError):
             delete_component_content(self.lib, "DS-EXPLICIT-FOREIGN", "comp-a", yes=True)
         self.assertEqual(snapshot_tree(ds_foreign), before)

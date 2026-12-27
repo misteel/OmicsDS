@@ -831,7 +831,7 @@ window.__ModuleLoader__.load({
                           actions.push(h('button', {
                             type: 'button', className: 'od-btn od-btn-sm od-btn-danger',
                             onClick: () => onDeleteContent(d, c),
-                            title: '删除该内容的本地文件；先查看可能受共享目录影响的组件',
+                            title: '物理删除归属于该内容的全部本地文件并释放空间；组件条目保留为未下载，其他组件不受影响',
                           }, '删除本地内容'));
                         }
                         if (late && fileCount > 0) {
@@ -2090,7 +2090,7 @@ window.__ModuleLoader__.load({
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget && !busy) setDialog(null); },
       }, h('form', {
-        className: 'od-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
+        className: 'od-modal od-modal-library', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
         },
         h('div', { className: 'od-modal-head' },
           h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : '添加库'),
@@ -2109,7 +2109,7 @@ window.__ModuleLoader__.load({
           }, '登记已有库'),
         ) : null,
         confirmingCreate
-          ? h(React.Fragment, null,
+          ? h('div', { key: 'confirm', className: 'od-modal-modebody' },
               h('p', { className: 'od-modal-desc' }, '请核对空库的位置和名称。创建后只初始化目录结构和索引，不复制数据。'),
               h('div', { className: 'od-confirm' },
                 h('dl', { className: 'od-facts od-facts-comp' },
@@ -2121,7 +2121,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             )
-          : h(React.Fragment, null,
+          : h('div', { key: dialog, className: 'od-modal-modebody' },
               h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记磁盘上已有的 omicsds 库，不移动或修改其中的数据文件。'),
               h('div', { className: 'od-field' },
                 h('label', { htmlFor: 'od-lib-path' }, dialog === 'create' ? '库根目录' : '已有库根目录'),
@@ -2268,26 +2268,18 @@ window.__ModuleLoader__.load({
           const target = plan.target || {};
           const canDelete = plan.can_delete !== false;
           const filesToDelete = Array.isArray(plan.files_to_delete) ? plan.files_to_delete : [];
-          const keptShared = Array.isArray(plan.kept_shared_files) ? plan.kept_shared_files : [];
           body = h(React.Fragment, null,
-            h('p', { className: 'od-modal-desc' }, '只删除归属于该内容、且未被其他内容共享的本地文件；组件条目、用途、来源和下载清单保留，该内容恢复为未下载，其他组件不受影响。'),
+            h('p', { className: 'od-modal-desc' }, '将物理删除归属于该内容的全部本地文件并释放空间；组件条目、用途、来源和 downloads.tsv 来源清单保留在数据集中，状态改为未下载，之后可重新下载。其他组件及其文件不受影响。'),
             h('div', { className: 'od-confirm' },
               h('dl', { className: 'od-facts od-facts-comp' },
                 h(Fact, { label: '数据集' }, [plan.title || a.title, plan.dataset_id || a.dataset_id].filter(Boolean).join(' · ')),
                 h(Fact, { label: '内容' }, target.name || a.component_name || target.component_id || a.component_id),
                 h(Fact, { label: '将删除' }, `${Number(plan.estimated_files) || 0} 个文件 · ${formatAmount(plan.estimated_bytes || 0)}`),
-                keptShared.length ? h(Fact, { label: '共享保留' }, `${keptShared.length} 个文件仍归属其他内容，不会删除`) : null,
-                h(Fact, { label: '保留' }, '组件条目、来源链接、downloads.tsv 下载清单'),
+                h(Fact, { label: '壳子保留' }, '组件条目、用途、来源链接与 downloads.tsv；状态改为未下载，可重新下载'),
               ),
             ),
             plan.ownership_source === 'exclusive_directory' ? h('div', { className: 'od-notice od-notice-warn' },
-              '该内容尚未登记文件归属，当前目录与其他组件不重叠，因此按该独占目录内的文件进行删除；建议补充 component_files.tsv 明确到每个文件。',
-            ) : null,
-            keptShared.length ? h('div', { className: 'od-notice od-notice-warn' },
-              h('strong', null, '共享文件保留：以下文件仍归属于其他内容，不随本次删除清除'),
-              h('ul', { className: 'od-danger-list' },
-                keptShared.map((item, idx) => h('li', { key: `${item.path}-${idx}` }, h('code', { className: 'od-code' }, item.path))),
-              ),
+              '该内容尚未登记 component_files.tsv 归属；当前独占目录与其他组件内容根不重叠，因此按该独占文件夹处理并删除其中归属于它的文件。建议补充文件归属，让每个组件明确为一个文件或一个文件夹。',
             ) : null,
             filesToDelete.length ? h('details', { className: 'od-more' },
               h('summary', null, `查看将删除的文件（${filesToDelete.length}）`),
@@ -2647,6 +2639,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-linkrow { display: inline-flex; flex-wrap: wrap; gap: 10px; }
 .od-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--dsw-alias-bg-base) 58%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .od-modal { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-sizing: border-box; }
+.od-modal-library { width: min(500px, 100%); min-height: 360px; }
+.od-modal-library .od-modal-actions { margin-top: auto; }
+.od-modal-modebody { display: flex; flex-direction: column; gap: 12px; animation: od-mode-in .16s ease-out; }
+@keyframes od-mode-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .od-modal-wide { width: min(600px, 100%); }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -2654,7 +2650,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-closebtn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
 .od-modal-desc { margin: -4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.55; }
 .od-mode-switch { display: flex; align-items: center; gap: 2px; padding: 2px; width: fit-content; max-width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
-.od-mode-tab { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12.5px; line-height: 1.5; padding: 4px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.od-mode-tab { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12.5px; line-height: 1.5; padding: 4px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: background-color .14s ease, color .14s ease; }
 .od-mode-tab:hover { color: var(--dsw-alias-label-primary); }
 .od-mode-tab-on { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-weight: 550; box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 30%, transparent); }
 .od-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
@@ -2723,7 +2719,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-edit-grid { grid-template-columns: 1fr; }
   .od-edit-full { grid-column: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } .od-spinner, .od-downloadicon-active .od-download-arrow { animation: none; } .od-progress-fill { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .od-chev, .od-mode-tab, .od-progress-fill { transition: none; } .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody { animation: none; } }
 /* Toolbar surfaces: this DSH build maps light-theme layer tokens to white and
    omits its newer muted/selected tokens, so the light palette is derived from
    the same DSH neutrals and the dark palette from white-alpha overlays. */
