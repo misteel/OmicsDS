@@ -4,7 +4,8 @@
  * "create library" / "register library" to the local `omicsds` CLI.
  * No data files are written directly here.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -196,7 +197,315 @@ export function apply(ctx, config = {}) {
   let currentJob = null;
   let mutationGen = 0;
   let lastFailureAt = 0;
-  const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register']);
+  let downloadQueue = [];
+  let activeDownload = null;
+  let downloadDisposed = false;
+  let resumeTimer = null;
+  const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register', 'restore', 'delete-dataset', 'delete-content']);
+
+  function nowIso() {
+    return new Date().toISOString();
+  }
+
+  function downloadsDir() {
+    return path.join(home, 'download-jobs');
+  }
+
+  function safeDownloadId(value) {
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(String(value || ''));
+  }
+
+  function jobFileFor(jobId) {
+    if (!safeDownloadId(jobId)) return null;
+    return path.join(downloadsDir(), `${jobId}.json`);
+  }
+
+  function pidFileFor(jobId) {
+    const file = jobFileFor(jobId);
+    return file ? `${file}.pid` : null;
+  }
+
+  function readJsonFile(file) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  function atomicWriteJsonFile(file, data) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, file);
+  }
+
+  function readDownloadJobs() {
+    let names = [];
+    try {
+      names = fs.readdirSync(downloadsDir()).filter((name) => name.endsWith('.json'));
+    } catch {
+      return [];
+    }
+    const jobs = [];
+    for (const name of names) {
+      const job = readJsonFile(path.join(downloadsDir(), name));
+      if (!job || typeof job !== 'object') continue;
+      if (job.schema !== 'omics-download-job/v1' || !safeDownloadId(job.id)) continue;
+      if (`${job.id}.json` !== name) continue;
+      if (!Array.isArray(job.component_ids) || !job.component_ids.length) continue;
+      jobs.push(job);
+    }
+    jobs.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    return jobs;
+  }
+
+  function readDownloadJob(jobId) {
+    const file = jobFileFor(jobId);
+    if (!file) return null;
+    return readJsonFile(file);
+  }
+
+  function writeDownloadJob(job) {
+    const file = jobFileFor(job?.id);
+    if (!file) throw new Error('下载任务 ID 不合法');
+    atomicWriteJsonFile(file, job);
+  }
+
+  function publicDownloadJob(job) {
+    if (!job) return null;
+    const progress = job.progress && typeof job.progress === 'object' ? job.progress : {};
+    return {
+      id: job.id,
+      library_id: job.library_id || null,
+      dataset_id: job.dataset_id || '',
+      component_ids: Array.isArray(job.component_ids) ? [...job.component_ids] : [],
+      status: job.status || 'queued',
+      created_at: job.created_at || null,
+      started_at: job.started_at || null,
+      updated_at: job.updated_at || null,
+      finished_at: job.finished_at || null,
+      error: job.error || null,
+      resumable: job.resumable !== false,
+      proxy: job.proxy || null,
+      progress: {
+        files_total: Number(progress.files_total) || 0,
+        files_done: Number(progress.files_done) || 0,
+        bytes_total: Number.isFinite(Number(progress.bytes_total)) ? Number(progress.bytes_total) : null,
+        bytes_done: Number(progress.bytes_done) || 0,
+        current_file: progress.current_file || null,
+        current_bytes: Number(progress.current_bytes) || 0,
+        current_total: Number.isFinite(Number(progress.current_total)) ? Number(progress.current_total) : null,
+        percent: Number.isFinite(Number(progress.percent)) ? Number(progress.percent) : null,
+      },
+    };
+  }
+
+  function downloadJobSnapshots() {
+    return readDownloadJobs().map(publicDownloadJob);
+  }
+
+  function pidAlive(pid) {
+    const n = Number(pid);
+    if (!Number.isInteger(n) || n <= 0) return false;
+    try {
+      process.kill(n, 0);
+      return true;
+    } catch (err) {
+      return err?.code === 'EPERM';
+    }
+  }
+
+  function readWorkerPid(jobId) {
+    try {
+      const pid = Number(fs.readFileSync(pidFileFor(jobId), 'utf8').trim());
+      return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function removeWorkerPid(jobId) {
+    try { fs.unlinkSync(pidFileFor(jobId)); } catch { /* already gone */ }
+  }
+
+  function markDownloadFailed(jobId, message) {
+    const job = readDownloadJob(jobId);
+    if (!job || job.status === 'done' || job.status === 'failed') return;
+    const stamp = nowIso();
+    writeDownloadJob({
+      ...job,
+      status: 'failed',
+      resumable: true,
+      error: String(message || '下载进程异常退出').slice(0, 500),
+      finished_at: stamp,
+      updated_at: stamp,
+    });
+  }
+
+  function activeDownloadJobs() {
+    return readDownloadJobs().filter((job) => job.status === 'queued' || job.status === 'running');
+  }
+
+  function hasActiveDownloadFor(datasetId, componentIds = null) {
+    const wanted = componentIds ? new Set(componentIds.map(String)) : null;
+    return activeDownloadJobs().some((job) => {
+      if (String(job.dataset_id || '') !== String(datasetId || '')) return false;
+      if (!wanted) return true;
+      return (job.component_ids || []).some((id) => wanted.has(String(id)));
+    });
+  }
+
+  function spawnDownload(jobId) {
+    if (downloadDisposed || activeDownload) return;
+    const job = readDownloadJob(jobId);
+    if (!job) return;
+    if (job.status === 'done' || job.status === 'failed') return;
+    const cli = getCli();
+    if (!cli) {
+      markDownloadFailed(jobId, '未找到 omicsds CLI，无法下载');
+      return;
+    }
+    const file = jobFileFor(jobId);
+    if (!file || !job.library_root || !job.dataset_id) {
+      markDownloadFailed(jobId, '下载任务信息不完整');
+      return;
+    }
+    const args = ['download', String(job.dataset_id), '--library', String(job.library_root), '--job-file', file, '--json'];
+    let child;
+    try {
+      child = spawn(cli, args, {
+        cwd: here,
+        env: { ...process.env, OMICSDS_HOME: home, PYTHONUTF8: '1' },
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } catch (err) {
+      markDownloadFailed(jobId, `无法启动下载进程：${err?.message || String(err)}`);
+      return;
+    }
+    activeDownload = { id: jobId, child, external: false };
+    if (child.pid) {
+      try {
+        fs.mkdirSync(downloadsDir(), { recursive: true });
+        fs.writeFileSync(pidFileFor(jobId), String(child.pid), 'utf8');
+      } catch { /* resume can still be driven by job file */ }
+    }
+    child.on('error', (err) => finishDownload(jobId, null, `无法启动下载进程：${err?.message || String(err)}`));
+    child.on('exit', (code, signal) => finishDownload(jobId, code, `下载进程已退出（${signal || `代码 ${code}`}）`));
+  }
+
+  function finishDownload(jobId, code, reason) {
+    if (!activeDownload || activeDownload.id !== jobId) return;
+    if (activeDownload.external && activeDownload.timer) clearInterval(activeDownload.timer);
+    const wasExternal = !!activeDownload.external;
+    activeDownload = null;
+    removeWorkerPid(jobId);
+    if (downloadDisposed) return;
+    const job = readDownloadJob(jobId);
+    if (!wasExternal && job && job.status !== 'done' && job.status !== 'failed') {
+      markDownloadFailed(jobId, code === 0 ? '下载进程已结束，但未写入完成状态' : (reason || '下载进程异常退出'));
+    }
+    pumpDownloads();
+  }
+
+  function attachExternalDownload(jobId) {
+    if (downloadDisposed || activeDownload) return false;
+    const job = readDownloadJob(jobId);
+    const pid = readWorkerPid(jobId);
+    if (!job || !pid || !pidAlive(pid)) return false;
+    const state = { id: jobId, child: null, external: true, pid, timer: null };
+    state.timer = setInterval(() => {
+      const current = readDownloadJob(jobId);
+      const alive = pidAlive(pid);
+      if (current && (current.status === 'done' || current.status === 'failed')) {
+        clearInterval(state.timer);
+        if (activeDownload === state) {
+          activeDownload = null;
+          removeWorkerPid(jobId);
+          if (!downloadDisposed) pumpDownloads();
+        }
+        return;
+      }
+      if (!alive) {
+        clearInterval(state.timer);
+        if (activeDownload === state) {
+          activeDownload = null;
+          removeWorkerPid(jobId);
+          const latest = readDownloadJob(jobId);
+          if (latest && latest.status !== 'done' && latest.status !== 'failed') {
+            const stamp = nowIso();
+            writeDownloadJob({ ...latest, status: 'queued', error: null, updated_at: stamp });
+            downloadQueue.unshift(jobId);
+          }
+          if (!downloadDisposed) pumpDownloads();
+        }
+      }
+    }, 500);
+    activeDownload = state;
+    return true;
+  }
+
+  function enqueueDownload(jobId) {
+    if (downloadDisposed) return;
+    if (activeDownload?.id === jobId || downloadQueue.includes(jobId)) return;
+    downloadQueue.push(jobId);
+    pumpDownloads();
+  }
+
+  function pumpDownloads() {
+    if (downloadDisposed || activeDownload) return;
+    while (downloadQueue.length) {
+      const jobId = downloadQueue.shift();
+      const job = readDownloadJob(jobId);
+      if (!job || job.status === 'done' || job.status === 'failed') continue;
+      spawnDownload(jobId);
+      return;
+    }
+  }
+
+  function resumeInterruptedDownloads() {
+    if (downloadDisposed) return;
+    const jobs = readDownloadJobs();
+    for (const job of jobs) {
+      if (job.status === 'done' || job.status === 'failed') continue;
+      const pid = readWorkerPid(job.id);
+      if (pid && pidAlive(pid) && attachExternalDownload(job.id)) continue;
+      if (pid) removeWorkerPid(job.id);
+      if (job.status === 'running') {
+        try {
+          writeDownloadJob({ ...job, status: 'queued', error: null, updated_at: nowIso() });
+        } catch { /* spawn will surface the failure */ }
+      }
+      enqueueDownload(job.id);
+    }
+  }
+
+  function makeDownloadJob(library, dataset, componentIds) {
+    const now = nowIso();
+    const id = `dl-${Date.now()}-${randomBytes(4).toString('hex')}`;
+    return {
+      schema: 'omics-download-job/v1',
+      id,
+      library_id: library.id,
+      library_root: path.resolve(String(library.path || '')),
+      dataset_id: dataset.dataset_id,
+      component_ids: [...componentIds],
+      status: 'queued',
+      created_at: now,
+      started_at: null,
+      updated_at: now,
+      finished_at: null,
+      error: null,
+      resumable: true,
+      proxy: null,
+      progress: {
+        files_total: 0, files_done: 0, bytes_total: null, bytes_done: 0,
+        current_file: null, current_bytes: 0, current_total: null, percent: null,
+      },
+      result: null,
+    };
+  }
 
   function jobSnapshot() {
     if (!currentJob) return null;
@@ -215,12 +524,14 @@ export function apply(ctx, config = {}) {
       libraries: [],
       datasets: [],
       assets: [],
+      recycle_bin: [],
       duplicates: [],
       warnings: [],
       ok: true,
       cached: true,
       revision: null,
       background: jobSnapshot(),
+      download_jobs: downloadJobSnapshots(),
       cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
   }
@@ -266,6 +577,8 @@ export function apply(ctx, config = {}) {
       } else if (next.kind === 'register') {
         markMutation();
         requestRefresh('register', { output_library_id: outputLibraryId });
+      } else if (next.kind === 'restore' || next.kind === 'delete-dataset' || next.kind === 'delete-content') {
+        markMutation();
       }
       // A lightweight write landed while a full scan was running: scan once
       // more so its older snapshot can never remain cached.
@@ -337,7 +650,7 @@ export function apply(ctx, config = {}) {
       kind,
       reason: 'write',
       args,
-      timeout: 10 * 60 * 1000,
+      timeout: meta.timeout || 10 * 60 * 1000,
       library_id: meta.library_id || null,
       dataset_id: meta.dataset_id || null,
       name: meta.name || null,
@@ -398,6 +711,7 @@ export function apply(ctx, config = {}) {
       cached: true,
       revision: revisionFor(cached),
       background: jobSnapshot(),
+      download_jobs: downloadJobSnapshots(),
       cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
   }
@@ -463,7 +777,7 @@ export function apply(ctx, config = {}) {
       const cached = readCache(home);
       if (!cached) {
         if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
-        sendJson(res, 200, { ok: true, changed: false, revision: null, background: jobSnapshot() });
+        sendJson(res, 200, { ok: true, changed: false, revision: null, background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
         return;
       }
       // Disk insertion/removal or a new registration changes the cheap live
@@ -471,12 +785,12 @@ export function apply(ctx, config = {}) {
       // the background and answer this poll immediately.
       if (await catalogNeedsRefresh(cached)) {
         if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
-        sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot() });
+        sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
         return;
       }
       // A CLI refresh by the Skill/Agent already updated catalog.json. Report
       // its new lightweight revision; the Client fetches that fresh snapshot.
-      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot() });
+      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
     });
 
     route('POST', `${API}/dataset/update`, async (req, res) => {
@@ -572,6 +886,181 @@ export function apply(ctx, config = {}) {
       const job = requestWrite('register', args, {});
       sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
+
+    function onlineLibrary(libraryId) {
+      const catalog = readCache(home);
+      if (!catalog) throw new Error('目录缓存不可用，请先刷新');
+      const lib = (catalog.libraries || []).find((item) => item.id === libraryId);
+      if (!lib) throw new Error('找不到数据集所属库，请先刷新目录');
+      if (!lib.online) throw new Error('库当前离线，无法执行该操作');
+      return { catalog, lib };
+    }
+
+    function catalogDataset(catalog, libraryId, datasetId) {
+      const dataset = (catalog.datasets || []).find((item) => item.library_id === libraryId && item.dataset_id === datasetId);
+      if (!dataset) throw new Error('找不到该数据集，请先刷新目录');
+      return dataset;
+    }
+
+    route('POST', `${API}/download`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
+      const { catalog, lib } = onlineLibrary(libraryId);
+      const dataset = catalogDataset(catalog, libraryId, datasetId);
+      const components = Array.isArray(dataset.components) ? dataset.components : [];
+      const active = activeDownloadJobs().filter((job) => job.dataset_id === datasetId && job.library_id === libraryId);
+      const busyComponents = new Set(active.flatMap((job) => job.component_ids || []).map(String));
+      let componentIds;
+      if (body.all === true) {
+        componentIds = components
+          .filter((component) => ['not_downloaded', 'unknown'].includes(component.local_status || 'unknown'))
+          .filter((component) => Number(component.download_file_count) > 0)
+          .map((component) => component.component_id)
+          .filter((id) => !busyComponents.has(String(id)));
+        if (!componentIds.length) throw new Error('没有可下载的内容：请刷新目录确认未下载内容已登记直接下载源');
+      } else {
+        componentIds = Array.isArray(body.component_ids) ? body.component_ids.map((id) => String(id || '').trim()).filter(Boolean) : [];
+        if (!componentIds.length) throw new Error('请选择要下载的内容');
+        componentIds = [...new Set(componentIds)];
+        for (const componentId of componentIds) {
+          const component = components.find((item) => item.component_id === componentId);
+          if (!component) throw new Error(`找不到内容：${componentId}`);
+          if (!['not_downloaded', 'unknown'].includes(component.local_status || 'unknown')) {
+            throw new Error('该内容已有本地文件；如需重新下载，请先删除本地内容');
+          }
+          if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
+          if (busyComponents.has(componentId)) throw new Error('该内容正在下载中');
+        }
+      }
+      if (hasActiveDownloadFor(datasetId, componentIds)) throw new Error('所选内容已有下载任务');
+      const job = makeDownloadJob(lib, dataset, componentIds);
+      writeDownloadJob(job);
+      enqueueDownload(job.id);
+      sendJson(res, 200, {
+        ok: true,
+        accepted: true,
+        job: publicDownloadJob(job),
+        download_jobs: downloadJobSnapshots(),
+      });
+    });
+
+    route('POST', `${API}/download/retry`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const jobId = String(body.job_id || '').trim();
+      if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
+      const job = readDownloadJob(jobId);
+      if (!job) throw new Error('找不到下载任务');
+      if (job.status !== 'failed') throw new Error('只有失败的下载任务可以重试');
+      const { catalog, lib } = onlineLibrary(String(job.library_id || ''));
+      if (path.resolve(String(lib.path || '')) !== path.resolve(String(job.library_root || ''))) {
+        throw new Error('库路径已变化，请刷新目录后重新发起下载');
+      }
+      const dataset = catalogDataset(catalog, String(job.library_id), String(job.dataset_id || ''));
+      const components = Array.isArray(dataset.components) ? dataset.components : [];
+      for (const componentId of job.component_ids || []) {
+        const component = components.find((item) => item.component_id === componentId);
+        if (!component) throw new Error(`找不到内容：${componentId}`);
+        if (!['not_downloaded', 'unknown'].includes(component.local_status || 'unknown')) {
+          throw new Error('所选内容已有本地文件，无需重试下载');
+        }
+        if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
+      }
+      if (activeDownload && activeDownload.id === jobId) throw new Error('该下载任务仍在运行');
+      if (hasActiveDownloadFor(String(job.dataset_id || ''), job.component_ids || [])) throw new Error('所选内容已有其他下载任务');
+      const stamp = nowIso();
+      writeDownloadJob({ ...job, status: 'queued', error: null, resumable: true, finished_at: null, updated_at: stamp });
+      enqueueDownload(jobId);
+      sendJson(res, 200, {
+        ok: true,
+        accepted: true,
+        job: publicDownloadJob(readDownloadJob(jobId)),
+        download_jobs: downloadJobSnapshots(),
+      });
+    });
+
+    route('POST', `${API}/dataset/delete/preview`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
+      const { lib } = onlineLibrary(libraryId);
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法预览删除');
+      const stdout = await callCli(cli, ['delete', 'dataset', datasetId, '--library', lib.path, '--dry-run', '--json'], home, 120000);
+      sendJson(res, 200, { ok: true, plan: JSON.parse(stdout || '{}') });
+    });
+
+    route('POST', `${API}/dataset/delete`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      if (!libraryId || !datasetId) throw new Error('缺少数据集所属库或数据集 ID');
+      const { catalog, lib } = onlineLibrary(libraryId);
+      catalogDataset(catalog, libraryId, datasetId);
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法删除数据集');
+      if (hasActiveDownloadFor(datasetId)) throw new Error('该数据集正在下载中；请等待下载完成后再删除');
+      const args = ['delete', 'dataset', datasetId, '--library', lib.path, '--yes', '--json'];
+      const job = requestWrite('delete-dataset', args, {
+        library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
+      });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+    });
+
+    route('POST', `${API}/content/delete/preview`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      const componentId = String(body.component_id || '').trim();
+      if (!libraryId || !datasetId || !componentId) throw new Error('缺少库、数据集或内容 ID');
+      const { lib } = onlineLibrary(libraryId);
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法预览删除');
+      const stdout = await callCli(cli, [
+        'delete', 'content', datasetId, '--library', lib.path, '--component', componentId, '--dry-run', '--json',
+      ], home, 120000);
+      sendJson(res, 200, { ok: true, plan: JSON.parse(stdout || '{}') });
+    });
+
+    route('POST', `${API}/content/delete`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      const componentId = String(body.component_id || '').trim();
+      if (!libraryId || !datasetId || !componentId) throw new Error('缺少库、数据集或内容 ID');
+      const { catalog, lib } = onlineLibrary(libraryId);
+      const dataset = catalogDataset(catalog, libraryId, datasetId);
+      const component = (dataset.components || []).find((item) => item.component_id === componentId);
+      if (!component) throw new Error('找不到要删除的内容，请先刷新目录');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法删除本地内容');
+      if (hasActiveDownloadFor(datasetId, [componentId])) throw new Error('该内容正在下载中；请等待下载完成后再删除');
+      const args = [
+        'delete', 'content', datasetId, '--library', lib.path, '--component', componentId, '--yes', '--json',
+      ];
+      const job = requestWrite('delete-content', args, {
+        library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
+      });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+    });
+
+    route('POST', `${API}/trash/restore`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const trashId = String(body.trash_id || '').trim();
+      if (!libraryId || !trashId) throw new Error('缺少库或回收站条目 ID');
+      if (!safeDownloadId(trashId)) throw new Error('回收站条目 ID 不合法');
+      const { lib } = onlineLibrary(libraryId);
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法恢复数据集');
+      const args = ['trash', 'restore', trashId, '--library', lib.path, '--json'];
+      const job = requestWrite('restore', args, {
+        library_id: libraryId, timeout: 30 * 60 * 1000,
+      });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+    });
     return disposers;
   }
 
@@ -581,7 +1070,15 @@ export function apply(ctx, config = {}) {
       throw new Error('[omicsds] webServer service is unavailable');
     }
     const disposers = collect(webServer);
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      try { resumeInterruptedDownloads(); } catch { /* queue errors are surfaced per job */ }
+    }, 350);
+    if (typeof resumeTimer.unref === 'function') resumeTimer.unref();
     return () => {
+      downloadDisposed = true;
+      if (resumeTimer) clearTimeout(resumeTimer);
+      if (activeDownload?.external && activeDownload.timer) clearInterval(activeDownload.timer);
       for (const dispose of disposers) {
         try { dispose(); } catch { /* ignore single disposer errors */ }
       }

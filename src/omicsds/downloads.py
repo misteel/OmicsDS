@@ -1,0 +1,1566 @@
+# -*- coding: utf-8 -*-
+"""Download backend for omicsds.
+
+The module reads a dataset-local ``downloads.tsv`` manifest, downloads the listed
+files into library staging with HTTP Range resume, validates their actual size and
+SHA-256, and only then commits one new bundle per component and updates dataset
+metadata.  It never reads or writes the catalog cache (the CLI refreshes it).
+
+Public API
+----------
+- :class:`DownloadError`
+- :data:`DOWNLOAD_FIELDS`
+- :func:`read_download_manifest`
+- :func:`group_downloads`
+- :func:`resolve_proxy`
+- :func:`run_download_job`
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import http.client
+import importlib.util
+import io
+import math
+import os
+import re
+import socket
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Iterable, Mapping
+
+from .transfer import _local_state, _write_manifest, render_dataset_readme, sha256_file
+from .util import (
+    atomic_write_text,
+    dump_yaml,
+    load_yaml,
+    local_data_dir,
+    long_path,
+    now_iso,
+    read_json,
+    remove_tree,
+    write_json,
+)
+
+DOWNLOAD_FIELDS = ["component_id", "path", "url", "size_bytes", "sha256"]
+JOB_SCHEMA = "omics-download-job/v1"
+USER_AGENT = "omicsds/0.1 (downloads)"
+DOWNLOAD_TIMEOUT = 60
+CHUNK_SIZE = 1024 * 1024
+PROGRESS_SAVE_INTERVAL = 0.5
+
+_DOWNLOAD_REQUIRED_COLUMNS = ("component_id", "path", "url")
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SIZE_RE = re.compile(r"^[0-9]+$")
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
+_UNSATISFIED_RANGE_RE = re.compile(r"^bytes\s+\*/(\d+)$", re.IGNORECASE)
+
+_PROXY_SCHEMES = {"http", "https", "socks4", "socks4a", "socks5", "socks5h"}
+_COMPONENT_REQUIRED_COLUMNS = ("component_id", "local_status", "bundle_id", "local_dir", "local_size_gib")
+
+
+class DownloadError(Exception):
+    """User-facing error raised by the download backend."""
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+
+def _fail(message: str, *, resumable: bool = False) -> DownloadError:
+    """Create a DownloadError carrying an internal resumable hint."""
+    err = DownloadError(message)
+    err.resumable = resumable  # type: ignore[attr-defined]
+    return err
+
+
+def _safe_text(text: Any, limit: int = 2000) -> str:
+    """Hide URL userinfo and control characters in error/status text."""
+    s = _URL_USERINFO_RE.sub(r"\1***@", str(text))
+    s = _CONTROL_RE.sub(" ", s).strip()
+    return s[:limit]
+
+
+def _display_url(url: str) -> str:
+    """Return a display-safe URL without userinfo, query or fragment."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "<url>"
+    scheme = parts.scheme or "http"
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    path = parts.path or ""
+    return f"{scheme}://{host}" + (f":{port}" if port else "") + path
+
+
+def _unlink(path: Path) -> None:
+    try:
+        os.unlink(long_path(path))
+    except FileNotFoundError:
+        pass
+
+
+def _is_file(path: Path) -> bool:
+    return os.path.isfile(long_path(path))
+
+
+def _exists(path: Path) -> bool:
+    return os.path.exists(long_path(path))
+
+
+def _write_all(fh: Any, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        n = fh.write(view[written:])
+        if not n:
+            raise OSError("short write to staging file")
+        written += int(n)
+
+
+# ---------------------------------------------------------------------------
+# downloads.tsv manifest parsing
+# ---------------------------------------------------------------------------
+
+
+def _validate_download_path(value: str, where: str) -> str:
+    """Validate a relative POSIX path from downloads.tsv and return it unchanged."""
+    if value == "":
+        raise DownloadError(f"{where}: path 不能为空")
+    if value != value.strip():
+        raise DownloadError(f"{where}: path 不能带首尾空白")
+    if any(ord(ch) < 32 for ch in value):
+        raise DownloadError(f"{where}: path 包含控制字符")
+    if "\\" in value:
+        raise DownloadError(f"{where}: path 不能包含反斜杠（请使用正斜杠）")
+    if ":" in value:
+        raise DownloadError(f"{where}: path 不能包含盘符或冒号")
+    if value.startswith("/"):
+        raise DownloadError(f"{where}: path 不能是绝对路径")
+    parts = value.split("/")
+    if any(part == "" for part in parts):
+        raise DownloadError(f"{where}: path 不能包含空路径段: {value!r}")
+    if any(part in {".", ".."} for part in parts):
+        raise DownloadError(f"{where}: path 不能包含 '.' 或 '..' 路径段: {value!r}")
+    return value
+
+
+def _validate_download_url(value: str, where: str) -> str:
+    if value == "":
+        raise DownloadError(f"{where}: url 不能为空")
+    if any(ch.isspace() or ord(ch) < 32 for ch in value) or "\\" in value:
+        raise DownloadError(f"{where}: url 包含非法空白或控制字符")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise DownloadError(f"{where}: 非法 URL: {_safe_text(value, 120)}") from exc
+    if scheme not in {"http", "https"}:
+        raise DownloadError(f"{where}: 仅支持 http/https URL: {_safe_text(value, 120)}")
+    if not host:
+        raise DownloadError(f"{where}: URL 缺少主机名: {_safe_text(value, 120)}")
+    if port is not None and not (1 <= port <= 65535):
+        raise DownloadError(f"{where}: URL 端口超出范围")
+    return value
+
+
+def read_download_manifest(dataset_dir: str | os.PathLike[str]) -> list[dict[str, Any]]:
+    """Read and strictly validate ``<dataset_dir>/downloads.tsv``.
+
+    Returns ``[]`` when the file does not exist.  Required columns are
+    ``component_id``, ``path`` and ``url``; optional columns are ``size_bytes``
+    and ``sha256``.  Extra columns are ignored.  Every returned row is a
+    normalised mapping with ``component_id``, forward-slash ``path``, ``url``,
+    ``size_bytes`` (``int`` or ``None``) and lowercase ``sha256`` (``str`` or
+    ``None``).  Empty values, duplicate ``(component_id, path)`` pairs, unsafe
+    paths, non-http(s) URLs, invalid sizes and invalid SHA-256 values raise
+    :class:`DownloadError` with a line number.
+    """
+    path = Path(dataset_dir) / "downloads.tsv"
+    if not path.exists():
+        return []
+    if not path.is_file():
+        raise DownloadError(f"downloads.tsv 不是普通文件: {path}")
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+            raw_rows = list(csv.reader(fh, delimiter="\t"))
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DownloadError(f"无法读取 downloads.tsv: {exc}") from exc
+    if not raw_rows:
+        raise DownloadError("downloads.tsv 缺少表头")
+    header = [cell.strip() for cell in raw_rows[0]]
+    if len(set(header)) != len(header):
+        raise DownloadError("downloads.tsv 表头存在重复列名")
+    missing = [name for name in _DOWNLOAD_REQUIRED_COLUMNS if name not in header]
+    if missing:
+        raise DownloadError("downloads.tsv 表头缺少必需列: " + ", ".join(missing))
+    col = {name: idx for idx, name in enumerate(header)}
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for lineno, cells in enumerate(raw_rows[1:], start=2):
+        if not any(cell.strip() for cell in cells):
+            continue
+        where = f"downloads.tsv 第 {lineno} 行"
+        if len(cells) > len(header):
+            raise DownloadError(f"{where}: 列数多于表头（{len(cells)} > {len(header)}）")
+        if len(cells) < len(header):
+            cells = cells + [""] * (len(header) - len(cells))
+
+        component_id = cells[col["component_id"]].strip()
+        if not component_id or any(ord(ch) < 32 for ch in component_id):
+            raise DownloadError(f"{where}: component_id 为空或包含控制字符")
+        rel_path = _validate_download_path(cells[col["path"]], where)
+        url = _validate_download_url(cells[col["url"]].strip(), where)
+
+        size: int | None = None
+        if "size_bytes" in col:
+            raw_size = cells[col["size_bytes"]].strip()
+            if raw_size:
+                if not _SIZE_RE.fullmatch(raw_size):
+                    raise DownloadError(f"{where}: 非法 size_bytes: {raw_size!r}")
+                size = int(raw_size)
+
+        sha: str | None = None
+        if "sha256" in col:
+            raw_sha = cells[col["sha256"]].strip()
+            if raw_sha:
+                if not _HEX64_RE.fullmatch(raw_sha):
+                    raise DownloadError(f"{where}: sha256 必须是 64 位十六进制字符串")
+                sha = raw_sha.lower()
+
+        key = (component_id, rel_path)
+        if key in seen:
+            raise DownloadError(f"{where}: 重复的 (component_id, path): {component_id!r} / {rel_path!r}")
+        seen.add(key)
+        rows.append({
+            "component_id": component_id,
+            "path": rel_path,
+            "url": url,
+            "size_bytes": size,
+            "sha256": sha,
+        })
+    return rows
+
+
+def group_downloads(rows: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Group manifest rows by ``component_id``, preserving first-seen order."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        cid = str(row.get("component_id", ""))
+        groups.setdefault(cid, []).append(dict(row))
+    return groups
+
+
+# ---------------------------------------------------------------------------
+# Proxy resolution
+# ---------------------------------------------------------------------------
+
+
+def _socks_available() -> bool:
+    """Whether PySocks (import name ``socks``) is importable in this interpreter."""
+    return importlib.util.find_spec("socks") is not None
+
+
+def _env_get_ci(env: Mapping[str, Any], name: str) -> tuple[str | None, str | None]:
+    """Case-insensitive non-empty environment lookup. Returns (actual_key, value)."""
+    for key in (name, name.lower(), name.upper()):
+        if key in env:
+            value = env.get(key)
+            if value is not None and str(value).strip() != "":
+                return key, str(value).strip()
+    target = name.upper()
+    for key, value in env.items():
+        if str(key).upper() == target and value is not None and str(value).strip() != "":
+            return str(key), str(value).strip()
+    return None, None
+
+
+def _validate_proxy_url(raw: str, *, source_label: str, allow_default_scheme: bool) -> str:
+    value = str(raw).strip()
+    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise DownloadError(f"代理配置（{source_label}）不是有效的代理 URL")
+    if "://" not in value:
+        if allow_default_scheme:
+            value = "http://" + value
+        else:
+            raise DownloadError(
+                f"代理配置（{source_label}）必须是带协议的 URL（http://、https://、socks4://、socks5:// 或 socks5h://）"
+            )
+    try:
+        parts = urllib.parse.urlsplit(value)
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise DownloadError(f"代理配置（{source_label}）不是有效的代理 URL") from exc
+    if scheme not in _PROXY_SCHEMES:
+        raise DownloadError(
+            f"代理配置（{source_label}）使用了不支持的协议 {scheme or '（空）'}；支持 http、https、socks4、socks5、socks5h"
+        )
+    if not host:
+        raise DownloadError(f"代理配置（{source_label}）缺少主机名")
+    if port is not None and not (1 <= port <= 65535):
+        raise DownloadError(f"代理配置（{source_label}）端口超出范围")
+    return value
+
+
+def _ensure_socks_available(proxies: Mapping[str, str]) -> None:
+    for value in proxies.values():
+        try:
+            scheme = urllib.parse.urlsplit(value).scheme.lower()
+        except ValueError:
+            scheme = ""
+        if scheme.startswith("socks") and not _socks_available():
+            raise DownloadError(
+                "检测到 SOCKS 代理，但当前 Python 环境未安装 PySocks。"
+                "请执行 pip install PySocks 后重试，或设置 OMICSDS_PROXY=none 直连。"
+            )
+
+
+def _redact_proxy_url(value: str) -> str:
+    """Return scheme://host[:port] with any userinfo/path/query removed."""
+    raw = value if "://" in value else "http://" + value
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        scheme = parts.scheme.lower() or "http"
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return "<代理>"
+    if not host:
+        return "<代理>"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"{scheme}://{host}" + (f":{port}" if port else "")
+
+
+def _describe_proxies(proxies: Mapping[str, str]) -> str:
+    by_value: dict[str, list[str]] = {}
+    for key in ("http", "https", "socks"):
+        value = proxies.get(key)
+        if value:
+            by_value.setdefault(value, []).append(key)
+    return "，".join(f"{'/'.join(keys)}={_redact_proxy_url(value)}" for value, keys in by_value.items())
+
+
+def resolve_proxy(
+    environ: Mapping[str, Any] | None = None,
+    *,
+    getproxies_fn: Callable[[], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Resolve the effective proxy configuration for one download job.
+
+    Called at the start of every job (never cached across jobs).  Returns
+    ``{"mode": "auto"|"none"|"explicit", "source": str, "label": str,
+    "proxies": dict}`` where ``proxies`` is ready for
+    ``urllib.request.ProxyHandler`` and ``label`` is a Chinese, credential-free
+    description.
+
+    ``OMICSDS_PROXY`` overrides everything: ``auto``/empty means automatic,
+    ``none``/``direct``/``off`` means direct, and an ``http``/``https``/``socks``
+    URL selects an explicit proxy (used for both http and https targets).
+    Automatic mode checks ``HTTP_PROXY``/``HTTPS_PROXY``/``ALL_PROXY`` (any
+    case) first: http targets prefer ``HTTP_PROXY`` then ``ALL_PROXY``; https
+    targets prefer ``HTTPS_PROXY`` then ``ALL_PROXY``.  ``NO_PROXY`` is not
+    consumed here and keeps working through urllib's default ``proxy_bypass``.
+
+    When no standard proxy variable is set and ``environ`` is ``None``,
+    ``getproxies_fn`` (default ``urllib.request.getproxies``) is consulted so a
+    newly configured Windows system proxy is seen on the next job.  When an
+    explicit ``environ`` mapping is passed, only that mapping is inspected
+    unless ``getproxies_fn`` is supplied (keeps tests deterministic).  PAC
+    contents are never fetched; a PAC-only system configuration is reported as
+    direct with an explicit source.  SOCKS proxies require PySocks and raise
+    :class:`DownloadError` with an actionable message when it is missing.
+    """
+    env: Mapping[str, Any] = os.environ if environ is None else environ
+    _, override = _env_get_ci(env, "OMICSDS_PROXY")
+    if override is not None:
+        lowered = override.lower()
+        if lowered in {"none", "direct", "off"}:
+            return {
+                "mode": "none",
+                "source": "OMICSDS_PROXY",
+                "label": "直连（OMICSDS_PROXY 指定，忽略环境与系统代理）",
+                "proxies": {},
+            }
+        if lowered != "auto":
+            value = _validate_proxy_url(override, source_label="OMICSDS_PROXY", allow_default_scheme=False)
+            proxies = {"http": value, "https": value}
+            _ensure_socks_available(proxies)
+            return {
+                "mode": "explicit",
+                "source": "OMICSDS_PROXY",
+                "label": "显式代理（OMICSDS_PROXY）：" + _describe_proxies(proxies),
+                "proxies": proxies,
+            }
+
+    # Automatic mode: standard environment variables first.
+    proxies: dict[str, str] = {}
+    used_vars: list[str] = []
+
+    def pick(names: tuple[str, ...]) -> tuple[str | None, str | None]:
+        for name in names:
+            key, value = _env_get_ci(env, name)
+            if value is not None:
+                return key, value
+        return None, None
+
+    http_var, http_value = pick(("HTTP_PROXY", "ALL_PROXY"))
+    https_var, https_value = pick(("HTTPS_PROXY", "ALL_PROXY"))
+    if http_value is not None:
+        proxies["http"] = _validate_proxy_url(http_value, source_label=http_var or "HTTP_PROXY", allow_default_scheme=True)
+        if http_var and http_var not in used_vars:
+            used_vars.append(http_var)
+    if https_value is not None:
+        proxies["https"] = _validate_proxy_url(https_value, source_label=https_var or "HTTPS_PROXY", allow_default_scheme=True)
+        if https_var and https_var not in used_vars:
+            used_vars.append(https_var)
+    if proxies:
+        _ensure_socks_available(proxies)
+        return {
+            "mode": "auto",
+            "source": "env:" + ",".join(used_vars),
+            "label": "自动代理（环境变量）：" + _describe_proxies(proxies),
+            "proxies": proxies,
+        }
+
+    getter = getproxies_fn
+    if getter is None and environ is None:
+        getter = urllib.request.getproxies
+    system: Mapping[str, Any] = {}
+    if getter is not None:
+        try:
+            loaded = getter()
+        except Exception as exc:
+            raise DownloadError(f"读取系统代理设置失败：{_safe_text(str(exc), 200)}") from exc
+        if isinstance(loaded, Mapping):
+            system = loaded
+    sys_lower: dict[str, str] = {}
+    for key, value in system.items():
+        if isinstance(key, str) and value is not None and str(value).strip():
+            sys_lower[key.lower()] = str(value).strip()
+    sys_proxies: dict[str, str] = {}
+    if sys_lower.get("http") or sys_lower.get("https") or sys_lower.get("all"):
+        sys_http = sys_lower.get("http") or sys_lower.get("all")
+        sys_https = sys_lower.get("https") or sys_lower.get("all")
+        if sys_http:
+            sys_proxies["http"] = _validate_proxy_url(sys_http, source_label="系统代理", allow_default_scheme=True)
+        if sys_https:
+            sys_proxies["https"] = _validate_proxy_url(sys_https, source_label="系统代理", allow_default_scheme=True)
+    if sys_proxies:
+        _ensure_socks_available(sys_proxies)
+        return {
+            "mode": "auto",
+            "source": "getproxies()",
+            "label": "自动代理（系统代理设置）：" + _describe_proxies(sys_proxies),
+            "proxies": sys_proxies,
+        }
+    if sys_lower.get("auto"):
+        return {
+            "mode": "none",
+            "source": "getproxies-pac-only",
+            "label": "直连（系统仅配置 PAC 自动代理，未读取 PAC 内容）",
+            "proxies": {},
+        }
+    return {
+        "mode": "none",
+        "source": "direct",
+        "label": "直连（未配置代理）",
+        "proxies": {},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Dataset metadata helpers
+# ---------------------------------------------------------------------------
+
+
+def _validate_dataset_id(dataset_id: Any) -> str:
+    if not isinstance(dataset_id, str):
+        raise DownloadError("dataset_id 必须是字符串")
+    did = dataset_id
+    if not did or did != did.strip() or did in {".", ".."}:
+        raise DownloadError(f"非法的 dataset_id: {dataset_id!r}")
+    if any(ch in did for ch in "/\\:") or any(ord(ch) < 32 for ch in did):
+        raise DownloadError(f"非法的 dataset_id（不能包含路径分隔符、盘符或控制字符）: {dataset_id!r}")
+    return did
+
+
+def _locate_dataset(root: Path, dataset_id: str) -> Path:
+    matches: list[Path] = []
+    for origin in ("public", "own"):
+        base = root / "datasets" / origin
+        candidate = base / dataset_id
+        if candidate.is_dir() and candidate.name == dataset_id:
+            try:
+                candidate.resolve().relative_to(base.resolve())
+            except (OSError, ValueError) as exc:
+                raise DownloadError(f"数据集目录越出库边界: {candidate}") from exc
+            matches.append(candidate)
+    if not matches:
+        raise DownloadError(f"数据集不存在: {root}/datasets/public|own/{dataset_id}")
+    if len(matches) > 1:
+        raise DownloadError(f"数据集 {dataset_id} 同时存在于 datasets/public 与 datasets/own，无法确定目标")
+    return matches[0]
+
+
+def _read_library_id(root: Path) -> str:
+    marker = root / ".omics-library" / "library.yaml"
+    if not marker.exists():
+        return ""
+    try:
+        doc = load_yaml(marker)
+    except Exception as exc:
+        raise DownloadError(f"无法解析库标识文件 {marker}: {_safe_text(str(exc), 200)}") from exc
+    if not isinstance(doc, dict) or not doc.get("id") or doc.get("schema") != "omics-library/v1":
+        raise DownloadError(f"库标识文件无效: {marker}")
+    return str(doc["id"])
+
+
+def _normalize_component_ids(component_ids: Any) -> list[str]:
+    if component_ids is None:
+        raise DownloadError("至少需要指定一个 component_id")
+    if isinstance(component_ids, str):
+        raw: list[Any] = [component_ids]
+    else:
+        try:
+            raw = list(component_ids)
+        except TypeError as exc:
+            raise DownloadError("component_ids 必须是组件 ID 列表") from exc
+    ids: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            raise DownloadError("component_id 必须是字符串")
+        cid = item.strip()
+        if not cid:
+            raise DownloadError("component_id 不能为空")
+        if cid not in seen:
+            seen.add(cid)
+            ids.append(cid)
+    if not ids:
+        raise DownloadError("至少需要指定一个 component_id")
+    return ids
+
+
+def _validate_job_id(job_id: Any) -> str:
+    if not isinstance(job_id, str):
+        raise DownloadError(f"非法的任务 ID: {job_id!r}")
+    value = job_id.strip()
+    if not value or value != job_id or ".." in value or not _JOB_ID_RE.fullmatch(value):
+        raise DownloadError(f"非法的任务 ID（仅允许字母、数字、点、下划线和连字符）: {job_id!r}")
+    return value
+
+
+def _read_dataset_yaml(path: Path, dataset_id: str) -> dict[str, Any]:
+    if not path.is_file():
+        raise DownloadError(f"缺少 dataset.yaml: {path}")
+    try:
+        doc = load_yaml(path)
+    except Exception as exc:
+        raise DownloadError(f"无法解析 dataset.yaml: {_safe_text(str(exc), 200)}") from exc
+    if not isinstance(doc, dict):
+        raise DownloadError(f"dataset.yaml 不是映射: {path}")
+    if doc.get("id") not in (None, "") and str(doc.get("id")) != dataset_id:
+        raise DownloadError(f"dataset.yaml 的 id 与目标数据集不一致: {doc.get('id')!r} != {dataset_id!r}")
+    return doc
+
+
+def _read_components_tsv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    if not path.is_file():
+        raise DownloadError(f"缺少 components.tsv: {path}")
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+            raw_rows = list(csv.reader(fh, delimiter="\t"))
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DownloadError(f"无法读取 components.tsv: {exc}") from exc
+    if not raw_rows:
+        raise DownloadError("components.tsv 缺少表头")
+    header = list(raw_rows[0])
+    if len(set(header)) != len(header):
+        raise DownloadError("components.tsv 表头存在重复列名")
+    missing = [name for name in _COMPONENT_REQUIRED_COLUMNS if name not in header]
+    if missing:
+        raise DownloadError("components.tsv 缺少必需列: " + ", ".join(missing))
+    records: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for lineno, cells in enumerate(raw_rows[1:], start=2):
+        if not any(cell.strip() for cell in cells):
+            continue
+        if len(cells) > len(header):
+            raise DownloadError(f"components.tsv 第 {lineno} 行列数多于表头")
+        if len(cells) < len(header):
+            cells = cells + [""] * (len(header) - len(cells))
+        rec = {name: cells[idx] for idx, name in enumerate(header)}
+        cid = rec.get("component_id", "").strip()
+        if not cid:
+            raise DownloadError(f"components.tsv 第 {lineno} 行缺少 component_id")
+        if cid in seen:
+            raise DownloadError(f"components.tsv 第 {lineno} 行 component_id 重复: {cid}")
+        seen.add(cid)
+        records.append(rec)
+    return header, records
+
+
+def _render_components_tsv(header: list[str], records: list[dict[str, str]]) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
+    writer.writerow(header)
+    for rec in records:
+        writer.writerow([rec.get(name, "") for name in header])
+    return buf.getvalue()
+
+
+def _check_component_downloadable(ds_dir: Path, cid: str, rec: Mapping[str, str]) -> None:
+    status = (rec.get("local_status") or "").strip()
+    if status not in {"not_downloaded", "unknown"}:
+        raise DownloadError(
+            f"组件 {cid} 的 local_status 为 {status or '（空）'}，仅 not_downloaded/unknown 可下载；"
+            "已下载的组件请先删除本地内容"
+        )
+    bundle_id = (rec.get("bundle_id") or "").strip()
+    if bundle_id:
+        raise DownloadError(f"组件 {cid} 仍记录本地 bundle（{bundle_id}）；请先删除本地内容再下载")
+    local_dir = (rec.get("local_dir") or "").strip()
+    if local_dir:
+        raise DownloadError(f"组件 {cid} 仍记录本地目录（{local_dir}）；请先删除本地内容再下载")
+    raw_size = (rec.get("local_size_gib") or "").strip()
+    if raw_size:
+        try:
+            size_value = float(raw_size)
+        except ValueError:
+            size_value = 0.0
+        if math.isfinite(size_value) and size_value > 0:
+            raise DownloadError(f"组件 {cid} 仍记录本地大小 {raw_size} GiB；请先删除本地内容再下载")
+
+
+def _existing_assets(readme_path: Path) -> list[dict[str, str]] | None:
+    """Best-effort parse of an existing README asset table so it survives regeneration."""
+    try:
+        lines = readme_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == "## 可复用资产")
+    except StopIteration:
+        return None
+    assets: list[dict[str, str]] = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if cells[0] in {"资产", ""} or all(set(cell) <= set("-: ") for cell in cells):
+            continue
+        assets.append({"asset_id": cells[0], "description": cells[1], "status": cells[2]})
+    return assets or None
+
+
+def _common_parent_dir(paths: Iterable[str]) -> str:
+    parent_parts = [PurePosixPath(rel).parent.parts for rel in paths]
+    if not parent_parts:
+        return ""
+    prefix = list(parent_parts[0])
+    for parts in parent_parts[1:]:
+        n = 0
+        while n < len(prefix) and n < len(parts) and prefix[n] == parts[n]:
+            n += 1
+        prefix = prefix[:n]
+    return "/".join(prefix)
+
+
+# ---------------------------------------------------------------------------
+# HTTP transfer with Range resume
+# ---------------------------------------------------------------------------
+
+
+def _hget(headers: Any, name: str) -> Any:
+    if headers is None:
+        return None
+    getter = getattr(headers, "get", None)
+    if getter is None:
+        return None
+    value = getter(name)
+    if value is None:
+        value = getter(name.lower())
+    return value
+
+
+def _header_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def _parse_content_range(value: Any) -> tuple[int, int, int | None] | None:
+    if not value:
+        return None
+    match = _CONTENT_RANGE_RE.match(str(value).strip())
+    if not match:
+        return None
+    start = int(match.group(1))
+    end = int(match.group(2))
+    total = None if match.group(3) == "*" else int(match.group(3))
+    if end < start:
+        return None
+    if total is not None and (total <= 0 or end >= total):
+        return None
+    return start, end, total
+
+
+def _verify_staged(target: Path, url: str, expected_size: int | None, expected_sha256: str | None) -> tuple[int, str]:
+    try:
+        size = os.path.getsize(long_path(target))
+        digest = sha256_file(target)
+    except OSError as exc:
+        raise _fail(f"无法读取已下载文件 {target.name}: {exc}", resumable=False) from exc
+    if expected_size is not None and size != expected_size:
+        _unlink(target)
+        raise _fail(
+            f"文件大小校验失败（{_display_url(url)}，文件 {target.name}）："
+            f"期望 {expected_size} 字节，实际 {size} 字节",
+            resumable=False,
+        )
+    if expected_sha256 is not None and digest != expected_sha256:
+        _unlink(target)
+        raise _fail(
+            f"SHA-256 校验失败（{_display_url(url)}，文件 {target.name}）："
+            f"期望 {expected_sha256}，实际 {digest}",
+            resumable=False,
+        )
+    return size, digest
+
+
+def _network_failure(url: str, exc: BaseException) -> DownloadError:
+    reason = _safe_text(str(exc), 300) or exc.__class__.__name__
+    return _fail(f"下载失败（{_display_url(url)}）: {reason}", resumable=True)
+
+
+def _fetch_one(
+    opener: Any,
+    *,
+    url: str,
+    target: Path,
+    expected_size: int | None,
+    expected_sha256: str | None,
+    on_progress: Callable[[int, int | None], None] | None = None,
+) -> tuple[int, str]:
+    """Download one file into staging with Range resume and verify it.
+
+    A ``.part`` sibling is kept on interruption so a later attempt can send
+    ``Range: bytes=<offset>-``.  ``206`` responses must start at the current
+    partial size and are appended; ``200`` responses overwrite from scratch;
+    ``416`` either promotes an already complete partial (server reports the
+    same total) or discards the partial and retries once without Range.
+    """
+    part = target.with_name(target.name + ".part")
+    os.makedirs(long_path(target.parent), exist_ok=True)
+
+    def report(current: int, total: int | None) -> None:
+        if on_progress is not None:
+            on_progress(int(current), None if total is None else int(total))
+
+    # Reuse a complete staged file from an earlier interrupted job if still valid.
+    if _exists(target):
+        if not _is_file(target):
+            raise _fail(f"暂存目标不是普通文件: {target.name}", resumable=False)
+        try:
+            existing_size = os.path.getsize(long_path(target))
+            existing_digest = sha256_file(target)
+        except OSError as exc:
+            raise _fail(f"无法读取暂存文件 {target.name}: {exc}", resumable=False) from exc
+        if (expected_size is None or existing_size == expected_size) and (
+            expected_sha256 is None or existing_digest == expected_sha256
+        ):
+            _unlink(part)
+            report(existing_size, existing_size)
+            return existing_size, existing_digest
+        _unlink(target)
+        _unlink(part)
+
+    for attempt in (1, 2):
+        use_range = False
+        part_size = 0
+        if _is_file(part):
+            part_size = os.path.getsize(long_path(part))
+            if part_size > 0 and not (expected_size is not None and part_size > expected_size):
+                use_range = True
+            else:
+                _unlink(part)
+                part_size = 0
+        headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+        if use_range:
+            headers["Range"] = f"bytes={part_size}-"
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            resp = opener.open(request, timeout=DOWNLOAD_TIMEOUT)
+        except urllib.error.HTTPError as exc:
+            code = int(getattr(exc, "code", 0) or 0)
+            error_headers = getattr(exc, "headers", None)
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if code == 416 and use_range:
+                total = None
+                match = _UNSATISFIED_RANGE_RE.match(str(_hget(error_headers, "Content-Range") or "").strip())
+                if match:
+                    total = int(match.group(1))
+                if total is not None and total == part_size:
+                    try:
+                        os.replace(long_path(part), long_path(target))
+                    except OSError as replace_exc:
+                        raise _fail(f"无法完成暂存文件写入: {replace_exc}", resumable=False) from replace_exc
+                    size, digest = _verify_staged(target, url, expected_size, expected_sha256)
+                    report(size, size)
+                    return size, digest
+                _unlink(part)
+                continue
+            raise _fail(
+                f"下载 {_display_url(url)} 失败：HTTP {code}",
+                resumable=(code >= 500 or code in (408, 429)),
+            )
+        except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, socket.timeout) as exc:
+            raise _network_failure(url, exc) from exc
+
+        try:
+            try:
+                raw_status = getattr(resp, "status", None)
+                if raw_status is None and hasattr(resp, "getcode"):
+                    raw_status = resp.getcode()
+                status = int(raw_status or 0)
+                resp_headers = getattr(resp, "headers", None)
+            except Exception as exc:
+                raise _network_failure(url, exc) from exc
+            total: int | None = None
+            try:
+                if status == 206:
+                    if not use_range:
+                        raise _fail("服务器返回 HTTP 206，但本次并未请求 Range 续传", resumable=False)
+                    parsed = _parse_content_range(_hget(resp_headers, "Content-Range"))
+                    if parsed is None:
+                        _unlink(part)
+                        raise _fail(
+                            "续传响应缺少有效的 Content-Range 头: "
+                            + _safe_text(str(_hget(resp_headers, "Content-Range") or "（缺失）"), 120),
+                            resumable=False,
+                        )
+                    start, end, total = parsed
+                    if start != part_size:
+                        _unlink(part)
+                        raise _fail(
+                            f"续传响应 Content-Range 起点不匹配：期望 {part_size}，实际 {start}",
+                            resumable=False,
+                        )
+                    content_length = _header_int(_hget(resp_headers, "Content-Length"))
+                    if content_length is not None and content_length != end - start + 1:
+                        _unlink(part)
+                        raise _fail("续传响应的 Content-Length 与 Content-Range 长度不一致", resumable=False)
+                    mode = "ab"
+                    offset = part_size
+                    expected_total = total if total is not None else (
+                        offset + content_length if content_length is not None else None
+                    )
+                elif status == 200:
+                    mode = "wb"
+                    offset = 0
+                    content_length = _header_int(_hget(resp_headers, "Content-Length"))
+                    expected_total = content_length
+                else:
+                    raise _fail(f"下载 {_display_url(url)} 时服务器返回意外状态 HTTP {status}", resumable=False)
+            except DownloadError:
+                raise
+
+            current = offset
+            progress_total = expected_total if expected_total is not None else expected_size
+            report(current, progress_total)
+            try:
+                fh = open(long_path(part), mode, buffering=0)
+            except OSError as exc:
+                raise _fail(f"无法写入暂存文件 {part.name}: {exc}", resumable=False) from exc
+            with fh:
+                while True:
+                    try:
+                        buf = resp.read(CHUNK_SIZE)
+                    except http.client.IncompleteRead as exc:
+                        partial = exc.partial or b""
+                        if partial:
+                            try:
+                                _write_all(fh, partial)
+                            except OSError as write_exc:
+                                raise _fail(f"写入暂存文件失败: {write_exc}", resumable=False) from write_exc
+                            current += len(partial)
+                            report(current, progress_total)
+                        raise _fail(f"下载连接提前中断（已保留 {current} 字节用于续传）", resumable=True) from exc
+                    except (OSError, http.client.HTTPException) as exc:
+                        raise _fail(
+                            f"下载连接中断（已保留 {current} 字节用于续传）: {_safe_text(str(exc), 200)}",
+                            resumable=True,
+                        ) from exc
+                    if not buf:
+                        break
+                    try:
+                        _write_all(fh, buf)
+                    except OSError as exc:
+                        raise _fail(f"写入暂存文件失败: {exc}", resumable=False) from exc
+                    current += len(buf)
+                    report(current, progress_total)
+
+            if content_length is not None and (current - offset) < content_length:
+                raise _fail(f"下载响应提前结束（连接中断，已保留 {current} 字节用于续传）", resumable=True)
+            if status == 206 and total is not None and current != total:
+                raise _fail(f"续传响应不完整（已保留 {current}/{total} 字节用于续传）", resumable=True)
+            try:
+                os.replace(long_path(part), long_path(target))
+            except OSError as exc:
+                raise _fail(f"无法完成暂存文件写入: {exc}", resumable=False) from exc
+            break
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+    else:  # pragma: no cover - the loop either returns, raises or breaks above
+        raise _fail("下载失败：多次收到 HTTP 416 Range Not Satisfiable", resumable=False)
+
+    size, digest = _verify_staged(target, url, expected_size, expected_sha256)
+    report(size, size)
+    return size, digest
+
+
+# ---------------------------------------------------------------------------
+# Job persistence and staging/bundle helpers
+# ---------------------------------------------------------------------------
+
+
+class _JobStore:
+    def __init__(self, path: Path, data: dict[str, Any]) -> None:
+        self.path = path
+        self.data = data
+
+    def save(self) -> None:
+        self.data["updated_at"] = now_iso()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(self.path, self.data)
+
+
+@dataclass
+class _FileTask:
+    component_id: str
+    path: str
+    url: str
+    expected_size: int | None
+    expected_sha256: str | None
+    target: Path
+    actual_size: int | None = None
+    actual_sha256: str | None = None
+
+
+def _initial_progress() -> dict[str, Any]:
+    return {
+        "files_total": 0,
+        "files_done": 0,
+        "bytes_total": 0,
+        "bytes_done": 0,
+        "current_file": None,
+        "current_bytes": 0,
+        "current_total": None,
+        "percent": 0.0,
+    }
+
+
+def _staging_component_key(index: int, cid: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", cid).strip("._-")[:40] or "component"
+    digest = hashlib.sha1(cid.encode("utf-8")).hexdigest()[:8]
+    return f"{index + 1:03d}-{stem}-{digest}"
+
+
+def _staging_has_bytes(files_dir: Path) -> bool:
+    if not files_dir.exists():
+        return False
+    try:
+        for dirpath, _dirnames, filenames in os.walk(long_path(files_dir)):
+            for filename in filenames:
+                try:
+                    if os.path.getsize(os.path.join(dirpath, filename)) > 0:
+                        return True
+                except OSError:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _compute_percent(
+    all_sizes_known: bool,
+    bytes_total: int,
+    files_total: int,
+    files_done: int,
+    bytes_done: int,
+) -> float:
+    if files_total <= 0:
+        return 0.0
+    if all_sizes_known and bytes_total > 0:
+        pct = bytes_done / bytes_total * 100.0
+    else:
+        pct = files_done / files_total * 100.0
+    return round(max(0.0, min(100.0, pct)), 2)
+
+
+def _make_opener(proxy_info: Mapping[str, Any], opener_factory: Callable[[dict[str, Any]], Any] | None) -> Any:
+    """Create the urllib opener.
+
+    ``opener_factory`` (if given) is called with the full proxy-info mapping
+    returned by :func:`resolve_proxy` and must return an object supporting
+    ``open(request, timeout=...)``.  Proxy credentials are never persisted by
+    the job store; the default opener uses ``ProxyHandler(proxies)`` with the
+    resolved mapping, and never falls back to a direct connection.
+    """
+    proxy_copy = dict(proxy_info)
+    if opener_factory is not None:
+        return opener_factory(proxy_copy)
+    handler = urllib.request.ProxyHandler(dict(proxy_info.get("proxies") or {}))
+    return urllib.request.build_opener(handler)
+
+
+def _allocate_bundle_id(bundles_dir: Path, used: set[str], build_root: Path) -> str:
+    for _ in range(1000):
+        candidate = f"dl-{uuid.uuid4().hex[:8]}"
+        if candidate in used:
+            continue
+        if _exists(bundles_dir / candidate) or _exists(build_root / candidate):
+            continue
+        return candidate
+    raise _fail("无法生成唯一 bundle ID", resumable=False)
+
+
+def _restore_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".rollback.tmp")
+    with open(long_path(tmp), "wb") as fh:
+        fh.write(data)
+    os.replace(long_path(tmp), long_path(path))
+
+
+def _commit_bundles(
+    *,
+    lib_root: Path,
+    ds_dir: Path,
+    dataset_id: str,
+    component_ids: list[str],
+    tasks: list[_FileTask],
+    header: list[str],
+    component_records: list[dict[str, str]],
+    dataset_doc: dict[str, Any],
+    job_id: str,
+) -> dict[str, Any]:
+    """Create one bundle per component and update components/dataset/README atomically."""
+    bundles_dir = ds_dir / "bundles"
+    bundles_dir_existed = bundles_dir.exists()
+    build_root = lib_root / "staging" / "downloads" / job_id / "build"
+    tasks_by_comp: dict[str, list[_FileTask]] = {cid: [] for cid in component_ids}
+    for task in tasks:
+        tasks_by_comp[task.component_id].append(task)
+
+    components_path = ds_dir / "components.tsv"
+    dataset_path = ds_dir / "dataset.yaml"
+    readme_path = ds_dir / "README.md"
+    old_components_bytes = components_path.read_bytes()
+    old_dataset_bytes = dataset_path.read_bytes()
+    old_readme_bytes = readme_path.read_bytes() if readme_path.exists() else None
+    existing_assets = _existing_assets(readme_path)
+
+    plan: list[dict[str, Any]] = []
+    moved: list[tuple[Path, Path]] = []
+    try:
+        used_ids: set[str] = set()
+        for cid in component_ids:
+            bundle_id = _allocate_bundle_id(bundles_dir, used_ids, build_root)
+            used_ids.add(bundle_id)
+            build_dir = build_root / bundle_id
+            build_files = build_dir / "files"
+            os.makedirs(long_path(build_files), exist_ok=True)
+            records: list[dict[str, Any]] = []
+            for task in tasks_by_comp[cid]:
+                rel = task.path
+                destination = build_files.joinpath(*rel.split("/"))
+                os.makedirs(long_path(destination.parent), exist_ok=True)
+                try:
+                    os.replace(long_path(task.target), long_path(destination))
+                except OSError as exc:
+                    raise _fail(f"移动已下载文件到 bundle 失败: {exc}", resumable=False) from exc
+                try:
+                    size = task.actual_size if task.actual_size is not None else os.path.getsize(long_path(destination))
+                    digest = task.actual_sha256 or sha256_file(destination)
+                except OSError as exc:
+                    raise _fail(f"读取已下载文件失败: {exc}", resumable=False) from exc
+                records.append({"path": rel, "size_bytes": int(size), "sha256": digest})
+            records_sorted = sorted(records, key=lambda item: item["path"])
+            local_dir = _common_parent_dir(record["path"] for record in records)
+            component_bytes = sum(record["size_bytes"] for record in records)
+            dump_yaml(build_dir / "bundle.yaml", {
+                "schema": "omics-bundle/v1",
+                "id": bundle_id,
+                "dataset_id": dataset_id,
+                "source": "downloads.tsv",
+                "acquired_at": now_iso(),
+                "files_count": len(records),
+                "size_bytes": component_bytes,
+                "note": (
+                    "Downloaded from downloads.tsv by omicsds; every file is verified against its "
+                    "declared size and SHA-256 when provided."
+                ),
+                "component_id": cid,
+                "job_id": job_id,
+            })
+            _write_manifest(build_dir / "manifest.tsv", records_sorted)
+            plan.append({
+                "component_id": cid,
+                "bundle_id": bundle_id,
+                "build_dir": build_dir,
+                "local_dir": local_dir,
+                "size_bytes": component_bytes,
+                "records": records,
+            })
+
+        bundles_dir.mkdir(parents=True, exist_ok=True)
+        for item in plan:
+            bundle_id = item["bundle_id"]
+            final_dir = bundles_dir / bundle_id
+            if _exists(final_dir):
+                raise _fail(f"bundle 目录已存在，拒绝覆盖: {bundle_id}", resumable=False)
+            try:
+                os.replace(long_path(item["build_dir"]), long_path(final_dir))
+            except OSError as exc:
+                raise _fail(f"提交 bundle 失败: {exc}", resumable=False) from exc
+            moved.append((final_dir, item["build_dir"]))
+
+        by_id = {record["component_id"].strip(): record for record in component_records}
+        plan_by_cid = {item["component_id"]: item for item in plan}
+        for cid in component_ids:
+            item = plan_by_cid[cid]
+            record = by_id[cid]
+            record["local_status"] = "downloaded"
+            record["bundle_id"] = item["bundle_id"]
+            record["local_dir"] = item["local_dir"]
+            record["local_size_gib"] = str(round(item["size_bytes"] / 1024**3, 6))
+
+        new_components_text = _render_components_tsv(header, component_records)
+        new_dataset = dict(dataset_doc)
+        statuses = [{"local_status": (record.get("local_status") or "").strip()} for record in component_records]
+        new_dataset["local_state"] = _local_state(statuses)
+        total_local_gib = 0.0
+        for record in component_records:
+            if (record.get("local_status") or "").strip() != "downloaded":
+                continue
+            raw_size = (record.get("local_size_gib") or "").strip()
+            try:
+                value = float(raw_size)
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                total_local_gib += value
+        new_dataset["size_gib"] = round(total_local_gib, 4)
+        new_dataset["updated_at"] = now_iso()
+        new_readme = render_dataset_readme(new_dataset, component_records, existing_assets)
+
+        atomic_write_text(components_path, new_components_text)
+        dump_yaml(dataset_path, new_dataset)
+        atomic_write_text(readme_path, new_readme)
+    except Exception:
+        # Roll back any bundle already moved into the formal directory and all metadata.
+        for final_dir, build_dir in reversed(moved):
+            try:
+                if _exists(final_dir) and not _exists(build_dir):
+                    os.replace(long_path(final_dir), long_path(build_dir))
+            except OSError:
+                pass
+        try:
+            _restore_bytes(components_path, old_components_bytes)
+        except OSError:
+            pass
+        try:
+            _restore_bytes(dataset_path, old_dataset_bytes)
+        except OSError:
+            pass
+        try:
+            if old_readme_bytes is None:
+                if readme_path.exists():
+                    _unlink(readme_path)
+            else:
+                _restore_bytes(readme_path, old_readme_bytes)
+        except OSError:
+            pass
+        if not bundles_dir_existed:
+            try:
+                if bundles_dir.exists() and not any(bundles_dir.iterdir()):
+                    bundles_dir.rmdir()
+            except OSError:
+                pass
+        raise
+
+    bundle_ids = {item["component_id"]: item["bundle_id"] for item in plan}
+    local_dirs = {item["component_id"]: item["local_dir"] for item in plan}
+    files: list[dict[str, Any]] = []
+    for item in plan:
+        for record in item["records"]:
+            files.append({
+                "component_id": item["component_id"],
+                "path": record["path"],
+                "size_bytes": record["size_bytes"],
+                "sha256": record["sha256"],
+            })
+    return {
+        "dataset_id": dataset_id,
+        "component_ids": list(component_ids),
+        "bundle_ids": bundle_ids,
+        "files": files,
+        "bytes": sum(item["size_bytes"] for item in plan),
+        "local_dirs": local_dirs,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Main job entry point
+# ---------------------------------------------------------------------------
+
+
+def run_download_job(
+    library_root: str | os.PathLike[str],
+    dataset_id: str,
+    component_ids: Iterable[str] | str,
+    *,
+    home: str | os.PathLike[str] | None = None,
+    job_id: str | None = None,
+    job_file: str | os.PathLike[str] | None = None,
+    opener_factory: Callable[[dict[str, Any]], Any] | None = None,
+) -> dict[str, Any]:
+    """Download one or more dataset components into new bundles.
+
+    Parameters
+    ----------
+    library_root:
+        Library root directory.  It may be registered or unregistered; the
+        library id recorded in the job comes from ``.omics-library/library.yaml``
+        (``""`` when the marker is absent).
+    dataset_id:
+        Exact dataset directory name under ``datasets/public`` or ``datasets/own``.
+    component_ids:
+        One or more component ids from ``components.tsv``.  Every requested
+        component must have ``local_status`` of ``not_downloaded`` or ``unknown``,
+        no recorded/remaining local bundle or directory, and at least one row in
+        ``downloads.tsv``.
+    home:
+        Local data root used for ``<home>/download-jobs/<job_id>.json`` when
+        ``job_file`` is omitted.  Defaults to :func:`omicsds.util.local_data_dir`.
+    job_id, job_file:
+        Optional explicit identity/storage.  Re-running with an existing job
+        file (or the default job file of an existing ``job_id``) reuses its id
+        and staging directory, resets the job to ``running`` and resumes from
+        staged files/``.part`` data.  It must match the same dataset, library
+        and component list.
+    opener_factory:
+        Optional test hook: called once with the resolved proxy-info dict and
+        must return an opener with ``open(request, timeout=...)``.  When omitted
+        a urllib opener using ``ProxyHandler(proxy_info["proxies"])`` is built.
+
+    Notes
+    -----
+    Proxy settings are resolved once at the start of each job.  All files are
+    first downloaded and validated in ``staging/downloads/<job_id>/files``; only
+    after every requested component succeeds are bundles created and metadata
+    updated.  A failure writes ``status="failed"``, ``resumable`` and a
+    credential-free ``error`` to the job JSON, leaves formal metadata untouched,
+    and raises :class:`DownloadError`.  On success the job JSON has
+    ``status="done"`` and the returned mapping is that job document.  Its
+    ``result`` contains ``dataset_id``, ``component_ids``, ``bundle_ids``
+    (component -> bundle), ``files`` (list of component_id/path/size_bytes/
+    sha256), ``bytes`` (total downloaded bytes) and ``local_dirs``
+    (component -> common parent directory relative to the bundle's ``files/``).
+    The job document also records its own storage path as ``job_file``.
+    """
+    lib_root = Path(library_root).expanduser().resolve()
+    if not lib_root.is_dir():
+        raise DownloadError(f"库根目录不存在或不是目录: {library_root}")
+    did = _validate_dataset_id(dataset_id)
+    _locate_dataset(lib_root, did)
+    cids = _normalize_component_ids(component_ids)
+    if job_id is not None:
+        job_id = _validate_job_id(job_id)
+
+    default_jobs_dir = local_data_dir(home) / "download-jobs"
+    existing: dict[str, Any] | None = None
+    candidate: Path | None = None
+    if job_file is not None:
+        candidate = Path(job_file).expanduser()
+    elif job_id is not None:
+        candidate = default_jobs_dir / f"{job_id}.json"
+    if candidate is not None and candidate.exists():
+        try:
+            loaded = read_json(candidate, default=None)
+        except Exception as exc:
+            raise DownloadError(f"无法读取已有任务文件 {candidate}: {exc}") from exc
+        if not isinstance(loaded, dict) or loaded.get("schema") != JOB_SCHEMA:
+            raise DownloadError(f"已有任务文件格式不正确: {candidate}")
+        existing = loaded
+        ex_id = existing.get("id")
+        if not isinstance(ex_id, str):
+            raise DownloadError(f"已有任务文件缺少有效的 id: {candidate}")
+        ex_id = _validate_job_id(ex_id)
+        if job_id is not None and job_id != ex_id:
+            raise DownloadError(f"job_id 与已有任务文件中的 id 不一致: {job_id} != {ex_id}")
+        if existing.get("dataset_id") != did:
+            raise DownloadError(
+                f"已有任务文件属于其他数据集: {existing.get('dataset_id')!r} != {did!r}（{candidate}）"
+            )
+        ex_root = existing.get("library_root")
+        if ex_root:
+            try:
+                same_root = Path(str(ex_root)).expanduser().resolve() == lib_root
+            except OSError:
+                same_root = False
+            if not same_root:
+                raise DownloadError(f"已有任务文件属于其他库: {ex_root}（{candidate}）")
+        ex_cids = _normalize_component_ids(existing.get("component_ids"))
+        if ex_cids != cids:
+            raise DownloadError(f"已有任务文件的组件列表与本次请求不一致: {candidate}")
+        job_id = ex_id
+        created_at = existing.get("created_at") if isinstance(existing.get("created_at"), str) and existing.get("created_at") else now_iso()
+    else:
+        created_at = now_iso()
+        if job_id is None:
+            while True:
+                stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+                candidate_id = f"dl-{stamp}-{uuid.uuid4().hex[:8]}"
+                if (default_jobs_dir / f"{candidate_id}.json").exists():
+                    continue
+                if _exists(lib_root / "staging" / "downloads" / candidate_id):
+                    continue
+                if candidate is not None and candidate.exists():
+                    continue
+                job_id = candidate_id
+                break
+
+    job_path = candidate if job_file is not None and candidate is not None else default_jobs_dir / f"{job_id}.json"
+    job_root = lib_root / "staging" / "downloads" / job_id
+    files_dir = job_root / "files"
+    started_at = now_iso()
+    job: dict[str, Any] = {
+        "schema": JOB_SCHEMA,
+        "id": job_id,
+        "job_file": str(job_path),
+        "library_id": "",
+        "library_root": str(lib_root),
+        "dataset_id": did,
+        "component_ids": list(cids),
+        "status": "running",
+        "created_at": created_at,
+        "started_at": started_at,
+        "updated_at": started_at,
+        "finished_at": None,
+        "error": None,
+        "resumable": False,
+        "proxy": {"mode": "auto", "source": "pending", "label": "正在解析代理设置"},
+        "progress": _initial_progress(),
+        "result": None,
+    }
+    store = _JobStore(job_path, job)
+
+    try:
+        try:
+            store.save()
+        except Exception as exc:
+            raise DownloadError(f"无法写入任务状态文件 {job_path}: {exc}") from exc
+
+        ds_dir = _locate_dataset(lib_root, did)
+        job["library_id"] = _read_library_id(lib_root)
+
+        # Proxy is resolved once per job run (never cached from startup/previous run).
+        proxy_info = resolve_proxy()
+        job["proxy"] = {
+            "mode": proxy_info["mode"],
+            "source": proxy_info["source"],
+            "label": proxy_info["label"],
+        }
+        store.save()
+
+        dataset_doc = _read_dataset_yaml(ds_dir / "dataset.yaml", did)
+        header, component_records = _read_components_tsv(ds_dir / "components.tsv")
+        by_id = {record["component_id"].strip(): record for record in component_records}
+        unknown = [cid for cid in cids if cid not in by_id]
+        if unknown:
+            raise DownloadError("未知组件: " + ", ".join(unknown))
+        for cid in cids:
+            _check_component_downloadable(ds_dir, cid, by_id[cid])
+
+        rows = read_download_manifest(ds_dir)
+        if not rows:
+            raise DownloadError(f"数据集 {did} 缺少 downloads.tsv 或其中没有下载条目")
+        groups = group_downloads(rows)
+        missing_entries = [cid for cid in cids if not groups.get(cid)]
+        if missing_entries:
+            raise DownloadError("以下组件在 downloads.tsv 中没有下载条目: " + ", ".join(missing_entries))
+
+        tasks: list[_FileTask] = []
+        for index, cid in enumerate(cids):
+            comp_dir = files_dir / _staging_component_key(index, cid)
+            for row in groups[cid]:
+                tasks.append(_FileTask(
+                    component_id=cid,
+                    path=row["path"],
+                    url=row["url"],
+                    expected_size=row["size_bytes"],
+                    expected_sha256=row["sha256"],
+                    target=comp_dir.joinpath(*row["path"].split("/")),
+                ))
+        files_total = len(tasks)
+        bytes_total_known = sum(task.expected_size or 0 for task in tasks)
+        all_sizes_known = all(task.expected_size is not None for task in tasks)
+        job["progress"] = {
+            "files_total": files_total,
+            "files_done": 0,
+            "bytes_total": bytes_total_known,
+            "bytes_done": 0,
+            "current_file": None,
+            "current_bytes": 0,
+            "current_total": None,
+            "percent": 0.0,
+        }
+        store.save()
+
+        opener = _make_opener(proxy_info, opener_factory)
+        os.makedirs(long_path(files_dir), exist_ok=True)
+
+        completed_bytes = 0
+        last_save = time.monotonic()
+
+        def save_progress(*, force: bool = False) -> None:
+            nonlocal last_save
+            now_mono = time.monotonic()
+            if force or (now_mono - last_save) >= PROGRESS_SAVE_INTERVAL:
+                store.save()
+                last_save = time.monotonic()
+
+        for task in tasks:
+            job["progress"]["current_file"] = f"{task.component_id}/{task.path}"
+            job["progress"]["current_bytes"] = 0
+            job["progress"]["current_total"] = task.expected_size
+            job["progress"]["bytes_done"] = completed_bytes
+            job["progress"]["percent"] = _compute_percent(
+                all_sizes_known, bytes_total_known, files_total, job["progress"]["files_done"], completed_bytes
+            )
+            save_progress()
+
+            def on_file_progress(current: int, total: int | None) -> None:
+                job["progress"]["current_bytes"] = current
+                job["progress"]["current_total"] = total
+                job["progress"]["bytes_done"] = completed_bytes + current
+                job["progress"]["percent"] = _compute_percent(
+                    all_sizes_known,
+                    bytes_total_known,
+                    files_total,
+                    job["progress"]["files_done"],
+                    completed_bytes + current,
+                )
+                save_progress()
+
+            size, digest = _fetch_one(
+                opener,
+                url=task.url,
+                target=task.target,
+                expected_size=task.expected_size,
+                expected_sha256=task.expected_sha256,
+                on_progress=on_file_progress,
+            )
+            task.actual_size = size
+            task.actual_sha256 = digest
+            completed_bytes += size
+            job["progress"]["files_done"] += 1
+            job["progress"]["bytes_done"] = completed_bytes
+            job["progress"]["current_file"] = None
+            job["progress"]["current_bytes"] = 0
+            job["progress"]["current_total"] = None
+            job["progress"]["percent"] = _compute_percent(
+                all_sizes_known, bytes_total_known, files_total, job["progress"]["files_done"], completed_bytes
+            )
+            save_progress(force=True)
+
+        result = _commit_bundles(
+            lib_root=lib_root,
+            ds_dir=ds_dir,
+            dataset_id=did,
+            component_ids=cids,
+            tasks=tasks,
+            header=header,
+            component_records=component_records,
+            dataset_doc=dataset_doc,
+            job_id=job_id,
+        )
+        cleanup_warning: str | None = None
+        try:
+            remove_tree(job_root)
+        except OSError as exc:
+            cleanup_warning = _safe_text(str(exc), 300)
+        if cleanup_warning:
+            result["cleanup_warning"] = cleanup_warning
+        total_actual = completed_bytes
+        job["progress"].update({
+            "files_total": files_total,
+            "files_done": files_total,
+            "bytes_total": total_actual,
+            "bytes_done": total_actual,
+            "current_file": None,
+            "current_bytes": 0,
+            "current_total": None,
+            "percent": 100.0,
+        })
+        job["status"] = "done"
+        job["error"] = None
+        job["resumable"] = False
+        job["finished_at"] = now_iso()
+        job["result"] = result
+        store.save()
+        return job
+    except Exception as exc:
+        err = exc if isinstance(exc, DownloadError) else _fail(
+            f"下载任务失败: {_safe_text(str(exc), 500) or exc.__class__.__name__}", resumable=False
+        )
+        hint = bool(getattr(err, "resumable", False))
+        resumable = hint and _staging_has_bytes(files_dir)
+        job["status"] = "failed"
+        job["resumable"] = resumable
+        job["error"] = _safe_text(str(err), 2000)
+        job["finished_at"] = now_iso()
+        job["result"] = None
+        try:
+            store.save()
+        except Exception as save_exc:
+            raise DownloadError(f"{job['error']}；同时无法写入失败状态到 {job_path}: {save_exc}") from exc
+        raise _fail(job["error"], resumable=resumable) from exc

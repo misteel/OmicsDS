@@ -59,11 +59,18 @@ const expected = [
   'exact /omicsds/api/catalog',
   'exact /omicsds/api/catalog/poll',
   'exact /omicsds/api/catalog/refresh',
+  'exact /omicsds/api/content/delete',
+  'exact /omicsds/api/content/delete/preview',
+  'exact /omicsds/api/dataset/delete',
+  'exact /omicsds/api/dataset/delete/preview',
   'exact /omicsds/api/dataset/update',
+  'exact /omicsds/api/download',
+  'exact /omicsds/api/download/retry',
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
   'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
+  'exact /omicsds/api/trash/restore',
 ];
 assert.deepEqual([...routes.keys()].sort(), expected.sort());
 for (const route of routes.values()) {

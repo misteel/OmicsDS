@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from .excel import build_index_rows, write_index_xlsx
+from .downloads import DownloadError, group_downloads, read_download_manifest
 from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
+from .removal import list_trash
 from .util import load_yaml, now_iso, read_json, resolve_path, write_json
 
 
@@ -147,6 +149,21 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         warnings.append(f"dataset id '{dataset_id}' does not match directory '{dir_id}'")
     title = str(doc.get("title") or dataset_id)
     components = _read_components(ds_dir / "components.tsv", dataset_id, warnings)
+    download_rows: list[dict] = []
+    download_error: str | None = None
+    try:
+        download_rows = read_download_manifest(ds_dir)
+    except DownloadError as exc:
+        download_error = str(exc)
+        warnings.append(f"cannot read downloads.tsv for {dataset_id}: {exc}")
+    grouped_downloads = group_downloads(download_rows) if download_rows else {}
+    for component in components:
+        rows = grouped_downloads.get(component["component_id"], [])
+        component["download_file_count"] = len(rows)
+        component["download_bytes"] = sum(row["size_bytes"] for row in rows if row.get("size_bytes") is not None)
+        component["download_size_complete"] = bool(rows) and all(row.get("size_bytes") is not None for row in rows)
+        component["download_hash_count"] = sum(1 for row in rows if row.get("sha256"))
+        component["download_paths"] = [row["path"] for row in rows]
     study = doc.get("study")
     size = _num(doc.get("size_gib"))
     if size == "":
@@ -189,6 +206,8 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "library_online": bool(online),
         "relative_path": f"datasets/{origin}/{dir_id}",
         "components": components,
+        "downloads": download_rows,
+        "download_manifest_error": download_error,
         "derived_assets": [],
     }
     return ds
@@ -303,17 +322,23 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
     previous = read_json(cache_path, default={}) or {}
     prev_datasets = previous.get("datasets", []) if isinstance(previous, dict) else []
     prev_assets = previous.get("assets", []) if isinstance(previous, dict) else []
+    prev_recycle = previous.get("recycle_bin", []) if isinstance(previous, dict) else []
     prev_ds_by_lib: dict[str, list[dict]] = defaultdict(list)
     prev_assets_by_lib: dict[str, list[dict]] = defaultdict(list)
+    prev_recycle_by_lib: dict[str, list[dict]] = defaultdict(list)
     for d in prev_datasets:
         prev_ds_by_lib[d.get("library_id")].append(d)
     for a in prev_assets:
         prev_assets_by_lib[a.get("library_id")].append(a)
+    for entry in prev_recycle if isinstance(prev_recycle, list) else []:
+        if isinstance(entry, dict):
+            prev_recycle_by_lib[entry.get("library_id")].append(entry)
 
     warnings: list[str] = []
     libraries: list[dict] = []
     datasets: list[dict] = []
     assets: list[dict] = []
+    recycle_bin: list[dict] = []
     changed_registry = False
 
     for rec in registry.get("libraries", []):
@@ -343,6 +368,15 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
                 ds_list, asset_list = _load_library(Path(rec["path"]), rec, warnings)
                 datasets.extend(ds_list)
                 assets.extend(asset_list)
+                try:
+                    for entry in list_trash(Path(rec["path"])):
+                        item = dict(entry)
+                        item["library_id"] = rec.get("id")
+                        item["library_name"] = lib_info["name"]
+                        item["library_online"] = True
+                        recycle_bin.append(item)
+                except Exception as exc:
+                    warnings.append(f"cannot read recycle bin for library '{lib_info['name']}': {exc}")
                 if update_registry:
                     rec["last_seen"] = now_iso()
                     changed_registry = True
@@ -355,6 +389,8 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
                     nd = dict(d); nd["library_online"] = False; datasets.append(nd)
                 for a in prev_assets_by_lib.get(rec.get("id"), []):
                     na = dict(a); na["library_online"] = False; assets.append(na)
+                for entry in prev_recycle_by_lib.get(rec.get("id"), []):
+                    ne = dict(entry); ne["library_online"] = False; ne["library_name"] = lib_info["name"]; recycle_bin.append(ne)
                 lib_info["cached"] = bool(prev_ds_by_lib.get(rec.get("id")))
         else:
             cached_ds = []
@@ -365,6 +401,8 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
                 na = dict(a); na["library_online"] = False; na["library_name"] = lib_info["name"]; cached_assets.append(na)
             datasets.extend(cached_ds)
             assets.extend(cached_assets)
+            for entry in prev_recycle_by_lib.get(rec.get("id"), []):
+                ne = dict(entry); ne["library_online"] = False; ne["library_name"] = lib_info["name"]; recycle_bin.append(ne)
             lib_info["cached"] = bool(cached_ds or cached_assets)
             if error:
                 warnings.append(f"library '{lib_info['name']}' is offline: {error}")
@@ -377,6 +415,7 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
         "libraries": libraries,
         "datasets": datasets,
         "assets": assets,
+        "recycle_bin": recycle_bin,
         "duplicates": _duplicate_groups(datasets),
         "warnings": warnings,
     }
@@ -485,6 +524,7 @@ def sync_cached_library_entry(record: dict[str, Any], *, home: str | os.PathLike
             "libraries": [],
             "datasets": [],
             "assets": [],
+            "recycle_bin": [],
             "duplicates": [],
             "warnings": [],
         }

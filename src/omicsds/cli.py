@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from pathlib import Path
@@ -21,10 +22,22 @@ from .catalog import (
     sync_cached_library_name,
 )
 from .edit import DatasetEditError, update_dataset_metadata
-from .library import LibraryError, create_library, register_library, rename_library
+from .downloads import DownloadError, group_downloads, read_download_manifest, run_download_job
+from .library import LibraryError, create_library, probe_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
+from .registry import load_registry
+from .removal import (
+    RemovalError,
+    delete_component_content,
+    delete_dataset,
+    list_trash,
+    preview_content_delete,
+    preview_dataset_delete,
+    restore_dataset,
+)
 from .transfer import TransferError, apply_migration, verify_library
+from .util import resolve_path
 
 
 def _print_json(obj: Any) -> None:
@@ -252,6 +265,199 @@ def _cmd_refresh(args: argparse.Namespace) -> int:
     return 0
 
 
+def _find_dataset_dir(library_root: Path, dataset_id: str) -> Path:
+    ident = str(dataset_id or "").strip()
+    if not ident or ident in {".", ".."} or any(sep in ident for sep in ("/", "\\")):
+        raise DownloadError("数据集 ID 不合法")
+    for origin in ("public", "own"):
+        candidate = library_root / "datasets" / origin / ident
+        if candidate.is_dir():
+            return candidate
+    raise DownloadError(f"在库中找不到数据集：{ident}")
+
+
+def _refresh_after_action(home: str | None, warnings: list[str]) -> None:
+    try:
+        cat = refresh_catalog(home)
+    except Exception as exc:  # the destructive action already succeeded; keep its result visible
+        warnings.append(f"操作已完成，但刷新目录缓存或索引失败：{exc}")
+        return
+    warnings.extend(cat.get("warnings", []))
+
+
+def _cmd_download(args: argparse.Namespace) -> int:
+    library_root = resolve_path(args.library)
+    if not library_root.is_dir():
+        raise DownloadError(f"库目录不存在：{library_root}")
+    job_file = resolve_path(args.job_file) if getattr(args, "job_file", None) else None
+    job_meta: dict[str, Any] | None = None
+    job_id: str | None = None
+    if job_file is not None:
+        if not job_file.exists():
+            raise DownloadError(f"下载任务文件不存在：{job_file}")
+        try:
+            loaded = json.loads(job_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise DownloadError(f"无法读取下载任务文件：{exc}") from exc
+        if not isinstance(loaded, dict):
+            raise DownloadError("下载任务文件不是 JSON 对象")
+        job_meta = loaded
+        if str(job_meta.get("dataset_id") or "") != args.dataset:
+            raise DownloadError("下载任务文件与数据集不匹配")
+        if resolve_path(job_meta.get("library_root") or "") != library_root:
+            raise DownloadError("下载任务文件与库路径不匹配")
+        job_id = str(job_meta.get("id") or "").strip() or None
+        component_ids = [str(x).strip() for x in (job_meta.get("component_ids") or []) if str(x).strip()]
+        if not component_ids:
+            raise DownloadError("下载任务文件没有要下载的内容")
+    else:
+        component_ids = [str(x).strip() for x in (getattr(args, "component", None) or []) if str(x).strip()]
+        if getattr(args, "all", False):
+            ds_dir = _find_dataset_dir(library_root, args.dataset)
+            downloads = read_download_manifest(ds_dir)
+            manifest_ids = list(group_downloads(downloads).keys())
+            statuses: dict[str, str] = {}
+            components_path = ds_dir / "components.tsv"
+            if components_path.exists():
+                with open(components_path, "r", encoding="utf-8-sig", newline="") as fh:
+                    for row in csv.DictReader(fh, delimiter="\t"):
+                        cid = (row.get("component_id") or "").strip()
+                        if cid:
+                            statuses[cid] = (row.get("local_status") or "unknown").strip() or "unknown"
+            selected = [cid for cid in manifest_ids if statuses.get(cid) in {"not_downloaded", "unknown"}]
+            component_ids = list(dict.fromkeys(component_ids + selected))
+        component_ids = list(dict.fromkeys(component_ids))
+        if not component_ids:
+            raise DownloadError("没有可下载的内容；请使用 --component 指定内容，或使用 --all 选择所有可下载内容")
+
+    job = run_download_job(
+        library_root, args.dataset, component_ids,
+        home=args.home, job_id=job_id, job_file=job_file if job_meta is not None else None,
+    )
+    warnings: list[str] = []
+    _refresh_after_action(args.home, warnings)
+    payload = dict(job)
+    payload["warnings"] = list(job.get("warnings") or []) + warnings if isinstance(job.get("warnings"), list) else warnings
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"已下载数据集 {args.dataset} 的内容：{', '.join(component_ids)}")
+        progress = job.get("progress") or {}
+        print(f"  文件：{progress.get('files_done', 0)}/{progress.get('files_total', 0)}；字节：{progress.get('bytes_done', 0)}")
+        if job.get("proxy"):
+            print(f"  网络：{job['proxy'].get('label', '')}")
+        print(f"  任务状态文件：{job.get('job_file', '')}" if job.get("job_file") else "")
+    _warn(warnings)
+    return 0
+
+
+def _cmd_delete(args: argparse.Namespace) -> int:
+    library_root = resolve_path(args.library)
+    sub = args.delete_command
+    warnings: list[str] = []
+    if sub == "dataset":
+        if args.dry_run:
+            payload = preview_dataset_delete(library_root, args.dataset)
+        else:
+            if not args.yes:
+                raise RemovalError("删除数据集需要 --yes 明确确认；请先用 --dry-run 查看影响并让用户确认")
+            result = delete_dataset(library_root, args.dataset, yes=True)
+            _refresh_after_action(args.home, warnings)
+            payload = dict(result)
+            payload["warnings"] = list(result.get("warnings") or []) + warnings
+    elif sub == "content":
+        if not args.component:
+            raise RemovalError("请使用 --component 指定要删除本地内容的内容 ID")
+        if args.dry_run:
+            payload = preview_content_delete(library_root, args.dataset, args.component)
+        else:
+            if not args.yes:
+                raise RemovalError("删除本地内容需要 --yes 明确确认；请先用 --dry-run 查看影响并让用户确认")
+            result = delete_component_content(library_root, args.dataset, args.component, yes=True)
+            _refresh_after_action(args.home, warnings)
+            payload = dict(result)
+            payload["warnings"] = list(result.get("warnings") or []) + warnings
+    else:
+        raise RemovalError(f"unknown delete subcommand: {sub}")
+
+    if args.json:
+        _print_json(payload)
+    elif sub == "dataset" and args.dry_run:
+        print(f"将删除数据集：{payload.get('title') or payload.get('dataset_id')}")
+        print(f"  内容：{payload.get('bundle_count', 0)} 个 bundle、{payload.get('content_files', 0)} 个文件、{payload.get('content_bytes', 0)} 字节")
+        print("  壳子将移入回收站；恢复后组件为未下载，可重新下载。")
+        assets = payload.get("derived_assets") or []
+        if assets:
+            print("  引用的可复用资产（保留不删）：" + "、".join(str(a.get("title") or a.get("asset_id")) for a in assets))
+    elif sub == "dataset":
+        entry = payload.get("trash_entry") or {}
+        print(f"已将数据集移入回收站：{payload.get('dataset_id') or entry.get('dataset_id')}（条目 {entry.get('trash_id') or entry.get('id') or '—'}）")
+        print(f"  内容文件已永久删除：{payload.get('content_bytes', entry.get('content_bytes', 0))} 字节")
+    elif sub == "content" and args.dry_run:
+        print(f"将删除本地内容：{payload.get('component_id')}")
+        affected = payload.get("affected_components") or []
+        print(f"  受影响内容 {len(affected)} 项；文件约 {payload.get('estimated_files', 0)} 个、{payload.get('estimated_bytes', 0)} 字节")
+        if len(affected) > 1:
+            print("  共享/嵌套目录，将一并清除：" + "、".join(str(a.get("name") or a.get("component_id")) for a in affected))
+    else:
+        print(f"已删除本地内容：{payload.get('component_id')}；移除文件 {payload.get('removed_files', 0)} 个、{payload.get('freed_bytes', 0)} 字节")
+        affected = payload.get("affected_components") or []
+        if len(affected) > 1:
+            print("  一并恢复为未下载的内容：" + "、".join(str(a.get("name") or a.get("component_id")) for a in affected))
+    _warn(payload.get("warnings", []) or [])
+    return 0
+
+
+def _cmd_trash(args: argparse.Namespace) -> int:
+    sub = args.trash_command
+    warnings: list[str] = []
+    if sub == "list":
+        entries: list[dict] = []
+        if args.library:
+            try:
+                entries = list_trash(resolve_path(args.library))
+            except RemovalError as exc:
+                raise RemovalError(f"无法读取回收站：{exc}") from exc
+        else:
+            registry = load_registry(args.home)
+            for rec in registry.get("libraries", []):
+                online, _error = probe_library(rec)
+                if not online:
+                    continue
+                try:
+                    for entry in list_trash(resolve_path(rec.get("path", ""))):
+                        item = dict(entry)
+                        item["library_id"] = rec.get("id")
+                        item["library_name"] = rec.get("name") or rec.get("id")
+                        entries.append(item)
+                except Exception as exc:
+                    warnings.append(f"cannot read recycle bin for library '{rec.get('name') or rec.get('id')}': {exc}")
+        entries.sort(key=lambda item: str(item.get("deleted_at") or ""), reverse=True)
+        payload = {"entries": entries, "warnings": warnings}
+        if args.json:
+            _print_json(payload)
+        else:
+            if not entries:
+                print("回收站为空。")
+            for entry in entries:
+                print(f"- {entry.get('trash_id') or entry.get('id')} | {entry.get('dataset_id')} | {entry.get('title') or ''} | 已删除内容 {entry.get('content_bytes', 0)} 字节 | 删除时间 {entry.get('deleted_at') or '—'}")
+        _warn(warnings)
+        return 0
+    if sub == "restore":
+        result = restore_dataset(resolve_path(args.library), args.trash_id)
+        _refresh_after_action(args.home, warnings)
+        payload = dict(result)
+        payload["warnings"] = warnings
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"已恢复数据集：{result.get('dataset_id')} → {result.get('relative_path')}")
+            print("  内容仍为未下载状态；可在插件或 CLI 使用已保留的下载清单重新下载。")
+        _warn(warnings)
+        return 0
+    raise RemovalError(f"unknown trash subcommand: {sub}")
+
+
 def _cmd_migrate(args: argparse.Namespace) -> int:
     if args.migrate_command == "plan":
         review_flags = None
@@ -380,7 +586,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="omicsds", description="组学数据本地资产管理 CLI（MVP）")
     p.add_argument("--version", action="version", version=f"omicsds {__version__}")
-    p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %LOCALAPPDATA%/OmicsDS 或 OMICSDS_HOME）")
+    p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %%LOCALAPPDATA%%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)
 
     lib = sub.add_parser("library", help="库管理：新建、登记、重命名、列表（所有库地位平等）")
@@ -435,6 +641,45 @@ def build_parser() -> argparse.ArgumentParser:
     ed.add_argument("--defer-index", dest="defer_index", action="store_true", help="只更新 dataset.yaml 与本地缓存，不等待全库扫描和索引重建")
     ed.add_argument("--json", action="store_true")
     ed.set_defaults(func=_cmd_edit)
+
+    dld = sub.add_parser("download", help="按 downloads.tsv 下载未下载内容（自动检测代理；中断后可从断点续传）")
+    dld.add_argument("dataset", help="数据集 ID")
+    dld.add_argument("--library", required=True, help="数据集所在库根目录")
+    dld.add_argument("--component", action="append", default=[], help="要下载的内容 ID，可重复指定")
+    dld.add_argument("--all", action="store_true", help="选择该数据集中所有已登记下载源且尚未下载的内容")
+    dld.add_argument("--job-file", dest="job_file", default=None, help="持久化下载任务 JSON（通常由插件后台队列提供）")
+    dld.add_argument("--json", action="store_true")
+    dld.set_defaults(func=_cmd_download)
+
+    dl = sub.add_parser("delete", help="删除内容：清理组件本地文件，或将数据集内容清空后把壳子移入回收站（需要 --yes）")
+    dlsub = dl.add_subparsers(dest="delete_command", required=True)
+    dd = dlsub.add_parser("dataset", help="永久删除数据集内容文件，并把数据集壳子移入回收站")
+    dd.add_argument("dataset", help="数据集 ID")
+    dd.add_argument("--library", required=True, help="数据集所在库根目录")
+    dd.add_argument("--dry-run", dest="dry_run", action="store_true", help="只预览影响，不修改文件")
+    dd.add_argument("--yes", action="store_true", help="明确确认执行不可逆操作")
+    dd.add_argument("--json", action="store_true")
+    dd.set_defaults(func=_cmd_delete)
+    dc = dlsub.add_parser("content", help="删除一个内容的本地文件；共享或嵌套目录会整组确认后清理")
+    dc.add_argument("dataset", help="数据集 ID")
+    dc.add_argument("--library", required=True, help="数据集所在库根目录")
+    dc.add_argument("--component", required=True, help="内容 ID")
+    dc.add_argument("--dry-run", dest="dry_run", action="store_true", help="只预览受影响内容，不修改文件")
+    dc.add_argument("--yes", action="store_true", help="明确确认执行不可逆操作")
+    dc.add_argument("--json", action="store_true")
+    dc.set_defaults(func=_cmd_delete)
+
+    tr = sub.add_parser("trash", help="回收站：查看已删除的数据集壳子，或恢复回列表")
+    trsub = tr.add_subparsers(dest="trash_command", required=True)
+    tl = trsub.add_parser("list", help="列出回收站条目")
+    tl.add_argument("--library", default=None, help="限定库根目录；省略时列出所有在线库")
+    tl.add_argument("--json", action="store_true")
+    tl.set_defaults(func=_cmd_trash)
+    trr = trsub.add_parser("restore", help="恢复回收站中的数据集壳子（内容仍需重新下载）")
+    trr.add_argument("trash_id", help="回收站条目 ID")
+    trr.add_argument("--library", required=True, help="原数据集所在库根目录")
+    trr.add_argument("--json", action="store_true")
+    trr.set_defaults(func=_cmd_trash)
 
     rf = sub.add_parser("refresh", help="刷新本地目录缓存并重新生成在线库的 INDEX.xlsx")
     rf.add_argument("--index-only", dest="index_only", action="store_true", help="不扫描数据，只用现有目录缓存重建 INDEX.xlsx")
@@ -508,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (LibraryError, MigrationError, TransferError, ProjectAuditError, OSError, ValueError) as exc:
+    except (LibraryError, MigrationError, TransferError, ProjectAuditError, DownloadError, RemovalError, OSError, ValueError) as exc:
         sys.stderr.write(f"错误: {exc}\n")
         return 1
 

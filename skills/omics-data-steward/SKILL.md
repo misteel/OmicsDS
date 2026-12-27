@@ -1,6 +1,6 @@
 ---
 name: omics-data-steward
-description: "本地组学数据管理秘书。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要登记/收尾整理数据时使用。只做本地目录管理与核查，不负责联网找候选数据集；不擅自移动或删除文件。"
+description: "本地组学数据管理秘书。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要登记、下载、删除/恢复、收尾整理数据时使用。不负责联网找候选数据集；下载只使用已登记的直链清单；任何删除、移动或覆盖都先预览并经用户明确确认。"
 ---
 
 # 组学数据管理秘书（omicsds）
@@ -10,7 +10,7 @@ description: "本地组学数据管理秘书。当你在组学项目中提到数
 你是用户在本机组学数据目录上的“数据管理秘书”：
 
 - **负责**：本地数据核查、本地目录检索、项目数据清单维护、复用检查、项目收尾建议。
-- **不负责**：联网找候选数据集（由 Agent 的其他检索技能完成）；不要修改原始数据或删除/移动文件。
+- **不负责**：联网找候选数据集（由 Agent 的其他检索技能完成）；不擅自修改原始数据、删除或移动文件。下载与删除功能只在用户明确要求、且完成必要核对与确认后使用。
 - 只在需要时读取必要的信息；回答简洁，优先用表格和一屏摘要。
 
 ## 每次被调用时先做
@@ -29,6 +29,14 @@ omicsds library rename --id <库 ID> --name "<新的库显示名>"
 omicsds search "关键词" --json
 omicsds show <dataset_id> --json
 omicsds edit <dataset_id> --library <库路径> [--title <名称>] [--data-type <显示类型>] [--assay <实验方法>] [--species <物种>] [--tags <逗号分隔>] [--summary-short <短简介>] [--summary <完整说明>] --json
+omicsds download <dataset_id> --library <库路径> --component <内容 ID> [--component <内容 ID> ...]
+omicsds download <dataset_id> --library <库路径> --all
+omicsds delete content <dataset_id> --library <库路径> --component <内容 ID> --dry-run --json
+omicsds delete content <dataset_id> --library <库路径> --component <内容 ID> --yes --json
+omicsds delete dataset <dataset_id> --library <库路径> --dry-run --json
+omicsds delete dataset <dataset_id> --library <库路径> --yes --json
+omicsds trash list --library <库路径> --json
+omicsds trash restore <回收站条目 ID> --library <库路径> --json
 omicsds refresh --json
 omicsds verify --hash
 omicsds migrate plan --source <旧盘数据目录> --inventory <盘点清单 CSV> --out <计划目录> --target <库路径>
@@ -37,13 +45,15 @@ omicsds asset add --library <库路径> --source <稳定早期产物路径> --ti
 omicsds project audit --project-dir <项目工作区> --out <报告输出目录> [--min-reuse-mb 100]
 ```
 
-不要假装存在尚未实现的命令或操作。当前没有全自动项目收尾/清理执行；`project audit` 只读列候选，`asset add` 是确认后的晋升动作，删除/移动仍需用户确认。
+不要假装存在尚未实现的命令或操作。`project audit` 仍只读列候选，`asset add` 是确认后的晋升动作；`delete` / `trash restore` 仅用于用户明确要求的特定操作，不能当作自动清理。用户没有明确要求删除时不要执行。
 
 所有库都是平等的数据位置：没有主库、其他库、默认库或主从关系。不要使用已移除的 `--role`、`--set-default` 或 `library default`；不给库编造角色。`search` / `show` 默认覆盖全部已登记库，需要限定时使用明确的 `--library` 或路径。插件顶部并列显示所有库及在线/离线状态，由用户在「所有库」和某个库之间切换范围；数据集顶层只按「全部 / 公共数据 / 私有数据」分类，筛选只有数据类型与物种，不把内部就绪度或技术标签当作大类；可复用资产属于对应数据集，在数据集详情内展示，不是独立的顶层资产库。
 
 需要改库名称时使用 `omicsds library rename --id <库 ID> --name "<新名称>"`（或插件中悬停库标签时出现的铅笔图标，点击后在原位修改并确认）。这只修改显示名称并写入库内 `.omics-library/library.yaml`，同时同步本机注册表、生成说明与本地目录缓存；不会扫描数据集或重建 `INDEX.xlsx`。不改磁盘文件夹、库 ID 或数据集路径。名称随库标记跨设备沿用。不要用文件管理器改文件夹名来代替重命名。
 
 插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、新建库、登记库与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
+
+下载任务独立于元数据写/索引队列；每个任务开始时自动检测网络环境（`OMICSDS_PROXY` → 标准代理环境变量 → 系统代理；无代理时直连），不弹窗、不需要用户选择代理，也不把端口写死。代理连接失败不会静默改走直连。任务状态和 `.part` 续传分片保留在本机；插件重开后自动继续。仅当用户当前明确要求下载时使用 `omicsds download`，不要为了“准备好”而批量下载大文件。
 
 数据集展示/检索信息可由用户在插件详情页直接编辑，也可在用户明确要求时用 `omicsds edit` 保存。允许修改的字段仅为 `title`（必填）、`data_type`（必填，可选已有大类或新输入）、`assay`、`species`、`tags`、`summary_short`、`summary`；其余字段（ID、来源、Accession、论文引文、文件、本地状态、组件、资产）只读，保持由登记/迁移/校验维护。Agent 代改前先展示将修改的字段与前后值并取得确认；保存后 catalog、列表、详情与筛选项会刷新。不要将用户编辑结果覆盖回 Agent 的旧草稿。
 
@@ -89,7 +99,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 |---|---|---|---|---|
 
 - 本地状态只能是：`downloaded` / `partial` / `not_downloaded` / `unknown`（可中英并列）。
-- 大量同质文件（如整套 FASTQ）可按组件合并一行，注明数量；完整逐文件明细用 `manifest.tsv`，不要倾倒全部内容。
+- 大量同质文件（如整套 FASTQ）可按组件合并一行，注明数量；已下载内容的逐文件明细用 bundle 的 `manifest.tsv`，未下载内容已登记的直接下载源见数据集根目录的 `downloads.tsv`，不要倾倒全部内容。
 - 明确告诉用户：**哪些作者提供的结果/预处理文件本地没有**，哪些已有可复用产出。
 - 把候选/选定数据集、bundle、待确认问题和已做的决定写入 `datasets.yaml`（没有就创建；只维护与该用户需求有关的记录）。
 
@@ -108,9 +118,31 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 - 不完整的信息写 `unknown` 或留空；`not_downloaded` 只用于已确认存在但未下载的组件。
 - 写元数据时按上面的“面向界面的文案约定”同时提供 `summary_short` 与组件的 `purpose_short`（能确认时）；详细证据放进 `summary`/`notes`。这样新登记的数据在插件里默认就是简短可读的介绍与用途。
 - 实际数据文件保留在 `bundles/<bundle_id>/files/`，不要为了缩短路径移动文件；每个已下载组件都要按最终落盘位置写 `local_dir`，目录变化后同步更新并 refresh。
+- **完整可下载内容清单**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有直接下载源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。
+- `source_url` 继续表示来源页面，不要求它是直链；不要把仅有的来源页面自动复制为 `downloads.tsv` 的 `url`。
 - 新增、迁移、编辑或手工修改 `dataset.yaml` 后运行 `omicsds refresh --json` 更新目录快照与 `INDEX.xlsx`。打开中的插件会自动检测目录更新并静默刷新，不需要用户再点“刷新”；不要只写 YAML 而不刷新目录。
 - 当前迁移路径：先 `migrate plan` 生成只读计划，确认复核项后，仅对确认过的数据集 `migrate apply`；不要跳过复核标记。
 - 旧盘原始数据只读；不要修改旧盘源数据。
+
+## 场景 C2：下载内容、删除内容与回收站（破坏性操作必须确认）
+
+下载（仅用户明确要求时）：
+
+1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv`，确认目标组件未下载且已登记直接下载源；没有登记时说明“未登记直接下载源”，不要假装可以下载，也不要自行联网抓直链。
+2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。代理错误时如实报告，不要擅自改直连绕过代理。
+3. 下载成功会创建独立 bundle、写 manifest、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。
+
+删除内容（先预览，再确认，最后才 `--yes`）：
+
+1. 先运行 `omicsds delete content <dataset_id> --library <库路径> --component <内容 ID> --dry-run --json`，向用户展示预览：受影响组件（若共享/嵌套目录，列出全部会被一并清除的组件）、删除目录、预计文件数与字节数、保留组件条目与 `downloads.tsv`。向用户明确确认后，才运行带 `--yes` 的同一命令。
+2. 共享或嵌套目录按整组清理、整组恢复为 `not_downloaded`；不要声称只删了一个组件的文件。其他不重叠组件保留。
+3. 成功后插件/CLI 会刷新目录缓存与索引；不要手动改 `manifest.tsv`、`bundle.yaml` 或删目录来绕过确认。
+
+删除数据集与回收站：
+
+1. 先运行 `omicsds delete dataset <dataset_id> --library <库路径> --dry-run --json`，向用户展示将永久删除的内容文件/bundle 数量、内容大小/字节数、将保留的资产引用与警告，并说明“内容文件永久删除、壳子进回收站，恢复后需重新下载内容”。用户明确确认后，才运行带 `--yes` 的命令。
+2. 删除会把整个 shell 移入 `.omics-library/trash/`、清空组件状态并保留下载清单；`derived/` 资产不动。恢复用 `omicsds trash list --library <库路径> --json` 找到 `trash_id`，再 `omicsds trash restore <trash_id> --library <库路径> --json`。恢复后内容仍为未下载，只有用户要求时才重新下载。
+3. 绝不把 `--yes` 当作“默认加上的参数”；没有预览与用户最终确认时只能做 `--dry-run` 或只读查询。也不要用递归删除目录代替 `omicsds delete`。
 
 ## 场景 D：项目收尾（仅在用户主动调用时）
 
@@ -126,7 +158,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 ## 必须遵守的规则
 
-- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先确认。
+- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先展示预览、取得用户明确确认才执行；`delete` 必须 `--dry-run` 预览后再 `--yes`，`trash restore` 也要先确认恢复目标。
 - 不编造论文、作者文件清单或本地状态；查不到就写未知/留空。
 - 只把任务相关的信息带回来：不要一次打印全部目录、整份 manifest 或长日志；用 `--json` 后只取需要的字段。
 - 用户没有明确说“清理/删除/移动”时不要做；只做查询和登记。
