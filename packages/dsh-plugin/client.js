@@ -590,9 +590,9 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function DownloadIcon({ active = false }) {
+    function DownloadIcon({ active = false, className = 'od-downloadicon' }) {
       return h('svg', {
-        className: `od-downloadicon${active ? ' od-downloadicon-active' : ''}`,
+        className: `${className}${active ? ' od-downloadicon-active' : ''}`,
         viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': true, fill: 'none',
         stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
       },
@@ -938,11 +938,11 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'od-empty od-empty-inline' }, h('div', { className: 'od-muted' }, '尚未记录内容清单。'))
         : h(React.Fragment, null,
             online && downloadable.length ? h('div', { className: 'od-comp-toolbar' },
-              h('button', {
-                type: 'button', className: 'od-btn od-btn-sm', disabled: !idleDownloadable.length,
-                onClick: () => onDownloadAll(d),
-                title: '为所有已登记直接下载源且尚未下载的内容创建后台下载任务',
-              }, idleDownloadable.length ? `下载可下载内容（${idleDownloadable.length}）` : '可下载内容正在下载'),
+        h('button', {
+          type: 'button', className: 'od-btn od-btn-sm', disabled: !idleDownloadable.length,
+          onClick: () => onDownloadAll(d),
+          title: idleDownloadable.length ? '为所有已登记直接下载源且尚未下载的内容创建后台下载任务' : '可下载内容正在下载',
+        }, h(DownloadIcon, { className: 'od-btnicon' }), `可下载（${idleDownloadable.length}）`),
             ) : null,
             h('div', { className: 'od-groups' },
             groups.map((g) => h('section', { key: g.type, className: 'od-group' },
@@ -2070,7 +2070,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify(payload),
           });
           if (Array.isArray(result.download_jobs)) applyDownloadJobs(result.download_jobs);
-          setToast(all ? '已开始下载可下载内容' : '已开始下载');
+          setToast('已开始下载');
         } catch (err) {
           setToast(`无法开始下载：${err?.message || String(err)}`);
         } finally {
