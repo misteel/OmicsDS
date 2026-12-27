@@ -101,7 +101,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 | 数据集（accession / 论文） | 作者文件或组件 | 用途简介 | 本地状态 | 已有可复用产出 |
 |---|---|---|---|---|
 
-- 本地状态只能是：`downloaded` / `partial` / `not_downloaded` / `unknown`（可中英并列）；插件把 `unknown` 显示为「待核实」，表示尚未核实本地是否存在（可能未下载、未逐项核对或需受控访问）。
+- 本地状态只能是：`downloaded` / `partial` / `not_downloaded` / `unknown`（可中英并列）；插件把 `unknown` 显示为「待核实」，表示尚未核实本地是否存在（可能未下载、未逐项核对或需受控访问）。`unknown` 是元数据状态而不是本地读取失败；核实来源与本机范围后应更新为对应状态（如已确认存在但受控或未下载，改为 `not_downloaded` 并在 `notes` 记录证据）。
 - 大量同质文件（如整套 FASTQ）可按组件合并一行，注明数量；已下载内容的逐文件明细用 bundle 的 `manifest.tsv`，未下载内容已登记的直接下载源见数据集根目录的 `downloads.tsv`，不要倾倒全部内容。
 - 明确告诉用户：**哪些作者提供的结果/预处理文件本地没有**，哪些已有可复用产出。
 - 把候选/选定数据集、bundle、待确认问题和已做的决定写入 `datasets.yaml`（没有就创建；只维护与该用户需求有关的记录）。
@@ -123,6 +123,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 - 录入/迁移时按“一个组件一个文件或文件夹”组织本地内容：优先一个组件一个独立 bundle；若同一交付包保留多个组件共用一个 bundle，则每个组件各自占用互不重叠的单个文件或独立文件夹，绝不把父文件夹与其中子文件夹登记成两个组件，也不要让两个组件指向同一文件。实际数据文件保留在 `bundles/<bundle_id>/files/`，不要为了缩短路径随意移动；每个已下载组件按最终落盘位置写 `local_dir`，并逐文件登记 `component_files.tsv` 归属；目录或归属变化后同步更新并 refresh。已有旧数据若目录重叠/嵌套，不自动搬动；先向用户列出涉及的数据集、组件与拆分方案（移入独立文件夹或独立 bundle）及对既有脚本路径的影响，经明确确认后再拆分并更新元数据。
 - **完整可下载内容清单**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有直接下载源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。
 - `source_url` 继续表示来源页面，不要求它是直链；不要把仅有的来源页面自动复制为 `downloads.tsv` 的 `url`。
+- 补录既有 `downloads.tsv` 时：从官方 API/目录获取直接文件 URL 与可确认的 `size_bytes`，不得猜测或编造大小与 `sha256`（MD5 不能当 SHA-256），无法确认的 `sha256` 留空；只登记公开可访问文件，受控访问（如 GDC controlled、EGA 需授权）或私有数据不生成直链，保留 `source_url` 并在 `notes` 说明；抽样验证 URL 可达与大小；补录后运行 `omicsds refresh --json` 并确认 catalog 无 `download_manifest_error`。
+- 原始测序 reads 组件（SRA/ENA/ENCODE/GEO 等按 run 提供的 FASTQ/BAM，如 `raw_reads*`、`raw_fastq*`）仅保留研究级获取信息（GEO/SRA/ENA/BioProject/ENCODE 编号、来源页、核对的 run/文件/大小汇总），不登记逐文件 `downloads.tsv`，插件中这些组件不显示下载按钮；原始测序 reads 不存在官方单文件整合包直链，不要把 ENA filereport 的 URL 清单接口当作数据直链。若组件本身就是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip），仍按直接文件登记。
 - 新增、迁移、编辑或手工修改 `dataset.yaml` 后运行 `omicsds refresh --json` 更新目录快照与 `INDEX.xlsx`。打开中的插件会自动检测目录更新并静默刷新，不需要用户再点“刷新”；不要只写 YAML 而不刷新目录。
 - 当前迁移路径：先 `migrate plan` 生成只读计划，确认复核项后，仅对确认过的数据集 `migrate apply`；不要跳过复核标记。
 - 旧盘原始数据只读；不要修改旧盘源数据。

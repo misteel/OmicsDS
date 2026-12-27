@@ -604,6 +604,58 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function DownloadFileList({ libraryId, datasetId, componentId, fileCount = 0 }) {
+      const [rows, setRows] = React.useState([]);
+      const [total, setTotal] = React.useState(Number(fileCount) || 0);
+      const [hasMore, setHasMore] = React.useState(false);
+      const [loading, setLoading] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const pageSize = 100;
+      const loadPage = async (offset, append) => {
+        if (loading) return;
+        setLoading(true);
+        setError('');
+        try {
+          const data = await api('/dataset/downloads', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              library_id: libraryId, dataset_id: datasetId, component_id: componentId, offset, limit: pageSize,
+            }),
+          });
+          setTotal(Number(data.total) || 0);
+          setHasMore(!!data.has_more);
+          setRows((prev) => (append ? prev.concat(data.rows || []) : (data.rows || [])));
+        } catch (err) {
+          setError(err?.message || String(err));
+        } finally {
+          setLoading(false);
+        }
+      };
+      const onToggle = (ev) => {
+        if (ev.currentTarget.open && !rows.length && !loading && !error) loadPage(0, false);
+      };
+      return h('details', { className: 'od-more', onToggle },
+        h('summary', null, `查看文件清单${total > 0 ? `（${total} 个）` : ''}`),
+        error ? h('div', { className: 'od-jobnote od-jobnote-error' },
+          `文件清单读取失败：${error}`,
+          h('button', { type: 'button', className: 'od-linkbtn', onClick: () => loadPage(rows.length, rows.length > 0) }, '重试'),
+        ) : null,
+        rows.length ? h('ul', { className: 'od-pathlist' },
+          rows.map((row, idx) => h('li', { key: `${row.path}-${idx}`, className: 'od-pathitem' },
+            h('code', { className: 'od-code' }, row.path),
+            row.size_bytes !== null && row.size_bytes !== undefined ? h('span', { className: 'od-muted' }, formatAmount(row.size_bytes)) : null,
+            row.sha256 ? h('span', { className: 'od-muted' }, 'SHA-256') : null,
+          )),
+        ) : null,
+        loading ? h('div', { className: 'od-muted od-download-loading' }, '正在读取文件清单…') : null,
+        hasMore && !loading ? h('button', {
+          type: 'button', className: 'od-linkbtn od-morebtn',
+          onClick: () => loadPage(rows.length, true),
+        }, `加载更多（已显示 ${rows.length} / ${total}）`) : null,
+      );
+    }
+
     function TrashIcon() {
       return h('svg', {
         className: 'od-btnicon', viewBox: '0 0 24 24', width: 15, height: 15, 'aria-hidden': true, fill: 'none',
@@ -908,14 +960,18 @@ window.__ModuleLoader__.load({
                   const fullPurpose = compact(c.purpose);
                   const shownPurpose = compact(c.purpose_short) || briefPurpose;
                   const sizeText = formatSize(c.local_size_gib);
+                  const expectedBytes = Number(c.download_expected_bytes) || 0;
+                  const expectedSizeText = expectedBytes > 0 ? formatAmount(expectedBytes) : '';
                   const late = ['not_downloaded', 'unknown'].includes(c.local_status || 'unknown');
                   const job = late ? jobOf(c) : null;
                   const jobView = downloadJobView(job);
                   const fileCount = Number(c.download_file_count) || 0;
-                  const downloadFiles = late ? (d.downloads || []).filter((row) => row.component_id === c.component_id) : [];
                   const downloadBytes = Number(c.download_bytes) || 0;
                   const hashCount = Number(c.download_hash_count) || 0;
                   const ownedFiles = Array.isArray(c.owned_file_paths) ? c.owned_file_paths : [];
+                  const downloadList = h(DownloadFileList, {
+                    libraryId: d.library_id, datasetId: d.dataset_id, componentId: c.component_id, fileCount,
+                  });
                   const jobActions = online ? downloadJobActions(job, {
                     onPause: onPauseDownload, onContinue: onRetryDownload, onCancel: onCancelDownload,
                   }) : [];
@@ -930,6 +986,7 @@ window.__ModuleLoader__.load({
                         h(StatusLine, { tone: st.tone, title: st.hint || null }, st.label),
                         jobView ? h('span', { className: `od-comp-job od-comp-job-${jobView.tone}` }, jobView.label) : null,
                         sizeText ? h('span', { className: 'od-comp-size od-muted' }, sizeText) : null,
+                        (!sizeText && expectedSizeText) ? h('span', { className: 'od-comp-size od-muted', title: '下载前预计大小（来自组件级核对汇总，不是逐文件清单）' }, `预计 ${expectedSizeText}`) : null,
                       ),
                     ),
                     h('div', { className: 'od-comp-body' },
@@ -953,25 +1010,31 @@ window.__ModuleLoader__.load({
                             downloadBytes > 0 ? ` · ${c.download_size_complete ? '' : '已知至少 '}${formatAmount(downloadBytes)}` : '',
                             hashCount > 0 ? ` · ${hashCount === fileCount ? '全部' : `${hashCount} 个`}含 SHA-256 校验` : '',
                           ),
-                          downloadFiles.length ? h('details', { className: 'od-more' },
-                            h('summary', null, '查看文件清单'),
-                            h('ul', { className: 'od-pathlist' },
-                              downloadFiles.map((row, idx) => h('li', { key: `${row.path}-${idx}`, className: 'od-pathitem' },
-                                h('code', { className: 'od-code' }, row.path),
-                                row.size_bytes !== null && row.size_bytes !== undefined ? h('span', { className: 'od-muted' }, formatAmount(row.size_bytes)) : null,
-                                row.sha256 ? h('span', { className: 'od-muted' }, 'SHA-256') : null,
-                              )),
-                            ),
-                          ) : null,
-                        ) : h('div', { className: 'od-download-info' },
-                          h('div', { className: 'od-muted', title: 'downloads.tsv 中没有该组件的直接下载地址；可能尚未补全核对，或来源仅提供页面/需受控访问' }, '未登记直接下载源'),
-                          c.source_url
-                            ? h('a', {
-                                className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url,
-                              }, `来源页面：${sourceLinkLabel(c.source_url)}`)
-                            : h('div', { className: 'od-muted' }, '未记录来源链接'),
+                          downloadList,
+                        ) : h(React.Fragment, null,
+                          expectedSizeText ? h('div', { className: 'od-download-info' }, `预计下载大小约 ${expectedSizeText}`) : null,
+                          h('div', { className: 'od-download-info' },
+                            h('div', { className: 'od-muted', title: 'downloads.tsv 中没有该组件的直接下载地址：原始测序 reads 仅保留研究级获取信息，不登记逐文件直链；其他情况可能尚未补全核对，或来源仅提供页面、受控访问或为私有数据' }, '未登记直接下载源'),
+                            c.source_url
+                              ? h('a', {
+                                  className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url,
+                                }, `来源页面：${sourceLinkLabel(c.source_url)}`)
+                              : h('div', { className: 'od-muted' }, '未记录来源链接'),
+                          ),
                         ),
-                      ) : null,
+                      ) : (!late && fileCount > 0 ? h('div', { className: 'od-block od-download-block' },
+                        h('div', { className: 'od-label' }, '重下来源'),
+                        h('div', { className: 'od-download-info' },
+                          `${fileCount} 个文件`,
+                          downloadBytes > 0 ? ` · ${c.download_size_complete ? '' : '已知至少 '}${formatAmount(downloadBytes)}` : '',
+                          hashCount > 0 ? ` · ${hashCount === fileCount ? '全部' : `${hashCount} 个`}含 SHA-256 校验` : '',
+                          h('span', { className: 'od-muted' }, ' · 删除本地内容后可重新下载'),
+                        ),
+                        downloadList,
+                      ) : (!late && fileCount === 0 && expectedSizeText ? h('div', { className: 'od-block od-download-block' },
+                        h('div', { className: 'od-label' }, '获取说明'),
+                        h('div', { className: 'od-download-info' }, `预计下载大小约 ${expectedSizeText}；未登记逐文件直链，请通过来源页面获取。`),
+                      ) : null)),
                       (c.local_status === 'downloaded' || c.local_status === 'partial') && ownedFiles.length
                         ? h('div', { className: 'od-block od-ownership-block' },
                             h('div', { className: 'od-label' }, '文件归属'),
@@ -2856,8 +2919,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-comp-job-idle { color: var(--dsw-alias-label-secondary); }
 .od-comp-job-error { color: var(--dsw-alias-state-error-primary); }
 .od-comp-job-ok { color: var(--dsw-alias-state-success-primary); }
-.od-download-info { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
-.od-download-block .od-more { margin-top: 4px; }
+    .od-download-info { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+    .od-download-loading { margin-top: 4px; }
+    .od-morebtn { margin-top: 6px; }
+    .od-download-block .od-more { margin-top: 4px; }
 .od-jobnote { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); }
 .od-jobnote-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l1)); }
 .od-jobline { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }

@@ -61,6 +61,7 @@ const expected = [
   'exact /omicsds/api/catalog/refresh',
   'exact /omicsds/api/content/delete',
   'exact /omicsds/api/content/delete/preview',
+  'exact /omicsds/api/dataset/downloads',
   'exact /omicsds/api/dataset/delete',
   'exact /omicsds/api/dataset/delete/preview',
   'exact /omicsds/api/dataset/update',
@@ -199,6 +200,38 @@ try {
   assert.equal(rejectedBundle.status, 400);
   assert.match(rejectedBundle.payload.error, /不在数据文件目录内/);
   assert.equal(openedFolders.length, 4);
+
+  // Download file lists are served lazily with pagination instead of bloating catalog.json.
+  fs.writeFileSync(path.join(datasetDir, 'downloads.tsv'), [
+    'component_id\tpath\turl\tsize_bytes\tsha256',
+    'component-1\tcomponent-1/first.bin\thttps://example.org/first.bin\t10\t',
+    'component-1\tcomponent-1/second.bin\thttps://example.org/second.bin\t20\t',
+    'component-1\tcomponent-1/third.bin\thttps://example.org/third.bin\t30\tabc',
+    'component-2\tcomponent-2/other.bin\thttps://example.org/other.bin\t5\t',
+  ].join('\n'), 'utf8');
+  const downloadsRoute = cacheRoutes.find((route) => route.path === '/omicsds/api/dataset/downloads');
+  const firstPage = await invokeJson(downloadsRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'component-1', offset: 0, limit: 2,
+  });
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.payload.total, 3);
+  assert.equal(firstPage.payload.has_more, true);
+  assert.deepEqual(firstPage.payload.rows.map((row) => row.path), ['component-1/first.bin', 'component-1/second.bin']);
+  assert.equal(firstPage.payload.rows[0].size_bytes, 10);
+  assert.equal(firstPage.payload.rows[0].sha256, '');
+  const secondPage = await invokeJson(downloadsRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'component-1', offset: 2, limit: 2,
+  });
+  assert.equal(secondPage.status, 200);
+  assert.equal(secondPage.payload.total, 3);
+  assert.equal(secondPage.payload.has_more, false);
+  assert.deepEqual(secondPage.payload.rows.map((row) => row.path), ['component-1/third.bin']);
+  assert.equal(secondPage.payload.rows[0].sha256, 'abc');
+  const unknownComponent = await invokeJson(downloadsRoute, 'POST', {
+    library_id: 'LIB-SYNTH', dataset_id: 'SYNTHETIC-DEMO', component_id: 'missing-component',
+  });
+  assert.equal(unknownComponent.status, 400);
+  assert.match(unknownComponent.payload.error, /找不到该组件/);
 } finally {
   fs.rmSync(tempHome, { recursive: true, force: true });
 }

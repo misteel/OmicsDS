@@ -110,6 +110,8 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
             for raw in reader:
                 if not any((v or "").strip() for v in raw.values() if isinstance(v, str)):
                     continue
+                raw_expected = (raw.get("download_size_bytes") or "").strip()
+                expected_bytes = int(raw_expected) if raw_expected.isdigit() else None
                 rows.append({
                     "dataset_id": dataset_id,
                     "component_id": (raw.get("component_id") or "").strip(),
@@ -124,6 +126,7 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     "local_size_gib": _num(raw.get("local_size_gib")),
                     "source_url": (raw.get("source_url") or "").strip(),
                     "notes": (raw.get("notes") or "").strip(),
+                    "download_expected_bytes": expected_bytes,
                 })
     except Exception as exc:
         warnings.append(f"cannot read components for {dataset_id}: {exc}")
@@ -174,7 +177,8 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         component["download_bytes"] = sum(row["size_bytes"] for row in rows if row.get("size_bytes") is not None)
         component["download_size_complete"] = bool(rows) and all(row.get("size_bytes") is not None for row in rows)
         component["download_hash_count"] = sum(1 for row in rows if row.get("sha256"))
-        component["download_paths"] = [row["path"] for row in rows]
+        if component.get("download_expected_bytes") is None and rows and component["download_size_complete"]:
+            component["download_expected_bytes"] = component["download_bytes"]
         owned_paths = ownership_by_component.get(component["component_id"], [])
         component["owned_file_count"] = len(owned_paths)
         component["owned_file_paths"] = list(owned_paths)
@@ -220,7 +224,6 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "library_online": bool(online),
         "relative_path": f"datasets/{origin}/{dir_id}",
         "components": components,
-        "downloads": download_rows,
         "download_manifest_error": download_error,
         "component_files_error": ownership_error,
         "derived_assets": [],

@@ -107,6 +107,52 @@ function readJsonBody(req) {
   });
 }
 
+function readComponentDownloads(datasetDir, componentId, offset, limit) {
+  const file = path.join(datasetDir, 'downloads.tsv');
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    throw new Error('该组件没有可读取的 downloads.tsv 清单，请刷新目录');
+  }
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const header = (lines[0] || '').split('\t').map((cell) => cell.trim());
+  const col = {
+    component_id: header.indexOf('component_id'),
+    path: header.indexOf('path'),
+    url: header.indexOf('url'),
+    size_bytes: header.indexOf('size_bytes'),
+    sha256: header.indexOf('sha256'),
+  };
+  if (col.component_id < 0 || col.path < 0 || col.url < 0) {
+    throw new Error('downloads.tsv 表头不合法，请刷新目录');
+  }
+  const rows = [];
+  let total = 0;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    const cells = line.split('\t');
+    if (cells[col.component_id] !== componentId) continue;
+    total += 1;
+    if (total <= offset || rows.length >= limit) continue;
+    const rawSize = col.size_bytes >= 0 ? String(cells[col.size_bytes] || '').trim() : '';
+    rows.push({
+      path: String(cells[col.path] || ''),
+      size_bytes: /^[0-9]+$/.test(rawSize) ? Number(rawSize) : null,
+      sha256: col.sha256 >= 0 ? String(cells[col.sha256] || '').trim() : '',
+    });
+  }
+  return {
+    component_id: componentId,
+    total,
+    offset,
+    limit,
+    has_more: offset + rows.length < total,
+    rows,
+  };
+}
+
 function isWithinPath(root, candidate) {
   const rel = path.relative(root, candidate);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
@@ -980,6 +1026,33 @@ export function apply(ctx, config = {}) {
       // folder inside an explicitly registered, online library.
       await desktopFiles.open({ path: target }, new AbortController().signal);
       sendJson(res, 200, { ok: true, opened: true });
+    });
+
+    route('POST', `${API}/dataset/downloads`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const datasetId = String(body.dataset_id || '').trim();
+      const componentId = String(body.component_id || '').trim();
+      if (!libraryId || !datasetId || !componentId) throw new Error('缺少数据集所属库、数据集或组件 ID');
+      const { catalog, lib } = onlineLibrary(libraryId);
+      const dataset = catalogDataset(catalog, libraryId, datasetId);
+      const component = (dataset.components || []).find((item) => item.component_id === componentId);
+      if (!component) throw new Error('找不到该组件，请先刷新目录');
+      if (!dataset.relative_path) throw new Error('该数据集缺少登记路径');
+      let libraryRoot;
+      try {
+        libraryRoot = fs.realpathSync(String(lib.path || ''));
+      } catch {
+        throw new Error('库路径当前不可用');
+      }
+      const datasetRoot = path.resolve(libraryRoot, String(dataset.relative_path));
+      if (!isWithinPath(libraryRoot, datasetRoot)) throw new Error('数据集登记路径不在库目录内');
+      const rawOffset = Number(body.offset);
+      const rawLimit = Number(body.limit);
+      const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0);
+      const limit = Math.min(500, Math.max(1, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100));
+      const page = readComponentDownloads(datasetRoot, componentId, offset, limit);
+      sendJson(res, 200, { ok: true, ...page });
     });
 
     route('POST', `${API}/library/create`, async (req, res) => {
