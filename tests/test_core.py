@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from omicsds.assets import add_derived_asset
 from omicsds.catalog import refresh_catalog, resolve_dataset, search_datasets
 from omicsds.edit import DatasetEditError, update_dataset_metadata
-from omicsds.library import LibraryError, create_library, register_library
+from omicsds.library import LibraryError, create_library, register_library, rename_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
 from omicsds.registry import load_registry, registry_path
@@ -116,6 +116,54 @@ class LibraryAndCatalogTest(unittest.TestCase):
         out = register_library(self.lib, home=self.home2)
         self.assertEqual(out["library"]["id"], res["library"]["id"])
         self.assertTrue(load_registry(self.home2)["libraries"])
+
+    def test_rename_library_display_name_only(self):
+        res = create_library(self.lib, "Old Display Name", home=self.home)
+        lib_id = res["library"]["id"]
+        old_path = res["library"]["path"]
+        add_dataset(self.lib, "public", "SYN-RENAME", title="Rename demo")
+        dataset_yaml = self.lib / "datasets" / "public" / "SYN-RENAME" / "dataset.yaml"
+        dataset_bytes = dataset_yaml.read_bytes()
+        marker_before = load_yaml(self.lib / ".omics-library" / "library.yaml")
+
+        out = rename_library(lib_id, "Portable Atlas", home=self.home)
+        self.assertTrue(out["renamed"])
+        self.assertEqual(out["previous_name"], "Old Display Name")
+        self.assertEqual(out["library"]["id"], lib_id)
+        self.assertEqual(out["library"]["path"], old_path)
+        reg = load_registry(self.home)["libraries"][0]
+        self.assertEqual(reg["name"], "Portable Atlas")
+        self.assertEqual(reg["id"], lib_id)
+        self.assertEqual(reg["path"], old_path)
+        marker = load_yaml(self.lib / ".omics-library" / "library.yaml")
+        self.assertEqual(marker["name"], "Portable Atlas")
+        self.assertEqual(marker["id"], lib_id)
+        self.assertEqual(marker["created_at"], marker_before["created_at"])
+        self.assertEqual(dataset_yaml.read_bytes(), dataset_bytes)
+        self.assertIn("- 库名：Portable Atlas\n", (self.lib / "README.md").read_text(encoding="utf-8"))
+        self.assertFalse(rename_library(lib_id, "Portable Atlas", home=self.home)["renamed"])
+
+        cat = refresh_catalog(self.home)
+        self.assertEqual(cat["libraries"][0]["name"], "Portable Atlas")
+        self.assertEqual(cat["datasets"][0]["library_name"], "Portable Atlas")
+        # A second device registering this library picks up the name stored in
+        # the library marker, not a name kept only in the first registry.
+        home2 = self.root / "portable-home"
+        register_library(self.lib, home=home2)
+        self.assertEqual(load_registry(home2)["libraries"][0]["name"], "Portable Atlas")
+        # A stale local registry is reconciled from the marker on refresh.
+        stale = load_registry(home2)
+        stale["libraries"][0]["name"] = "Stale local name"
+        dump_yaml(registry_path(home2), stale)
+        refresh_catalog(home2)
+        self.assertEqual(load_registry(home2)["libraries"][0]["name"], "Portable Atlas")
+
+        # Offline libraries cannot be renamed consistently; keep the old name.
+        moved = self.root / "MovedRenameLibrary"
+        self.lib.rename(moved)
+        with self.assertRaises(LibraryError):
+            rename_library(lib_id, "Offline Rename", home=self.home)
+        self.assertEqual(load_registry(self.home)["libraries"][0]["name"], "Portable Atlas")
 
     def test_legacy_registry_fields_are_normalized(self):
         create_library(self.lib, "Demo", home=self.home)

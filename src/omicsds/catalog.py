@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .excel import build_index_rows, write_index_xlsx
-from .library import LibraryError, probe_library
+from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
 from .util import load_yaml, now_iso, read_json, write_json
 
@@ -318,6 +318,17 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
 
     for rec in registry.get("libraries", []):
         online, error = probe_library(rec)
+        if online:
+            # The in-library marker is the portable source of truth. Sync its
+            # display name back into this machine's local registry on refresh.
+            try:
+                marker = read_marker(Path(rec["path"]))
+            except (LibraryError, OSError, KeyError, TypeError):
+                marker = None
+            marker_name = str((marker or {}).get("name") or "").strip()
+            if marker_name and rec.get("name") != marker_name:
+                rec["name"] = marker_name
+                changed_registry = True
         lib_info = {
             "id": rec.get("id"),
             "name": rec.get("name") or rec.get("id"),

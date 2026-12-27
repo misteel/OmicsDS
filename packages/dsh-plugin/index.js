@@ -411,6 +411,22 @@ export function apply(ctx, config = {}) {
       sendJson(res, 200, { ...state, created });
     });
 
+    route('POST', `${API}/library/rename`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const name = String(body.name || '').trim();
+      if (!libraryId) throw new Error('缺少库 ID');
+      if (!name) throw new Error('请填写库显示名称');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法修改库显示名称');
+      const out = await callCli(cli, ['library', 'rename', '--id', libraryId, '--name', name, '--json'], home);
+      const renamed = JSON.parse(out);
+      // The CLI rename command already synchronized marker, registry and catalog.
+      const state = cachedState();
+      if (!state) return sendJson(res, 500, { ok: false, error: '显示名称已保存，但读取目录缓存失败', renamed });
+      sendJson(res, 200, { ...state, cached: false, renamed });
+    });
+
     route('POST', `${API}/library/register`, async (req, res) => {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '').trim();

@@ -155,6 +155,67 @@ def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[st
     return {"library": record, "marker": marker, "created": same_id is None}
 
 
+def rename_library(library_id: str, name: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Rename a library's display name in both the registry and its portable marker.
+
+    The folder, library ID, data files, and dataset paths are never changed.
+    The marker is written so the chosen name travels with the library when it
+    is registered on another computer.
+    """
+    ident = str(library_id or "").strip()
+    new_name = (name or "").strip()
+    if not ident:
+        raise LibraryError("library id must not be empty")
+    if not new_name:
+        raise LibraryError("library name must not be empty")
+    registry = load_registry(home)
+    rec = find_registered(registry, library_id=ident)
+    if not rec:
+        raise LibraryError(f"library not found: {ident}")
+    online, reason = probe_library(rec)
+    if not online:
+        raise LibraryError(f"library is unavailable; connect it before renaming: {reason}")
+    root = resolve_path(rec.get("path", ""))
+    marker = read_marker(root)
+    if not marker:
+        raise LibraryError("library marker is missing; cannot update the name")
+    if marker.get("id") != ident:
+        raise LibraryError("library marker id does not match registry")
+    old_name = str(rec.get("name") or marker.get("name") or ident)
+    if old_name == new_name:
+        return {"library": {"id": ident, "name": new_name, "path": rec.get("path", "")}, "previous_name": old_name, "renamed": False}
+
+    marker_updated = False
+    try:
+        marker_new = dict(marker)
+        marker_new["name"] = new_name
+        dump_yaml(marker_path(root), marker_new)
+        marker_updated = True
+        rec["name"] = new_name
+        save_registry(registry, home)
+    except Exception as exc:
+        if marker_updated:
+            try:
+                dump_yaml(marker_path(root), marker)
+            except Exception:
+                pass
+        raise LibraryError(f"failed to rename library: {exc}") from exc
+
+    # Keep the generated library README's name line consistent when present.
+    readme = root / "README.md"
+    try:
+        text = readme.read_text(encoding="utf-8")
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("- 库名："):
+                lines[i] = f"- 库名：{new_name}\n"
+                readme.write_text("".join(lines), encoding="utf-8", newline="\n")
+                break
+    except OSError:
+        pass
+    return {"library": {"id": ident, "name": new_name, "path": rec.get("path", "")}, "previous_name": old_name, "renamed": True}
+
+
 def probe_library(record: dict[str, Any]) -> tuple[bool, str | None]:
     """Check whether a registered library is currently available and has a matching marker."""
     p = record.get("path")

@@ -13,7 +13,7 @@ from . import __version__
 from .assets import add_derived_asset
 from .catalog import refresh_catalog, resolve_dataset, search_datasets
 from .edit import DatasetEditError, update_dataset_metadata
-from .library import LibraryError, create_library, register_library
+from .library import LibraryError, create_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
 from .transfer import TransferError, apply_migration, verify_library
@@ -53,6 +53,21 @@ def _cmd_library(args: argparse.Namespace) -> int:
             lib = result["library"]
             print(f"已登记已有库：{lib['name']} ({lib['id']})")
             print(f"  路径：{lib['path']}")
+        _warn(cat.get("warnings", []))
+        return 0
+    if sub == "rename":
+        result = rename_library(args.id, args.name, home=home)
+        cat = refresh_catalog(home)
+        if args.json:
+            _print_json(result)
+        else:
+            lib = result["library"]
+            if result.get("renamed"):
+                print(f"已修改库显示名称：{result.get('previous_name', '')} → {lib['name']}")
+            else:
+                print(f"库显示名称未变化：{lib['name']}")
+            print(f"  库 ID：{lib['id']}")
+            print(f"  路径（未改动）：{lib['path']}")
         _warn(cat.get("warnings", []))
         return 0
     if sub == "list" or sub == "status":
@@ -344,7 +359,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %LOCALAPPDATA%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)
 
-    lib = sub.add_parser("library", help="库管理：新建、登记、列表（所有库地位平等）")
+    lib = sub.add_parser("library", help="库管理：新建、登记、重命名、列表（所有库地位平等）")
     libsub = lib.add_subparsers(dest="library_command", required=True)
     c = libsub.add_parser("create", help="新建一个空库（初始化目录与索引，不搬数据）")
     c.add_argument("--path", required=True, help="新库根目录，例如 X:\\OmicsStore")
@@ -356,6 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--path", required=True)
     r.add_argument("--json", action="store_true")
     r.set_defaults(func=_cmd_library)
+    rn = libsub.add_parser("rename", help="只修改库的显示名称（不改文件夹、库 ID 或数据）")
+    rn.add_argument("--id", dest="id", required=True, help="要重命名的库 ID")
+    rn.add_argument("--name", required=True, help="新的库显示名称")
+    rn.add_argument("--json", action="store_true")
+    rn.set_defaults(func=_cmd_library)
     ls = libsub.add_parser("list", help="列出已登记的库及在线状态")
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(func=_cmd_library)

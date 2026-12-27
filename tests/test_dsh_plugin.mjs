@@ -62,6 +62,7 @@ const expected = [
   'exact /omicsds/api/dataset/update',
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
+  'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
 ];
 assert.deepEqual([...routes.keys()].sort(), expected.sort());

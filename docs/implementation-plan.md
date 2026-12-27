@@ -5,10 +5,11 @@
 ### 已实现
 
 - Python 包 `omicsds`（`pyproject.toml`，入口命令 `omicsds`）
-- 库管理：`library create / register / list / status`；所有库地位平等，不设默认库、主库或其他角色
+- 库管理：`library create / register / rename / list / status`；所有库地位平等，不设默认库、主库或其他角色
   - 新建空库只创建目录、`.omics-library/library.yaml`、`README.md` 与空 `INDEX.xlsx`
   - 拒绝覆盖非空目录、已登记库或其子目录
   - 注册表与库标记不再写入角色/默认库；旧数据里的兼容字段在读取时忽略，下一次保存时清理
+  - `library rename --id <库ID> --name "<新名称>"` 只修改显示名称：同步更新本机注册表、库内 `.omics-library/library.yaml` 与生成说明的库名行；不移动/重命名文件夹，不改库 ID、数据集路径或数据文件。目录刷新时以库内标记名称为准同步本机注册表，使名称随库跨设备沿用；离线库拒绝重命名
 - 本机 SSD 注册表与离线 catalog 缓存（`%LOCALAPPDATA%\OmicsDS` 或 `OMICSDS_HOME`）
 - 元数据模型：`dataset.yaml`、`components.tsv`、`reference.yaml`、`derived/*/asset.yaml`、`bundle.yaml` / `manifest.tsv`
   - 可选展示字段：数据集 `summary_short`（一句简介）与组件 `purpose_short`（短用途标签）；完整 `summary` / `purpose` / `notes` 保留并在界面按需展开，旧数据无短字段时自动兼容
@@ -26,8 +27,8 @@
 - `verify`：检查在线库 dataset bundle、references、legacy、derived manifest 的存在性与大小；`--hash` 重算全文件 SHA-256
 - `project audit`：只读扫描项目工作区，读取可选 `project.yaml` / `datasets.yaml`，输出可复用晋升候选（按大小/格式启发式提示，需人工确认）、可清理候选与最大文件；**不删除、不移动、不晋升**；清理与晋升仍需用户确认后分别执行
 - 受控元数据编辑：`omicsds edit <dataset_id> --library <库路径>` 只允许更新 `title` / `data_type` / `assay` / `species` / `tags` / `summary_short` / `summary`，对空白、标签去重与必填名称做校验，原子写回 `dataset.yaml` 并保留其他键（来源、论文、迁移/复核记录等）；更新 `updated_at` 后刷新 catalog 与 `INDEX.xlsx`
-- 单元测试：`tests/test_core.py`（15 项，覆盖库/目录/Excel、旧注册表字段兼容清理、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理、受控元数据编辑与 `data_type`、组件 `local_dir` 读取与 Excel 列；全部使用合成标识与夹具）；`tests/test_dsh_plugin.mjs` 为 Host 插件回归测试，覆盖具名导出、`webServer` 注入、8 条路由注册/卸载、默认鉴权策略、缓存命中不触发重扫、无变化轮询与修订变化，以及打开数据集 `files/`、组件 `local_dir` 和拒绝路径穿越
-- DSH 插件（`packages/dsh-plugin/`，v0.4.5，compat `^0.4.0-alpha.2`）：Host 通过本地 HTTP 路由桥接 `omicsds`，使用标准具名 `apply` + `inject: ['webServer']` 导出，由 DSH 注入 HTTP 载体后注册路由；Client 使用 DSH 原生主题变量与原生交互风格。DSH `0.4.0-alpha.2` 升级修复：移除会让新 Loader 忽略注入声明的默认对象导出，改用显式硬注入避免在服务就绪前读取 `webServer`，并增加运行时回归测试
+- 单元测试：`tests/test_core.py`（16 项，覆盖库/目录/Excel、旧注册表字段兼容清理、离线重复、迁移、复核门禁/排除、references/legacy、derived 晋升、版本合并、项目收尾只读审计、Windows 深层路径复制与清理、受控元数据编辑与 `data_type`、组件 `local_dir` 读取与 Excel 列、库显示名重命名与跨设备名称同步；全部使用合成标识与夹具）；`tests/test_dsh_plugin.mjs` 为 Host 插件回归测试，覆盖具名导出、`webServer` 注入、9 条路由注册/卸载、默认鉴权策略、缓存命中不触发重扫、无变化轮询与修订变化，以及打开数据集 `files/`、组件 `local_dir` 和拒绝路径穿越
+- DSH 插件（`packages/dsh-plugin/`，v0.4.6，compat `^0.4.0-alpha.2`）：Host 通过本地 HTTP 路由桥接 `omicsds`，使用标准具名 `apply` + `inject: ['webServer']` 导出，由 DSH 注入 HTTP 载体后注册路由；Client 使用 DSH 原生主题变量与原生交互风格。DSH `0.4.0-alpha.2` 升级修复：移除会让新 Loader 忽略注入声明的默认对象导出，改用显式硬注入避免在服务就绪前读取 `webServer`，并增加运行时回归测试
   - 性能与状态：GET `/catalog` 直接返回磁盘缓存快照；页面可见时每 2.5 秒轮询 `/catalog/poll`，仅比较 catalog/registry 的 mtime+size 与各库 `.omics-library/library.yaml` 是否存在；库插拔、注册变化或外部 CLI 刷新后自动更新或在需要时触发一次重扫。显式 POST `/catalog/refresh` 或写入后运行 CLI 重扫并合并并发刷新；Client 使用模块级 catalog/修订与视图状态缓存，跨 DSH 槽位卸载恢复库范围、分类、搜索、筛选、排序、当前详情以及未保存的编辑草稿，请求不随切出取消；短暂确认改为不占布局、不拦截点击的右下角浮层
   - 顶部库范围：始终并列显示「所有库」和每个库标签（在线/离线、数量），点击切换范围；没有主次、默认库或角色
   - 数据集列表：独立列为数据集（标题、来源、紧凑论文引用）、数据类型、物种、可用内容、大小；跨库多库时增加所在库列；日常列表隐藏内部 ID（搜索仍可命中）；物种在列表、筛选与详情统一显示英文/拉丁学名；数据类型优先显式 `data_type`，否则由 Assay 概括，已知类型前缀仅在展示层与标题拆分；工具区两行布局：第一行「全部 / 公共数据 / 私有数据」分类与右侧搜索框，第二行左侧直接内联数据类型/物种下拉筛选、右侧排序，无结果数量、无筛选按钮；新类型保存后自动进入筛选项
@@ -37,6 +38,8 @@
   - 可复用资产不设独立全域页，仅在所属数据集详情内展示并可反查来源数据集
   - 新建/登记库弹窗：使用 `uiWorkspace.pickDirectory()` 原生文件夹选择器并回填路径，也支持手动填写；半透明模糊遮罩保留上下文；原生表单语义、Esc 关闭；没有角色或默认库选项；新建库在模态内展示名称/路径核对摘要，返回保留输入，确认后提交，不使用浏览器原生 confirm
 - 数据管理 Skill（`skills/omics-data-steward/SKILL.md`）：本地核查、复用检查、主题式数据集标题规范（不照搬论文标题、不堆 accession/统计/交付编号，细节留在长字段）、面向界面的短文案约定（`summary_short` / `purpose_short` 与长字段分层）、组件 `local_dir` 路径约定、物种统一英文/拉丁学名、CLI/Skill 变更后的目录刷新、迁移决策规则、`asset add`、`project audit` 项目收尾建议；同步安装到 Agent 技能目录
+
+- 本轮界面体验：在线库标签内右侧集成铅笔重命名图标，不新增顶部按钮；只修改注册表、库标记与生成说明中的显示名，不改文件夹/库 ID/路径/数据；POST `/library/rename` 转发 CLI 并返回刷新后的 catalog；目录刷新时从库标记同步名称。数据分类组增加可见底色与边框，选中态使用更深的浅灰/深灰底色和清晰边框；筛选/排序内联下拉改成带可见底色、描边和品牌色焦点态的完整控件；主滚动区使用稳定滚动条槽并限制横向溢出，详情内容页签切换不横向跳动
 
 ### 本机私有验收摘要
 

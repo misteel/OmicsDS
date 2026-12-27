@@ -418,6 +418,13 @@ window.__ModuleLoader__.load({
       }, h('circle', { cx: 11, cy: 11, r: 6.5 }), h('path', { d: 'm16 16 4.5 4.5' }));
     }
 
+    function PencilIcon() {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, h('path', { d: 'M4 20h4l10.5-10.5-4-4L4 16v4Z' }), h('path', { d: 'm13.5 6.5 4 4' }));
+    }
+
     function Fact({ label, children }) {
       return h('div', { className: 'od-fact' },
         h('dt', { className: 'od-fact-k' }, label),
@@ -979,7 +986,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function LibraryTabs({ libraries, datasets, scope, onChange }) {
+    function LibraryTabs({ libraries, datasets, scope, onChange, onRename }) {
       if (!libraries.length) return null;
       const countFor = (id) => (id === 'all' ? datasets.length : datasets.filter((d) => d.library_id === id).length);
       return h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
@@ -988,15 +995,26 @@ window.__ModuleLoader__.load({
           className: `od-libtab${scope === 'all' ? ' od-libtab-on' : ''}`,
           onClick: () => onChange('all'),
         }, h('span', { className: 'od-libtab-name' }, '所有库'), h('span', { className: 'od-tab-count' }, countFor('all'))),
-        libraries.map((l) => h('button', {
-          key: l.id, type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
-          className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
-          onClick: () => onChange(l.id),
+        libraries.map((l) => h('div', {
+          key: l.id, role: 'presentation',
+          className: `od-libtab-group${l.online ? ' od-libtab-group-editable' : ''}`,
         },
-          h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
-          h('span', { className: 'od-libtab-name' }, l.name),
-          h('span', { className: 'od-libtab-state' }, l.online ? '在线' : '离线'),
-          h('span', { className: 'od-tab-count' }, countFor(l.id)),
+          h('button', {
+            type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
+            className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
+            onClick: () => onChange(l.id),
+          },
+            h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
+            h('span', { className: 'od-libtab-name' }, l.name),
+            h('span', { className: 'od-libtab-state' }, l.online ? '在线' : '离线'),
+            h('span', { className: 'od-tab-count' }, countFor(l.id)),
+          ),
+          l.online ? h('button', {
+            type: 'button', className: 'od-libtab-edit',
+            title: '重命名库显示名称（不改文件夹、库 ID 或数据）',
+            'aria-label': `重命名库：${l.name}`,
+            onClick: (e) => { e.stopPropagation(); onRename(l.id); },
+          }, h(PencilIcon)) : null,
         )),
       );
     }
@@ -1011,6 +1029,8 @@ window.__ModuleLoader__.load({
       const [selectedKey, setSelectedKey] = React.useState(() => savedView?.selectedKey || null);
       const [dialog, setDialog] = React.useState(null);
       const [form, setForm] = React.useState({ path: '', name: '' });
+      const [renameId, setRenameId] = React.useState('');
+      const [renameName, setRenameName] = React.useState('');
       const [confirming, setConfirming] = React.useState(false);
       const [picking, setPicking] = React.useState(false);
       const [dialogError, setDialogError] = React.useState('');
@@ -1133,13 +1153,24 @@ window.__ModuleLoader__.load({
         const onlineText = onlineCount === libraries.length ? `${libraries.length} 个库在线` : `${onlineCount}/${libraries.length} 个库在线`;
         hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
       } else hud = '尚未登记本地库';
-
       const openDialog = (mode) => {
         setDialogError('');
         setConfirming(false);
         setPicking(false);
         setForm({ path: '', name: '' });
         setDialog(mode);
+      };
+
+      const openRenameDialog = (libraryId) => {
+        const target = libraries.find((l) => l.id === libraryId) || null;
+        if (!target) { setToast('找不到该库，请刷新后重试'); return; }
+        if (!target.online) { setToast('库离线，无法修改显示名称'); return; }
+        setRenameId(target.id);
+        setRenameName(target.name || target.id || '');
+        setDialogError('');
+        setConfirming(false);
+        setPicking(false);
+        setDialog('rename');
       };
 
       const chooseFolder = async () => {
@@ -1169,6 +1200,29 @@ window.__ModuleLoader__.load({
       const submitLibrary = async (ev) => {
         ev.preventDefault();
         if (busy || picking || !dialog) return;
+        if (dialog === 'rename') {
+          const targetId = renameId.trim();
+          const newName = renameName.trim();
+          if (!targetId) { setDialogError('找不到要重命名的库，请关闭后重试'); return; }
+          if (!newName) { setDialogError('请填写库显示名称'); return; }
+          setBusy(true);
+          setDialogError('');
+          try {
+            const result = await api('/library/rename', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ library_id: targetId, name: newName }),
+            });
+            rememberCatalog(result);
+            setDialog(null);
+            setToast('库显示名称已更新');
+          } catch (err) {
+            setDialogError(err.message || String(err));
+          } finally {
+            setBusy(false);
+          }
+          return;
+        }
         const path = form.path.trim();
         const name = form.name.trim();
         if (!path) { setDialogError('请填写库根目录'); return; }
@@ -1286,6 +1340,7 @@ window.__ModuleLoader__.load({
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
+      const renameSubject = libraries.find((l) => l.id === renameId) || null;
       const dialogs = dialog ? h('div', {
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget && !busy) setDialog(null); },
@@ -1293,10 +1348,23 @@ window.__ModuleLoader__.load({
         className: 'od-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
         },
         h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : '登记已有库')),
+          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : (dialog === 'rename' ? '重命名库' : '登记已有库'))),
           h('button', { type: 'button', className: 'od-closebtn', onClick: () => setDialog(null), disabled: busy, 'aria-label': '关闭' }, '×'),
         ),
-        confirmingCreate
+        dialog === 'rename'
+          ? h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '只修改库在界面中显示的名称；不会重命名磁盘文件夹、移动数据或改变库 ID 与数据集路径。名称写入库内标记，登记到其他设备时沿用。'),
+              h('div', { className: 'od-field' },
+                h('label', { htmlFor: 'od-rename-name' }, '库显示名称'),
+                h('input', {
+                  id: 'od-rename-name', className: 'od-input od-full', value: renameName, disabled: busy, autoFocus: true,
+                  placeholder: '例如 实验组学库', maxLength: 120,
+                  onChange: (e) => setRenameName(e.target.value),
+                }),
+                h('span', { className: 'od-hint' }, renameSubject ? `库 ID：${renameSubject.id}；磁盘路径保持不变。` : '库信息已变化，请关闭后重试。'),
+              ),
+            )
+          : confirmingCreate
           ? h(React.Fragment, null,
               h('p', { className: 'od-modal-desc' }, '请核对空库的位置和名称。创建后只初始化目录结构和索引，不复制数据。'),
               h('div', { className: 'od-confirm' },
@@ -1341,7 +1409,7 @@ window.__ModuleLoader__.load({
           }, confirmingCreate ? '返回修改' : '取消'),
           h('button', {
             type: 'submit', className: 'od-btn od-btn-primary', disabled: busy || picking, autoFocus: confirmingCreate,
-          }, busy ? '处理中…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库'))),
+          }, busy ? (dialog === 'rename' ? '保存中…' : '处理中…') : (confirmingCreate ? '确认创建' : (dialog === 'rename' ? '保存名称' : (dialog === 'create' ? '创建空库' : '登记库')))),
         ),
       )) : null;
 
@@ -1349,7 +1417,7 @@ window.__ModuleLoader__.load({
         head,
         h('div', { className: 'od-main' },
           h('div', { className: 'od-page' },
-            h(LibraryTabs, { libraries, datasets, scope: libraryScope, onChange: changeScope }),
+            h(LibraryTabs, { libraries, datasets, scope: libraryScope, onChange: changeScope, onRename: openRenameDialog }),
             state.error && datasets.length ? h('div', { className: 'od-notice od-notice-warn' }, `刷新目录失败：${state.error}。当前显示本地缓存。`) : null,
             offline.length ? h('div', { className: 'od-notice od-notice-warn' }, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
             dupCount ? h('div', { className: 'od-notice od-notice-warn' }, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null,
@@ -1393,7 +1461,7 @@ window.__ModuleLoader__.load({
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .od-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.od-main { flex: 1; min-height: 0; overflow: auto; padding: 6px 28px 52px; }
+.od-main { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; padding: 6px 28px 52px; }
 .od-page { max-width: 1180px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .od-view { display: flex; flex-direction: column; gap: 12px; }
 .od-loading { margin: 90px auto; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px; }
@@ -1406,7 +1474,7 @@ window.__ModuleLoader__.load({
 .od-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: transparent; color: var(--dsw-alias-label-primary); }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -1419,18 +1487,25 @@ window.__ModuleLoader__.load({
 .od-tab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom: 2px solid var(--dsw-alias-brand-primary); }
 .od-tab-count { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border-radius: 999px; padding: 0 6px; line-height: 17px; }
 .od-libtabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-bottom: 2px; }
+.od-libtab-group { position: relative; display: inline-flex; align-items: center; margin-bottom: -1px; }
 .od-libtab { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 7px 11px 8px; cursor: pointer; }
-.od-libtab:first-child { padding-left: 1px; }
+.od-libtabs > .od-libtab:first-child { padding-left: 1px; }
+.od-libtab-group .od-libtab { margin-bottom: 0; }
+.od-libtab-group-editable .od-libtab { padding-right: 32px; }
+.od-libtab-edit { position: absolute; right: 5px; top: 50%; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-50%); }
+.od-libtab-group:hover .od-libtab-edit, .od-libtab-group:focus-within .od-libtab-edit, .od-libtab-group .od-libtab-on + .od-libtab-edit { opacity: 1; pointer-events: auto; }
+.od-libtab-group .od-libtab-on + .od-libtab-edit { color: var(--dsw-alias-label-primary); }
+.od-libtab-edit:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .od-libtab:hover { color: var(--dsw-alias-label-primary); }
 .od-libtab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom-color: var(--dsw-alias-brand-primary); }
 .od-libtab-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .od-libtab-state { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
 .od-libtab-offline .od-libtab-state { color: var(--dsw-alias-state-warn-primary); }
 .od-toolbar-main { display: flex; align-items: center; gap: 16px; }
-.od-categories { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex: none; }
-.od-category { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 5px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-.od-category:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }
-.od-category-on { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); font-weight: 500; }
+.od-categories { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; flex: none; padding: 2px; border-radius: 9px; }
+.od-category { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.od-category:hover { color: var(--dsw-alias-label-primary); }
+.od-category-on, .od-category-on:hover { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .od-category-count { font-size: 11px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
 .od-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; white-space: nowrap; }
 .od-chip:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
@@ -1447,13 +1522,15 @@ window.__ModuleLoader__.load({
 .od-search { width: 100%; padding-left: 34px; background: var(--dsw-alias-bg-layer-1); }
 .od-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .75; }
 .od-select { padding-right: 4px; cursor: pointer; }
-.od-select-plain { height: 28px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-primary); padding-left: 2px; font-size: 12.5px; }
-.od-select-plain:hover { background: var(--dsw-alias-bg-layer-2); }
+.od-select-plain { height: 30px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-primary); padding-left: 2px; font-size: 12.5px; }
+.od-select-plain:hover { background: transparent; }
 .od-full { width: 100%; }
-.od-sort { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; white-space: nowrap; }
+.od-inlinefilter, .od-sort { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 2px 0 10px; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.od-inlinefilter .od-select-plain, .od-sort .od-select-plain { height: 30px; border-color: transparent; background: transparent; padding: 0 4px 0 2px; }
+.od-inlinefilter .od-select-plain:hover, .od-sort .od-select-plain:hover { background: transparent; }
+.od-inlinefilter .od-select-plain:focus-visible, .od-sort .od-select-plain:focus-visible { outline: none; }
 .od-resultbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; padding: 0 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .od-inlinefilters { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
-.od-inlinefilter { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; white-space: nowrap; }
 .od-inlinefilter .od-select-plain { max-width: 190px; }
 .od-list { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .od-table .od-listhead, .od-table .od-row { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(124px, .82fr) minmax(84px, .5fr) minmax(172px, .95fr) 82px; align-items: center; column-gap: 18px; }
@@ -1650,6 +1727,21 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-edit-full { grid-column: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } }
+/* Toolbar surfaces: this DSH build maps light-theme layer tokens to white and
+   omits its newer muted/selected tokens, so the light palette is derived from
+   the same DSH neutrals and the dark palette from white-alpha overlays. */
+.od-root .od-categories { border: 1px solid #d9dde2 !important; background: #f5f6f7 !important; }
+.od-root .od-category:hover { background: #ebeef2 !important; border-color: #c9cdd2 !important; }
+.od-root .od-category-on, .od-root .od-category-on:hover { background: #e6eaf0 !important; border-color: #7d848c !important; }
+.od-root .od-inlinefilter, .od-root .od-sort { border: 1px solid #c9cdd2 !important; background: #f5f6f7 !important; }
+.od-root .od-inlinefilter:hover, .od-root .od-sort:hover { border-color: #979da6 !important; background: #ebeef2 !important; }
+.od-root .od-inlinefilter:focus-within, .od-root .od-sort:focus-within { border-color: var(--dsw-alias-brand-primary) !important; }
+body[data-ds-dark-theme] .od-root .od-categories { border-color: rgba(255, 255, 255, .16) !important; background: rgba(255, 255, 255, .05) !important; }
+body[data-ds-dark-theme] .od-root .od-category:hover { background: rgba(255, 255, 255, .08) !important; border-color: rgba(255, 255, 255, .22) !important; }
+body[data-ds-dark-theme] .od-root .od-category-on, body[data-ds-dark-theme] .od-root .od-category-on:hover { background: rgba(255, 255, 255, .14) !important; border-color: rgba(255, 255, 255, .55) !important; }
+body[data-ds-dark-theme] .od-root .od-inlinefilter, body[data-ds-dark-theme] .od-root .od-sort { border-color: rgba(255, 255, 255, .22) !important; background: rgba(255, 255, 255, .06) !important; }
+body[data-ds-dark-theme] .od-root .od-inlinefilter:hover, body[data-ds-dark-theme] .od-root .od-sort:hover { border-color: rgba(255, 255, 255, .38) !important; background: rgba(255, 255, 255, .10) !important; }
+body[data-ds-dark-theme] .od-root .od-inlinefilter:focus-within, body[data-ds-dark-theme] .od-root .od-sort:focus-within { border-color: var(--dsw-alias-brand-primary) !important; }
 `;
 
     return {
@@ -1668,11 +1760,23 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           name: 'main', key: 'omicsds',
         }, MainPanel)));
         ctx.effect(() => {
+          // Keep exactly one stylesheet across hot reloads and re-compositions.
+          for (const stale of document.querySelectorAll('style[data-omicsds-plugin="styles"]')) {
+            try { stale.remove(); } catch { /* ignore */ }
+          }
           const el = document.createElement('style');
           el.setAttribute('data-omicsds-plugin', 'styles');
           el.textContent = CSS;
           document.head.appendChild(el);
-          return () => { try { el.remove(); } catch { /* ignore */ } };
+          const sweep = () => {
+            for (const tag of document.querySelectorAll('style[data-omicsds-plugin="styles"]')) {
+              if (tag !== el) { try { tag.remove(); } catch { /* ignore */ } }
+            }
+          };
+          sweep();
+          queueMicrotask(sweep);
+          const sweepTimer = setTimeout(sweep, 400);
+          return () => { clearTimeout(sweepTimer); try { el.remove(); } catch { /* ignore */ } };
         });
       },
     };

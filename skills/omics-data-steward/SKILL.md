@@ -25,6 +25,7 @@ description: "本地组学数据管理秘书。当你在组学项目中提到数
 omicsds library status
 omicsds library create --path <新空文件夹> --name "<库显示名>"
 omicsds library register --path <已有库根目录>
+omicsds library rename --id <库 ID> --name "<新的库显示名>"
 omicsds search "关键词" --json
 omicsds show <dataset_id> --json
 omicsds edit <dataset_id> --library <库路径> [--title <名称>] [--data-type <显示类型>] [--assay <实验方法>] [--species <物种>] [--tags <逗号分隔>] [--summary-short <短简介>] [--summary <完整说明>] --json
@@ -39,6 +40,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 不要假装存在尚未实现的命令或操作。当前没有全自动项目收尾/清理执行；`project audit` 只读列候选，`asset add` 是确认后的晋升动作，删除/移动仍需用户确认。
 
 所有库都是平等的数据位置：没有主库、其他库、默认库或主从关系。不要使用已移除的 `--role`、`--set-default` 或 `library default`；不给库编造角色。`search` / `show` 默认覆盖全部已登记库，需要限定时使用明确的 `--library` 或路径。插件顶部并列显示所有库及在线/离线状态，由用户在「所有库」和某个库之间切换范围；数据集顶层只按「全部 / 公共数据 / 私有数据」分类，筛选只有数据类型与物种，不把内部就绪度或技术标签当作大类；可复用资产属于对应数据集，在数据集详情内展示，不是独立的顶层资产库。
+
+需要改库名称时使用 `omicsds library rename --id <库 ID> --name "<新名称>"`（或插件库标签上的铅笔重命名图标）。这只修改显示名称并写入库内 `.omics-library/library.yaml`，同时同步本机注册表和生成说明；不改磁盘文件夹、库 ID 或数据集路径。名称随库标记跨设备沿用。不要用文件管理器改文件夹名来代替重命名。
 
 数据集展示/检索信息可由用户在插件详情页直接编辑，也可在用户明确要求时用 `omicsds edit` 保存。允许修改的字段仅为 `title`（必填）、`data_type`（必填，可选已有大类或新输入）、`assay`、`species`、`tags`、`summary_short`、`summary`；其余字段（ID、来源、Accession、论文引文、文件、本地状态、组件、资产）只读，保持由登记/迁移/校验维护。Agent 代改前先展示将修改的字段与前后值并取得确认；保存后 catalog、列表、详情与筛选项会刷新。不要将用户编辑结果覆盖回 Agent 的旧草稿。
 
