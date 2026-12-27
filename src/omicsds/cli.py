@@ -11,7 +11,15 @@ from typing import Any
 
 from . import __version__
 from .assets import add_derived_asset
-from .catalog import refresh_catalog, resolve_dataset, search_datasets
+from .catalog import (
+    rebuild_indexes_from_cache,
+    refresh_catalog,
+    resolve_dataset,
+    search_datasets,
+    sync_cached_dataset_edit,
+    sync_cached_library_entry,
+    sync_cached_library_name,
+)
 from .edit import DatasetEditError, update_dataset_metadata
 from .library import LibraryError, create_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
@@ -33,7 +41,8 @@ def _cmd_library(args: argparse.Namespace) -> int:
     home = args.home
     if sub == "create":
         result = create_library(args.path, args.name, library_id=args.id, home=home)
-        cat = refresh_catalog(home, update_registry=False)
+        # An empty library already has its INDEX.xlsx; only patch the cache.
+        cat = sync_cached_library_entry(result["library"], home=home)
         if args.json:
             _print_json(result)
         else:
@@ -46,7 +55,12 @@ def _cmd_library(args: argparse.Namespace) -> int:
         return 0
     if sub == "register":
         result = register_library(args.path, home=home)
-        cat = refresh_catalog(home, update_registry=False)
+        if getattr(args, "defer_refresh", False):
+            # Plugin returns immediately and runs the initial dataset scan in
+            # the background; the cache entry makes the library visible now.
+            cat = sync_cached_library_entry(result["library"], home=home)
+        else:
+            cat = refresh_catalog(home, update_registry=False)
         if args.json:
             _print_json(result)
         else:
@@ -57,7 +71,9 @@ def _cmd_library(args: argparse.Namespace) -> int:
         return 0
     if sub == "rename":
         result = rename_library(args.id, args.name, home=home)
-        cat = refresh_catalog(home)
+        # Interactive rename must stay fast: only patch display names in the
+        # cached catalog instead of scanning every dataset / rebuilding INDEX.
+        cat = sync_cached_library_name(result["library"]["id"], result["library"]["name"], home=home)
         if args.json:
             _print_json(result)
         else:
@@ -68,7 +84,8 @@ def _cmd_library(args: argparse.Namespace) -> int:
                 print(f"库显示名称未变化：{lib['name']}")
             print(f"  库 ID：{lib['id']}")
             print(f"  路径（未改动）：{lib['path']}")
-        _warn(cat.get("warnings", []))
+        if cat is not None:
+            _warn(cat.get("warnings", []))
         return 0
     if sub == "list" or sub == "status":
         cat = refresh_catalog(home, write_indexes=False, update_registry=False)
@@ -204,19 +221,26 @@ def _cmd_edit(args: argparse.Namespace) -> int:
     if not changes:
         raise DatasetEditError("没有提供要修改的字段")
     result = update_dataset_metadata(args.library, args.dataset, changes)
-    cat = refresh_catalog(args.home)
+    if getattr(args, "defer_index", False):
+        cat = sync_cached_dataset_edit(args.library, args.dataset, result["dataset"], home=args.home)
+    else:
+        cat = refresh_catalog(args.home)
     if args.json:
         _print_json(result)
     else:
         print(f"已更新数据集：{result['dataset_id']}")
         print(f"  更新字段：{', '.join(result['updated_fields'])}")
         print(f"  更新时间：{result['updated_at']}")
-    _warn(cat.get("warnings", []))
+    if cat is not None:
+        _warn(cat.get("warnings", []))
     return 0
 
 
 def _cmd_refresh(args: argparse.Namespace) -> int:
-    cat = refresh_catalog(args.home, write_indexes=True)
+    if getattr(args, "index_only", False):
+        cat = rebuild_indexes_from_cache(args.home, library_id=getattr(args, "library_id", None))
+    else:
+        cat = refresh_catalog(args.home, write_indexes=True)
     if args.json:
         _print_json({"generated_at": cat.get("generated_at"), "libraries": cat.get("libraries", []), "datasets": len(cat.get("datasets", [])), "assets": len(cat.get("assets", [])), "warnings": cat.get("warnings", [])})
     else:
@@ -369,6 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=_cmd_library)
     r = libsub.add_parser("register", help="登记一个已存在的库（不修改库内容）")
     r.add_argument("--path", required=True)
+    r.add_argument("--defer-refresh", dest="defer_refresh", action="store_true", help="仅登记并更新本地缓存，首次扫描留给后台刷新")
     r.add_argument("--json", action="store_true")
     r.set_defaults(func=_cmd_library)
     rn = libsub.add_parser("rename", help="只修改库的显示名称（不改文件夹、库 ID 或数据）")
@@ -407,10 +432,13 @@ def build_parser() -> argparse.ArgumentParser:
     ed.add_argument("--tags", default=None, help="逗号分隔标签；传空字符串清空")
     ed.add_argument("--summary-short", default=None, help="简短简介；传空字符串清空并回落自动提炼")
     ed.add_argument("--summary", default=None, help="完整说明；传空字符串清空")
+    ed.add_argument("--defer-index", dest="defer_index", action="store_true", help="只更新 dataset.yaml 与本地缓存，不等待全库扫描和索引重建")
     ed.add_argument("--json", action="store_true")
     ed.set_defaults(func=_cmd_edit)
 
     rf = sub.add_parser("refresh", help="刷新本地目录缓存并重新生成在线库的 INDEX.xlsx")
+    rf.add_argument("--index-only", dest="index_only", action="store_true", help="不扫描数据，只用现有目录缓存重建 INDEX.xlsx")
+    rf.add_argument("--library-id", dest="library_id", default=None, help="仅重建指定库的 INDEX.xlsx（配合 --index-only）")
     rf.add_argument("--json", action="store_true")
     rf.set_defaults(func=_cmd_refresh)
 

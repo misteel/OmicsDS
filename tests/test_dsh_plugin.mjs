@@ -192,3 +192,68 @@ try {
   fs.rmSync(tempHome, { recursive: true, force: true });
 }
 console.log('omicsds DSH host cache smoke ok');
+
+// Lightweight HTTP requests must never wait for a background CLI scan.
+const jobHome = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-host-jobs-'));
+try {
+  const jobLibrary = path.join(jobHome, 'library');
+  fs.mkdirSync(path.join(jobLibrary, '.omics-library'), { recursive: true });
+  fs.writeFileSync(path.join(jobLibrary, '.omics-library', 'library.yaml'), 'id: LIB-JOB\nname: Job library\n', 'utf8');
+  fs.writeFileSync(path.join(jobHome, 'catalog.json'), JSON.stringify({
+    schema: 'omics-catalog/v1',
+    libraries: [{ id: 'LIB-JOB', name: 'Job library', path: jobLibrary, online: true }],
+    datasets: [], assets: [], duplicates: [], warnings: [],
+  }), 'utf8');
+  const fakeCli = path.join(jobHome, process.platform === 'win32' ? 'fake-cli.exe' : 'fake-cli');
+  fs.writeFileSync(fakeCli, 'not a real executable', 'utf8');
+  const jobRoutes = [];
+  let jobCleanup;
+  plugin.apply({
+    webServer: { register(route) { jobRoutes.push(route); return () => {}; } },
+    effect(effect) { jobCleanup = effect(); return jobCleanup; },
+  }, { home: jobHome, cli: fakeCli });
+  const refreshRoute = jobRoutes.find((route) => route.path === '/omicsds/api/catalog/refresh');
+  const startedAt = Date.now();
+  const accepted = await invokeJson(refreshRoute, 'POST', {});
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.payload.accepted, true);
+  assert.equal(accepted.payload.background.kind, 'refresh');
+  assert.equal(accepted.payload.background.status, 'running');
+  assert.ok(elapsedMs < 1000, `manual refresh should return immediately, took ${elapsedMs}ms`);
+  const pollRoute = jobRoutes.find((route) => route.path === '/omicsds/api/catalog/poll');
+  let lastPoll = null;
+  for (let i = 0; i < 60; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    lastPoll = await invokeJson(pollRoute, 'GET');
+    if (lastPoll.payload.background?.status === 'failed') break;
+  }
+  assert.equal(lastPoll.payload.background.status, 'failed');
+  assert.ok(lastPoll.payload.background.error, 'background failure detail is exposed');
+  assert.equal(lastPoll.payload.changed, false);
+
+  // Lightweight writes are accepted immediately and executed in the queue.
+  const updateRoute = jobRoutes.find((route) => route.path === '/omicsds/api/dataset/update');
+  const writeStartedAt = Date.now();
+  const acceptedEdit = await invokeJson(updateRoute, 'POST', {
+    library_id: 'LIB-JOB', dataset_id: 'SYN-JOB-EDIT',
+    changes: { title: 'Optimistic title', data_type: 'bulk RNA-seq' },
+  });
+  const writeElapsedMs = Date.now() - writeStartedAt;
+  assert.equal(acceptedEdit.status, 200);
+  assert.equal(acceptedEdit.payload.accepted, true);
+  assert.equal(acceptedEdit.payload.background.kind, 'edit');
+  assert.equal(acceptedEdit.payload.background.status, 'running');
+  assert.ok(writeElapsedMs < 1000, `write request should return immediately, took ${writeElapsedMs}ms`);
+  let editPoll = null;
+  for (let i = 0; i < 60; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    editPoll = await invokeJson(pollRoute, 'GET');
+    if (editPoll.payload.background?.id === acceptedEdit.payload.background.id && editPoll.payload.background.status === 'failed') break;
+  }
+  assert.equal(editPoll.payload.background.status, 'failed');
+  if (typeof jobCleanup === 'function') jobCleanup();
+} finally {
+  fs.rmSync(jobHome, { recursive: true, force: true });
+}
+console.log('omicsds DSH host background job smoke ok');

@@ -13,7 +13,7 @@ from typing import Any
 from .excel import build_index_rows, write_index_xlsx
 from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
-from .util import load_yaml, now_iso, read_json, write_json
+from .util import load_yaml, now_iso, read_json, resolve_path, write_json
 
 
 class CatalogError(Exception):
@@ -380,9 +380,13 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
         "duplicates": _duplicate_groups(datasets),
         "warnings": warnings,
     }
-    write_json(cache_path, catalog)
+    # Save the registry first so catalog.json is always the newest stamp.
+    # Host polling compares registry mtime to cache mtime to detect external
+    # registrations; writing the cache first would make a completed refresh
+    # look stale immediately and trigger an endless background rescan loop.
     if changed_registry:
         save_registry(registry, home)
+    write_json(cache_path, catalog)
 
     if write_indexes:
         for lib in libraries:
@@ -402,6 +406,185 @@ def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes
 def load_catalog(home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     data = read_json(catalog_cache_path(home), default=None)
     return data if isinstance(data, dict) else {"schema": "omics-catalog/v1", "libraries": [], "datasets": [], "assets": [], "duplicates": [], "warnings": []}
+
+
+def _rename_catalog_library_refs(catalog: dict[str, Any], library_id: str, new_name: str) -> bool:
+    """Update every display-name reference to one library inside a catalog snapshot."""
+    changed = False
+
+    def apply_library_name(record: Any) -> None:
+        nonlocal changed
+        if isinstance(record, dict) and record.get("library_id") == library_id and record.get("library_name") != new_name:
+            record["library_name"] = new_name
+            changed = True
+
+    libraries = catalog.get("libraries")
+    if isinstance(libraries, list):
+        for lib in libraries:
+            if isinstance(lib, dict) and lib.get("id") == library_id and lib.get("name") != new_name:
+                lib["name"] = new_name
+                changed = True
+    for key in ("datasets", "assets"):
+        records = catalog.get(key)
+        if isinstance(records, list):
+            for record in records:
+                apply_library_name(record)
+                if key == "datasets" and isinstance(record, dict) and isinstance(record.get("derived_assets"), list):
+                    for asset in record["derived_assets"]:
+                        apply_library_name(asset)
+    duplicates = catalog.get("duplicates")
+    if isinstance(duplicates, list):
+        for group in duplicates:
+            members = group.get("libraries") if isinstance(group, dict) else None
+            if isinstance(members, list):
+                for member in members:
+                    if isinstance(member, dict) and member.get("id") == library_id and member.get("name") != new_name:
+                        member["name"] = new_name
+                        changed = True
+    return changed
+
+
+def sync_cached_library_name(library_id: str, name: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
+    """Update a library display name in the cached catalog without scanning any library.
+
+    Used after ``rename_library`` so an interactive rename only writes the small
+    registry/marker/README files and this JSON cache. Dataset files and
+    INDEX.xlsx are not touched; the next full refresh reconciles everything.
+    """
+    ident = str(library_id or "").strip()
+    new_name = str(name or "").strip()
+    if not ident or not new_name:
+        raise CatalogError("library id and name must not be empty")
+    cache_path = catalog_cache_path(home)
+    catalog = read_json(cache_path, default=None)
+    if not isinstance(catalog, dict):
+        return None
+    if _rename_catalog_library_refs(catalog, ident, new_name):
+        write_json(cache_path, catalog)
+    return catalog
+
+
+def sync_cached_library_entry(record: dict[str, Any], *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Insert/update one library in the cached catalog without scanning its data.
+
+    Used by fast library create/register paths. Existing cached datasets for the
+    same library ID are preserved and re-labelled; a missing cache gets a valid
+    skeleton so the plugin can render immediately.
+    """
+    ident = str((record or {}).get("id") or "").strip()
+    if not ident:
+        raise CatalogError("library id must not be empty")
+    name = str(record.get("name") or ident)
+    cache_path = catalog_cache_path(home)
+    catalog = read_json(cache_path, default=None)
+    if not isinstance(catalog, dict):
+        catalog = {
+            "schema": "omics-catalog/v1",
+            "generated_at": now_iso(),
+            "home": str(cache_path.parent),
+            "libraries": [],
+            "datasets": [],
+            "assets": [],
+            "duplicates": [],
+            "warnings": [],
+        }
+    libraries = catalog.get("libraries")
+    if not isinstance(libraries, list):
+        libraries = []
+        catalog["libraries"] = libraries
+    entry = {
+        "id": ident,
+        "name": name,
+        "path": str(record.get("path", "")),
+        "online": True,
+        "error": None,
+        "last_seen": record.get("last_seen"),
+        "cached": False,
+    }
+    existing = next((lib for lib in libraries if isinstance(lib, dict) and lib.get("id") == ident), None)
+    if existing is not None:
+        existing.update(entry)
+    else:
+        libraries.append(entry)
+    _rename_catalog_library_refs(catalog, ident, name)
+    write_json(cache_path, catalog)
+    return catalog
+
+
+def sync_cached_dataset_edit(
+    library_root: str | os.PathLike[str],
+    dataset_id: str,
+    updated_doc: dict[str, Any],
+    *,
+    home: str | os.PathLike[str] | None = None,
+) -> dict[str, Any] | None:
+    """Patch one edited dataset's display fields in the cached catalog without rescanning.
+
+    Only whitelisted metadata can change in ``update_dataset_metadata``; fields
+    derived from components, study citation or assets stay untouched.
+    """
+    cache_path = catalog_cache_path(home)
+    catalog = read_json(cache_path, default=None)
+    if not isinstance(catalog, dict):
+        return None
+    root = resolve_path(library_root)
+    libraries = catalog.get("libraries") if isinstance(catalog.get("libraries"), list) else []
+    library_ids = {
+        str(lib.get("id"))
+        for lib in libraries
+        if isinstance(lib, dict) and lib.get("path") and resolve_path(lib.get("path", "")) == root
+    }
+    datasets = catalog.get("datasets")
+    if not isinstance(datasets, list):
+        return None
+    ident = str(dataset_id or "").strip()
+    candidates = [
+        ds for ds in datasets
+        if isinstance(ds, dict) and str(ds.get("dataset_id") or "") == ident
+        and (not library_ids or str(ds.get("library_id") or "") in library_ids)
+    ]
+    if len(candidates) != 1:
+        return None
+    doc = updated_doc if isinstance(updated_doc, dict) else {}
+    rec = candidates[0]
+    rec["title"] = str(doc.get("title") or ident)
+    rec["summary"] = _str_or_blank(doc.get("summary"))
+    rec["summary_short"] = _str_or_blank(doc.get("summary_short"))
+    rec["data_type"] = _str_or_blank(doc.get("data_type"))
+    rec["assay"] = _str_or_blank(doc.get("assay"))
+    rec["species"] = _str_or_blank(doc.get("species"))
+    rec["tags"] = [str(t) for t in _as_list(doc.get("tags"))]
+    rec["updated_at"] = _str_or_blank(doc.get("updated_at"))
+    catalog["duplicates"] = _duplicate_groups(datasets)
+    write_json(cache_path, catalog)
+    return catalog
+
+
+def rebuild_indexes_from_cache(
+    home: str | os.PathLike[str] | None = None,
+    *,
+    library_id: str | None = None,
+) -> dict[str, Any]:
+    """Regenerate INDEX.xlsx for cached online libraries without scanning datasets."""
+    catalog = load_catalog(home)
+    warnings = list(catalog.get("warnings") or [])
+    datasets = catalog.get("datasets") if isinstance(catalog.get("datasets"), list) else []
+    assets = catalog.get("assets") if isinstance(catalog.get("assets"), list) else []
+    libraries = catalog.get("libraries") if isinstance(catalog.get("libraries"), list) else []
+    for lib in libraries:
+        if not isinstance(lib, dict) or not lib.get("online"):
+            continue
+        if library_id and lib.get("id") != library_id:
+            continue
+        ds_for_lib = [d for d in datasets if isinstance(d, dict) and d.get("library_id") == lib.get("id") and d.get("library_online")]
+        assets_for_lib = [a for a in assets if isinstance(a, dict) and a.get("library_id") == lib.get("id") and a.get("library_online")]
+        ds_rows, comp_rows, asset_rows = build_index_rows(ds_for_lib, assets_for_lib)
+        try:
+            write_index_xlsx(Path(lib.get("path", "")) / "INDEX.xlsx", ds_rows, comp_rows, asset_rows)
+        except Exception as exc:
+            warnings.append(f"cannot update INDEX.xlsx for library '{lib.get('name')}': {exc}")
+    catalog["warnings"] = warnings
+    return catalog
 
 
 def search_datasets(catalog: dict[str, Any], query: str = "", *, library: str | None = None, origin: str | None = None, assay: str | None = None, state: str | None = None, include_offline: bool = True) -> list[dict]:

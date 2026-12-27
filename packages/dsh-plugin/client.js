@@ -425,6 +425,29 @@ window.__ModuleLoader__.load({
       }, h('path', { d: 'M4 20h4l10.5-10.5-4-4L4 16v4Z' }), h('path', { d: 'm13.5 6.5 4 4' }));
     }
 
+    function CheckIcon() {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, h('path', { d: 'm5 12 4.5 4.5L19 7' }));
+    }
+
+    function CrossIcon() {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round',
+      }, h('path', { d: 'M6 6l12 12' }), h('path', { d: 'M18 6 6 18' }));
+    }
+
+    function SpinnerIcon() {
+      return h('svg', {
+        className: 'od-spinner', viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': true, fill: 'none',
+      },
+        h('circle', { cx: 12, cy: 12, r: 9, stroke: 'currentColor', strokeOpacity: 0.22, strokeWidth: 2.5 }),
+        h('path', { d: 'M21 12a9 9 0 0 0-9-9', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round' }),
+      );
+    }
+
     function Fact({ label, children }) {
       return h('div', { className: 'od-fact' },
         h('dt', { className: 'od-fact-k' }, label),
@@ -842,7 +865,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function DatasetList({ datasets, libraries, scope, setScope, query, setQuery, filters, setFilters, category, setCategory, sort, setSort, onOpen }) {
+    function DatasetList({ datasets, libraries, scope, setScope, query, setQuery, filters, setFilters, category, setCategory, sort, setSort, onOpen, scanning }) {
       const tokens = tokensOf(query);
       const hasAdvancedFilters = !!(filters.dataType || filters.species);
       const currentLibrary = scope === 'all' ? null : (libraries.find((l) => l.id === scope) || null);
@@ -937,8 +960,8 @@ window.__ModuleLoader__.load({
           ),
         ),
         !rows.length ? h('div', { className: 'od-empty' },
-          h('div', { className: 'od-empty-title' }, scoped.length ? '没有匹配的数据集' : (currentLibrary ? '这个库还没有数据集' : '库里还没有数据集')),
-          h('div', { className: 'od-muted' }, scoped.length ? '试试更换关键词，或清除当前筛选条件。' : '使用 Agent 和 omicsds CLI 登记或迁移后，刷新即可看到。'),
+          h('div', { className: 'od-empty-title' }, scoped.length ? '没有匹配的数据集' : (scanning ? '正在后台扫描这个库…' : (currentLibrary ? '这个库还没有数据集' : '库里还没有数据集'))),
+          h('div', { className: 'od-muted' }, scoped.length ? '试试更换关键词，或清除当前筛选条件。' : (scanning ? '扫描完成后会自动显示数据集，期间可以继续操作。' : '使用 Agent 和 omicsds CLI 登记或迁移后，刷新即可看到。')),
           anyFilter ? h('button', { type: 'button', className: 'od-btn', onClick: clearAll }, '清除搜索与筛选') : (scope !== 'all' ? h('button', { type: 'button', className: 'od-btn', onClick: () => setScope('all') }, '查看所有库') : null),
         ) : h('div', { className: `od-list od-table${showLibrary ? ' od-table-with-lib' : ''}` },
           h('div', { className: 'od-listhead' },
@@ -986,7 +1009,53 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function LibraryTabs({ libraries, datasets, scope, onChange, onRename }) {
+    function withLibraryName(catalog, libraryId, name) {
+      if (!catalog) return catalog;
+      const fixAsset = (asset) => (asset && asset.library_id === libraryId ? { ...asset, library_name: name } : asset);
+      const fixRecord = (record) => {
+        if (!record || record.library_id !== libraryId) return record;
+        const next = { ...record, library_name: name };
+        if (Array.isArray(record.derived_assets)) next.derived_assets = record.derived_assets.map(fixAsset);
+        return next;
+      };
+      return {
+        ...catalog,
+        libraries: (catalog.libraries || []).map((lib) => (lib.id === libraryId ? { ...lib, name } : lib)),
+        datasets: (catalog.datasets || []).map(fixRecord),
+        assets: (catalog.assets || []).map(fixAsset),
+        duplicates: (catalog.duplicates || []).map((group) => ({
+          ...group,
+          libraries: (group.libraries || []).map((member) => (member.id === libraryId ? { ...member, name } : member)),
+        })),
+      };
+    }
+
+    function withDatasetEdit(catalog, libraryId, datasetId, changes, updatedAt) {
+      if (!catalog) return catalog;
+      return {
+        ...catalog,
+        datasets: (catalog.datasets || []).map((dataset) => {
+          if (dataset.library_id !== libraryId || dataset.dataset_id !== datasetId) return dataset;
+          const next = { ...dataset };
+          for (const key of ['title', 'data_type', 'assay', 'species', 'summary_short', 'summary']) next[key] = changes[key] ?? '';
+          next.tags = Array.isArray(changes.tags) ? [...changes.tags] : [];
+          next.updated_at = updatedAt;
+          return next;
+        }),
+      };
+    }
+
+    function backgroundFailureLabel(background) {
+      if (!background) return '后台任务失败';
+      if (background.kind === 'refresh') return background.reason === 'register' ? '扫描失败' : '刷新失败';
+      const labels = { edit: '保存失败', rename: '重命名失败', create: '创建失败', register: '登记失败', index: '索引更新失败' };
+      return labels[background.kind] || '后台任务失败';
+    }
+
+    function LibraryTabs({
+      libraries, datasets, scope, onChange,
+      renameId, renameName, renameBusy, onRenameStart, onRenameChange, onRenameSubmit, onRenameCancel,
+    }) {
       if (!libraries.length) return null;
       const countFor = (id) => (id === 'all' ? datasets.length : datasets.filter((d) => d.library_id === id).length);
       return h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
@@ -995,27 +1064,55 @@ window.__ModuleLoader__.load({
           className: `od-libtab${scope === 'all' ? ' od-libtab-on' : ''}`,
           onClick: () => onChange('all'),
         }, h('span', { className: 'od-libtab-name' }, '所有库'), h('span', { className: 'od-tab-count' }, countFor('all'))),
-        libraries.map((l) => h('div', {
-          key: l.id, role: 'presentation',
-          className: `od-libtab-group${l.online ? ' od-libtab-group-editable' : ''}`,
-        },
-          h('button', {
-            type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
-            className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
-            onClick: () => onChange(l.id),
+        libraries.map((l) => {
+          const renaming = renameId === l.id;
+          return h('div', {
+            key: l.id, role: 'presentation',
+            className: `od-libtab-group${l.online ? ' od-libtab-group-editable' : ''}${renaming ? ' od-libtab-group-editing' : ''}`,
           },
-            h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
-            h('span', { className: 'od-libtab-name' }, l.name),
-            h('span', { className: 'od-libtab-state' }, l.online ? '在线' : '离线'),
-            h('span', { className: 'od-tab-count' }, countFor(l.id)),
-          ),
-          l.online ? h('button', {
-            type: 'button', className: 'od-libtab-edit',
-            title: '重命名库显示名称（不改文件夹、库 ID 或数据）',
-            'aria-label': `重命名库：${l.name}`,
-            onClick: (e) => { e.stopPropagation(); onRename(l.id); },
-          }, h(PencilIcon)) : null,
-        )),
+            renaming
+              ? h('div', { className: `od-libtab od-libtab-editing${scope === l.id ? ' od-libtab-on' : ''}` },
+                  h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
+                  h('input', {
+                    type: 'text', className: 'od-libtab-input', value: renameName, maxLength: 120,
+                    'aria-label': '重命名库', placeholder: '库名称', disabled: renameBusy, autoFocus: true,
+                    onFocus: (e) => e.currentTarget.select(),
+                    onChange: (e) => onRenameChange(e.target.value),
+                    onKeyDown: (e) => {
+                      if (e.nativeEvent?.isComposing || e.isComposing) return;
+                      if (e.key === 'Enter') { e.preventDefault(); onRenameSubmit(l.id); }
+                      else if (e.key === 'Escape') { e.preventDefault(); if (!renameBusy) onRenameCancel(); }
+                    },
+                  }),
+                  h('button', {
+                    type: 'button', className: 'od-libtab-action od-libtab-confirm', title: '确认', 'aria-label': '确认重命名',
+                    disabled: renameBusy, onClick: () => onRenameSubmit(l.id),
+                  }, h(CheckIcon)),
+                  h('button', {
+                    type: 'button', className: 'od-libtab-action', title: '取消', 'aria-label': '取消重命名',
+                    disabled: renameBusy, onClick: onRenameCancel,
+                  }, h(CrossIcon)),
+                )
+              : h(React.Fragment, null,
+                  h('button', {
+                    type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
+                    'aria-label': `${l.name}，${l.online ? '在线' : '离线'}，${countFor(l.id)} 个数据集`,
+                    className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
+                    onClick: () => onChange(l.id),
+                  },
+                    h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
+                    h('span', { className: 'od-libtab-name' }, l.name),
+                    l.online ? null : h('span', { className: 'od-libtab-state' }, '离线'),
+                    h('span', { className: 'od-tab-count' }, countFor(l.id)),
+                  ),
+                  l.online ? h('button', {
+                    type: 'button', className: 'od-libtab-edit',
+                    title: '重命名', 'aria-label': '重命名',
+                    onClick: (e) => { e.stopPropagation(); onRenameStart(l.id); },
+                  }, h(PencilIcon)) : null,
+                ),
+          );
+        }),
       );
     }
 
@@ -1031,22 +1128,76 @@ window.__ModuleLoader__.load({
       const [form, setForm] = React.useState({ path: '', name: '' });
       const [renameId, setRenameId] = React.useState('');
       const [renameName, setRenameName] = React.useState('');
+      const [renameBusy, setRenameBusy] = React.useState(false);
+      const renameRequestRef = React.useRef(false);
       const [confirming, setConfirming] = React.useState(false);
       const [picking, setPicking] = React.useState(false);
       const [dialogError, setDialogError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [toast, setToast] = React.useState(null);
+      const [background, setBackground] = React.useState(null);
+      const backgroundRef = React.useRef(null);
+      const autoFailureRef = React.useRef(false);
+      const pendingScopeRef = React.useRef(null);
       const [editOpen, setEditOpen] = React.useState(() => Boolean(savedView?.editOpen && savedView?.selectedKey));
       const [editForm, setEditForm] = React.useState(() => savedView?.editForm || { title: '', data_type: '', assay: '', species: '', tags: '', summary_short: '', summary: '' });
       const [editNewType, setEditNewType] = React.useState(() => Boolean(savedView?.editNewType));
       const [editError, setEditError] = React.useState('');
       const [editBusy, setEditBusy] = React.useState(false);
 
+      const applyBackground = React.useCallback((job) => {
+        const prev = backgroundRef.current;
+        if (!job) {
+          backgroundRef.current = null;
+          setBackground(null);
+          return;
+        }
+        const prevId = prev?.id || null;
+        const prevStatus = prev?.status || null;
+        backgroundRef.current = job;
+        setBackground(job);
+        if (job.status !== 'done' && job.status !== 'failed') return;
+        const finishedNow = (prevId === job.id && prevStatus === 'running')
+          || (prevId !== null && prevId !== job.id);
+        if (!finishedNow) return;
+        if (job.status === 'failed') {
+          if (job.kind === 'create' || job.kind === 'register') pendingScopeRef.current = null;
+          if (job.kind === 'edit' || job.kind === 'rename' || job.kind === 'create' || job.kind === 'register') {
+            api('/catalog').then((fresh) => {
+              if (fresh && Array.isArray(fresh.libraries)) rememberCatalog(fresh);
+            }).catch(() => {});
+          }
+          const automatic = job.reason === 'auto' || job.reason === 'followup' || job.reason === 'initial';
+          if (automatic && autoFailureRef.current) return;
+          if (automatic) autoFailureRef.current = true;
+          if (automatic) setToast(`后台刷新失败：${job.error || '未知错误'}（稍后自动重试）`);
+          else setToast(`${backgroundFailureLabel(job)}：${job.error || '未知错误'}`);
+          return;
+        }
+        autoFailureRef.current = false;
+        if ((job.kind === 'create' || job.kind === 'register' || (job.kind === 'refresh' && job.reason === 'register')) && job.output_library_id) {
+          pendingScopeRef.current = job.output_library_id;
+        }
+        if (job.kind === 'refresh') setToast(job.reason === 'register' ? '后台扫描完成' : '后台目录已刷新');
+        else if (job.kind === 'edit') setToast('已保存');
+        else if (job.kind === 'rename') setToast('已重命名');
+        else if (job.kind === 'create') setToast('库已创建');
+        else if (job.kind === 'register') setToast('库已登记');
+        else if (job.kind === 'index') setToast('后台索引已更新');
+      }, []);
+
       const rememberCatalog = React.useCallback((catalog) => {
         catalogMemory = catalog;
         catalogRevision = catalog.revision || null;
+        if (catalog && Object.prototype.hasOwnProperty.call(catalog, 'background')) applyBackground(catalog.background);
         setState({ loading: false, error: null, catalog });
-      }, []);
+        const pending = pendingScopeRef.current;
+        if (pending && Array.isArray(catalog?.libraries) && catalog.libraries.some((lib) => lib.id === pending)) {
+          pendingScopeRef.current = null;
+          setLibraryScope(pending);
+          setSelectedKey(null);
+        }
+      }, [applyBackground]);
 
       const load = React.useCallback(async (refresh = false) => {
         if (!refresh && catalogMemory) {
@@ -1090,6 +1241,7 @@ window.__ModuleLoader__.load({
           try {
             const status = await api('/catalog/poll');
             if (stopped) return;
+            if (Object.prototype.hasOwnProperty.call(status, 'background')) applyBackground(status.background);
             if (status.changed && status.datasets) rememberCatalog(status);
             else if (status.revision && status.revision !== catalogRevision) {
               const fresh = await api('/catalog');
@@ -1113,7 +1265,7 @@ window.__ModuleLoader__.load({
           clearTimeout(timer);
           document.removeEventListener('visibilitychange', onVisibility);
         };
-      }, [rememberCatalog]);
+      }, [rememberCatalog, applyBackground]);
       React.useEffect(() => {
         savedView = { libraryScope, query, filters, category, sort, selectedKey, editOpen, editForm, editNewType };
       }, [libraryScope, query, filters, category, sort, selectedKey, editOpen, editForm, editNewType]);
@@ -1153,24 +1305,68 @@ window.__ModuleLoader__.load({
         const onlineText = onlineCount === libraries.length ? `${libraries.length} 个库在线` : `${onlineCount}/${libraries.length} 个库在线`;
         hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
       } else hud = '尚未登记本地库';
+      const backgroundRunning = background?.status === 'running';
       const openDialog = (mode) => {
         setDialogError('');
         setConfirming(false);
         setPicking(false);
         setForm({ path: '', name: '' });
+        if (!renameRequestRef.current) {
+          setRenameId('');
+          setRenameName('');
+        }
         setDialog(mode);
       };
 
-      const openRenameDialog = (libraryId) => {
+      const startRename = (libraryId) => {
+        if (renameRequestRef.current) return;
         const target = libraries.find((l) => l.id === libraryId) || null;
         if (!target) { setToast('找不到该库，请刷新后重试'); return; }
         if (!target.online) { setToast('库离线，无法修改显示名称'); return; }
         setRenameId(target.id);
         setRenameName(target.name || target.id || '');
-        setDialogError('');
-        setConfirming(false);
-        setPicking(false);
-        setDialog('rename');
+      };
+
+      const cancelRename = () => {
+        if (renameRequestRef.current) return;
+        setRenameId('');
+        setRenameName('');
+      };
+
+      const submitRename = async (libraryId) => {
+        if (renameRequestRef.current) return false;
+        const targetId = String(libraryId || renameId || '').trim();
+        const newName = String(renameName || '').trim();
+        const target = libraries.find((l) => l.id === targetId) || null;
+        if (!target) { setToast('找不到要重命名的库，请刷新后重试'); return false; }
+        if (!target.online) { setToast('库离线，无法修改显示名称'); return false; }
+        if (!newName) { setToast('库显示名称不能为空'); return false; }
+        if (newName === String(target.name || target.id || '').trim()) {
+          setRenameId('');
+          setRenameName('');
+          return true;
+        }
+        renameRequestRef.current = true;
+        setRenameBusy(true);
+        try {
+          const result = await api('/library/rename', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ library_id: targetId, name: newName }),
+          });
+          const optimistic = withLibraryName(catalogMemory || state.catalog, targetId, newName);
+          if (optimistic) rememberCatalog({ ...optimistic, background: result.background ?? optimistic.background });
+          else if (result.background) applyBackground(result.background);
+          setRenameId('');
+          setRenameName('');
+          return true;
+        } catch (err) {
+          setToast(`无法重命名：${err?.message || String(err)}`);
+          return false;
+        } finally {
+          renameRequestRef.current = false;
+          setRenameBusy(false);
+        }
       };
 
       const chooseFolder = async () => {
@@ -1200,29 +1396,6 @@ window.__ModuleLoader__.load({
       const submitLibrary = async (ev) => {
         ev.preventDefault();
         if (busy || picking || !dialog) return;
-        if (dialog === 'rename') {
-          const targetId = renameId.trim();
-          const newName = renameName.trim();
-          if (!targetId) { setDialogError('找不到要重命名的库，请关闭后重试'); return; }
-          if (!newName) { setDialogError('请填写库显示名称'); return; }
-          setBusy(true);
-          setDialogError('');
-          try {
-            const result = await api('/library/rename', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ library_id: targetId, name: newName }),
-            });
-            rememberCatalog(result);
-            setDialog(null);
-            setToast('库显示名称已更新');
-          } catch (err) {
-            setDialogError(err.message || String(err));
-          } finally {
-            setBusy(false);
-          }
-          return;
-        }
         const path = form.path.trim();
         const name = form.name.trim();
         if (!path) { setDialogError('请填写库根目录'); return; }
@@ -1237,11 +1410,8 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(dialog === 'create' ? { path, name } : { path }),
           });
-          rememberCatalog(result);
-          const addedId = result.created?.library?.id || result.registered?.library?.id;
-          if (addedId) setLibraryScope(addedId);
+          if (result.background) applyBackground(result.background);
           setDialog(null);
-          setToast(dialog === 'create' ? `已创建空库：${name}` : '已登记已有库');
         } catch (err) {
           setDialogError(err.message || String(err));
         } finally {
@@ -1276,6 +1446,16 @@ window.__ModuleLoader__.load({
         };
         if (!changes.title) { setEditError('请填写数据集名称'); return; }
         if (!changes.data_type) { setEditError('请填写数据类型；可以输入新的类型名称'); return; }
+        const baselineForm = editValuesOf(selected);
+        const baselineTags = tagsFromText(baselineForm.tags);
+        const unchanged = ['title', 'data_type', 'assay', 'species', 'summary_short', 'summary'].every((key) => changes[key] === String(baselineForm[key] || '').trim())
+          && JSON.stringify(changes.tags) === JSON.stringify(baselineTags);
+        if (unchanged) {
+          setEditOpen(false);
+          setEditNewType(false);
+          setEditError('');
+          return;
+        }
         setEditBusy(true);
         setEditError('');
         try {
@@ -1284,10 +1464,14 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ library_id: selected.library_id, dataset_id: selected.dataset_id, changes }),
           });
-          rememberCatalog(result);
+          const optimistic = withDatasetEdit(
+            catalogMemory || state.catalog,
+            selected.library_id, selected.dataset_id, changes, new Date().toISOString(),
+          );
+          if (optimistic) rememberCatalog({ ...optimistic, background: result.background ?? optimistic.background });
+          else if (result.background) applyBackground(result.background);
           setEditOpen(false);
           setEditNewType(false);
-          setToast('数据集信息已保存');
         } catch (err) {
           setEditError(err.message || String(err));
         } finally {
@@ -1314,22 +1498,39 @@ window.__ModuleLoader__.load({
       };
 
       const changeScope = (id) => {
+        if (!renameRequestRef.current) {
+          setRenameId('');
+          setRenameName('');
+        }
         setLibraryScope(id);
         setSelectedKey(null);
       };
 
       const manualRefresh = async () => {
-        const ok = await load(true);
-        if (ok) setToast('目录已刷新');
+        if (state.loading) return;
+        try {
+          const result = await api('/catalog/refresh', { method: 'POST' });
+          if (Object.prototype.hasOwnProperty.call(result, 'background')) applyBackground(result.background);
+        } catch (err) {
+          setToast(`无法刷新目录：${err?.message || String(err)}`);
+        }
       };
 
+      const refreshBusy = state.loading || backgroundRunning;
+      const refreshTitle = backgroundRunning
+        ? '后台任务进行中，可继续浏览和编辑'
+        : (state.loading ? '正在读取本地目录…' : '在后台重新扫描本地目录');
       const head = h('div', { className: 'od-head' },
         h('div', { className: 'od-heading' },
           h('h1', { className: 'od-title' }, '组学数据'),
           h('div', { className: 'od-sub' }, hud),
         ),
         h('div', { className: 'od-actions' },
-          h('button', { type: 'button', className: 'od-btn', onClick: manualRefresh, disabled: state.loading, title: '重新读取本地目录' }, state.loading ? '刷新中…' : '刷新'),
+          h('button', {
+            type: 'button', 'aria-busy': refreshBusy, className: 'od-btn od-refreshbtn',
+            onClick: manualRefresh, disabled: refreshBusy, title: refreshTitle,
+            'aria-label': backgroundRunning ? '后台任务进行中' : '刷新',
+          }, refreshBusy ? h(SpinnerIcon) : '刷新'),
           h('button', { type: 'button', className: 'od-btn', onClick: () => openDialog('register') }, '登记已有库'),
           h('button', { type: 'button', className: 'od-btn od-btn-primary', onClick: () => openDialog('create') }, '新建库'),
         ),
@@ -1340,7 +1541,6 @@ window.__ModuleLoader__.load({
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
-      const renameSubject = libraries.find((l) => l.id === renameId) || null;
       const dialogs = dialog ? h('div', {
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget && !busy) setDialog(null); },
@@ -1348,23 +1548,10 @@ window.__ModuleLoader__.load({
         className: 'od-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
         },
         h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : (dialog === 'rename' ? '重命名库' : '登记已有库'))),
+          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : '登记已有库')),
           h('button', { type: 'button', className: 'od-closebtn', onClick: () => setDialog(null), disabled: busy, 'aria-label': '关闭' }, '×'),
         ),
-        dialog === 'rename'
-          ? h(React.Fragment, null,
-              h('p', { className: 'od-modal-desc' }, '只修改库在界面中显示的名称；不会重命名磁盘文件夹、移动数据或改变库 ID 与数据集路径。名称写入库内标记，登记到其他设备时沿用。'),
-              h('div', { className: 'od-field' },
-                h('label', { htmlFor: 'od-rename-name' }, '库显示名称'),
-                h('input', {
-                  id: 'od-rename-name', className: 'od-input od-full', value: renameName, disabled: busy, autoFocus: true,
-                  placeholder: '例如 实验组学库', maxLength: 120,
-                  onChange: (e) => setRenameName(e.target.value),
-                }),
-                h('span', { className: 'od-hint' }, renameSubject ? `库 ID：${renameSubject.id}；磁盘路径保持不变。` : '库信息已变化，请关闭后重试。'),
-              ),
-            )
-          : confirmingCreate
+        confirmingCreate
           ? h(React.Fragment, null,
               h('p', { className: 'od-modal-desc' }, '请核对空库的位置和名称。创建后只初始化目录结构和索引，不复制数据。'),
               h('div', { className: 'od-confirm' },
@@ -1409,7 +1596,7 @@ window.__ModuleLoader__.load({
           }, confirmingCreate ? '返回修改' : '取消'),
           h('button', {
             type: 'submit', className: 'od-btn od-btn-primary', disabled: busy || picking, autoFocus: confirmingCreate,
-          }, busy ? (dialog === 'rename' ? '保存中…' : '处理中…') : (confirmingCreate ? '确认创建' : (dialog === 'rename' ? '保存名称' : (dialog === 'create' ? '创建空库' : '登记库')))),
+          }, busy ? '处理中…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库'))),
         ),
       )) : null;
 
@@ -1417,7 +1604,12 @@ window.__ModuleLoader__.load({
         head,
         h('div', { className: 'od-main' },
           h('div', { className: 'od-page' },
-            h(LibraryTabs, { libraries, datasets, scope: libraryScope, onChange: changeScope, onRename: openRenameDialog }),
+            h(LibraryTabs, {
+              libraries, datasets, scope: libraryScope, onChange: changeScope,
+              renameId, renameName, renameBusy,
+              onRenameStart: startRename, onRenameChange: setRenameName,
+              onRenameSubmit: submitRename, onRenameCancel: cancelRename,
+            }),
             state.error && datasets.length ? h('div', { className: 'od-notice od-notice-warn' }, `刷新目录失败：${state.error}。当前显示本地缓存。`) : null,
             offline.length ? h('div', { className: 'od-notice od-notice-warn' }, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
             dupCount ? h('div', { className: 'od-notice od-notice-warn' }, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null,
@@ -1436,6 +1628,7 @@ window.__ModuleLoader__.load({
               datasets, libraries, scope: libraryScope, setScope: setLibraryScope,
               query, setQuery, filters, setFilters, category, setCategory, sort, setSort,
               onOpen: setSelectedKey,
+              scanning: backgroundRunning && background.reason === 'register',
             }) : null,
             selected && editOpen ? h(DatasetEditor, {
               key: selectedKey, dataset: selected, form: editForm, setForm: setEditForm,
@@ -1456,6 +1649,8 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .od-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+.od-root { color-scheme: light; }
+body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
@@ -1470,11 +1665,14 @@ window.__ModuleLoader__.load({
 .od-btn:disabled { opacity: .55; cursor: default; }
 .od-btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); font-weight: 500; }
 .od-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); opacity: .9; }
+.od-refreshbtn { min-width: 50px; justify-content: center; }
+.od-spinner { display: block; width: 16px; height: 16px; flex: none; color: var(--dsw-alias-label-primary); animation: od-spin .8s linear infinite; }
+@keyframes od-spin { to { transform: rotate(360deg); } }
 .od-btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); }
 .od-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: transparent; color: var(--dsw-alias-label-primary); }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -1493,9 +1691,15 @@ window.__ModuleLoader__.load({
 .od-libtab-group .od-libtab { margin-bottom: 0; }
 .od-libtab-group-editable .od-libtab { padding-right: 32px; }
 .od-libtab-edit { position: absolute; right: 5px; top: 50%; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-50%); }
-.od-libtab-group:hover .od-libtab-edit, .od-libtab-group:focus-within .od-libtab-edit, .od-libtab-group .od-libtab-on + .od-libtab-edit { opacity: 1; pointer-events: auto; }
-.od-libtab-group .od-libtab-on + .od-libtab-edit { color: var(--dsw-alias-label-primary); }
+.od-libtab-group:hover .od-libtab-edit, .od-libtab-edit:focus-visible { opacity: 1; pointer-events: auto; }
 .od-libtab-edit:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.od-libtab-editing { gap: 5px; padding-right: 4px; cursor: default; }
+.od-libtab-editing .od-libtab-input { width: 176px; max-width: 32vw; height: 26px; padding: 0 7px; box-sizing: border-box; border: 1px solid #c9cdd2; border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.4; outline: none; }
+.od-libtab-editing .od-libtab-input:focus { border-color: var(--dsw-alias-brand-primary); }
+.od-libtab-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.od-libtab-action:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.od-libtab-confirm { color: var(--dsw-alias-label-primary); }
+.od-libtab-action:disabled { opacity: .5; cursor: default; }
 .od-libtab:hover { color: var(--dsw-alias-label-primary); }
 .od-libtab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom-color: var(--dsw-alias-brand-primary); }
 .od-libtab-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1726,7 +1930,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-edit-grid { grid-template-columns: 1fr; }
   .od-edit-full { grid-column: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } .od-spinner { animation: none; } }
 /* Toolbar surfaces: this DSH build maps light-theme layer tokens to white and
    omits its newer muted/selected tokens, so the light palette is derived from
    the same DSH neutrals and the dark palette from white-alpha overlays. */
@@ -1742,6 +1946,12 @@ body[data-ds-dark-theme] .od-root .od-category-on, body[data-ds-dark-theme] .od-
 body[data-ds-dark-theme] .od-root .od-inlinefilter, body[data-ds-dark-theme] .od-root .od-sort { border-color: rgba(255, 255, 255, .22) !important; background: rgba(255, 255, 255, .06) !important; }
 body[data-ds-dark-theme] .od-root .od-inlinefilter:hover, body[data-ds-dark-theme] .od-root .od-sort:hover { border-color: rgba(255, 255, 255, .38) !important; background: rgba(255, 255, 255, .10) !important; }
 body[data-ds-dark-theme] .od-root .od-inlinefilter:focus-within, body[data-ds-dark-theme] .od-root .od-sort:focus-within { border-color: var(--dsw-alias-brand-primary) !important; }
+body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }
+body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input:focus { border-color: var(--dsw-alias-brand-primary); }
+/* Native select popups follow color-scheme; give options explicit theme colors
+   as well so they stay readable in both DSH themes. */
+.od-root select option { background-color: #ffffff; color: #0f1115; }
+body[data-ds-dark-theme] .od-root select option { background-color: #232325; color: #f9fafb; }
 `;
 
     return {

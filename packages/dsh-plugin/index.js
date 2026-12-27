@@ -188,9 +188,167 @@ function resolveOpenFolder(catalog, body) {
 export function apply(ctx, config = {}) {
   const home = resolveHome(config);
   const getCli = () => resolveCli(config);
-  let refreshPromise = null;
   const catalogPath = path.join(home, 'catalog.json');
   const registryPath = path.join(home, 'registry.yaml');
+  let jobSeq = 0;
+  let jobQueue = [];
+  let jobRunning = false;
+  let currentJob = null;
+  let mutationGen = 0;
+  let lastFailureAt = 0;
+  const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register']);
+
+  function jobSnapshot() {
+    if (!currentJob) return null;
+    return {
+      ...currentJob,
+      warnings: Array.isArray(currentJob.warnings) ? [...currentJob.warnings] : [],
+    };
+  }
+
+  function emptyCatalogState() {
+    const cli = getCli();
+    return {
+      schema: 'omics-catalog/v1',
+      generated_at: new Date().toISOString(),
+      home,
+      libraries: [],
+      datasets: [],
+      assets: [],
+      duplicates: [],
+      warnings: [],
+      ok: true,
+      cached: true,
+      revision: null,
+      background: jobSnapshot(),
+      cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
+    };
+  }
+
+  function pumpJobs() {
+    if (jobRunning) return;
+    const next = jobQueue.shift();
+    if (!next) return;
+    jobRunning = true;
+    const startGen = mutationGen;
+    currentJob = {
+      id: `job-${next.id}`,
+      kind: next.kind,
+      reason: next.reason || '',
+      library_id: next.library_id || null,
+      dataset_id: next.dataset_id || null,
+      name: next.name || null,
+      status: 'running',
+      started_at: new Date().toISOString(),
+      finished_at: null,
+      error: null,
+      warnings: [],
+      output_library_id: next.output_library_id || null,
+    };
+    const cli = getCli();
+    const run = cli ? callCli(cli, next.args, home, next.timeout || 30 * 60 * 1000) : Promise.reject(new Error('未找到 omicsds CLI'));
+    run.then((stdout) => {
+      let summary = {};
+      try { summary = JSON.parse(stdout || '{}'); } catch { /* summary is optional */ }
+      const outputLibraryId = summary?.library?.id || currentJob.output_library_id || null;
+      currentJob = {
+        ...currentJob,
+        status: 'done',
+        finished_at: new Date().toISOString(),
+        warnings: Array.isArray(summary.warnings) ? summary.warnings : [],
+        output_library_id: outputLibraryId,
+      };
+      if (next.kind === 'edit') {
+        markMutation();
+        if (next.library_id) requestIndex(next.library_id, 'edit');
+      } else if (next.kind === 'rename' || next.kind === 'create') {
+        markMutation();
+      } else if (next.kind === 'register') {
+        markMutation();
+        requestRefresh('register', { output_library_id: outputLibraryId });
+      }
+      // A lightweight write landed while a full scan was running: scan once
+      // more so its older snapshot can never remain cached.
+      if (next.kind === 'refresh' && mutationGen !== startGen && !jobQueue.some((job) => job.kind === 'refresh')) {
+        jobQueue.push({ id: ++jobSeq, kind: 'refresh', reason: 'followup', args: ['refresh', '--json'], timeout: 30 * 60 * 1000 });
+      }
+    }).catch((err) => {
+      lastFailureAt = Date.now();
+      const detail = String(err?.stderr || err?.message || err).trim();
+      currentJob = {
+        ...currentJob,
+        status: 'failed',
+        finished_at: new Date().toISOString(),
+        error: detail.slice(0, 500),
+      };
+    }).finally(() => {
+      jobRunning = false;
+      pumpJobs();
+    });
+  }
+
+  function requestRefresh(reason = 'manual', meta = {}) {
+    if (jobRunning && currentJob?.kind === 'refresh') return jobSnapshot();
+    if (jobQueue.some((job) => job.kind === 'refresh')) return jobSnapshot();
+    jobQueue.push({
+      id: ++jobSeq,
+      kind: 'refresh',
+      reason,
+      args: ['refresh', '--json'],
+      timeout: 30 * 60 * 1000,
+      output_library_id: meta.output_library_id || null,
+    });
+    pumpJobs();
+    return jobSnapshot();
+  }
+
+  function requestIndex(libraryId, reason = 'edit') {
+    const ident = String(libraryId || '').trim();
+    if (!ident) return jobSnapshot();
+    // A running/queued full refresh rebuilds indexes from a full scan. If that
+    // refresh began before this mutation, its completion enqueues a follow-up.
+    if ((jobRunning && currentJob?.kind === 'refresh') || jobQueue.some((job) => job.kind === 'refresh')) return jobSnapshot();
+    if (jobQueue.some((job) => job.kind === 'index' && job.library_id === ident)) return jobSnapshot();
+    jobQueue.push({
+      id: ++jobSeq,
+      kind: 'index',
+      reason,
+      library_id: ident,
+      args: ['refresh', '--index-only', '--library-id', ident, '--json'],
+      timeout: 10 * 60 * 1000,
+    });
+    pumpJobs();
+    return jobSnapshot();
+  }
+
+  function markMutation() {
+    mutationGen += 1;
+  }
+
+  function writeJobActive() {
+    return (jobRunning && WRITE_KINDS.has(currentJob?.kind)) || jobQueue.some((job) => WRITE_KINDS.has(job.kind));
+  }
+
+  function requestWrite(kind, args, meta = {}) {
+    // Authoritative small writes jump ahead of queued derived work. They never
+    // block the HTTP response; the UI applies optimistic state immediately.
+    jobQueue.unshift({
+      id: ++jobSeq,
+      kind,
+      reason: 'write',
+      args,
+      timeout: 10 * 60 * 1000,
+      library_id: meta.library_id || null,
+      dataset_id: meta.dataset_id || null,
+      name: meta.name || null,
+    });
+    pumpJobs();
+    return jobSnapshot();
+  }
+
+  function autoRefreshCoolingDown() {
+    return !jobRunning && currentJob?.status === 'failed' && Date.now() - lastFailureAt < 30000;
+  }
 
   function fileSignature(filePath) {
     try {
@@ -201,9 +359,10 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  function libraryAvailable(lib) {
+  async function libraryAvailable(lib) {
     try {
-      return fs.existsSync(path.join(String(lib.path || ''), '.omics-library', 'library.yaml'));
+      await fs.promises.access(path.join(String(lib.path || ''), '.omics-library', 'library.yaml'), fs.constants.F_OK);
+      return true;
     } catch {
       return false;
     }
@@ -211,12 +370,12 @@ export function apply(ctx, config = {}) {
 
   function revisionFor(catalog) {
     const libraries = (catalog.libraries || [])
-      .map((lib) => `${lib.id}:${libraryAvailable(lib) ? 'up' : 'down'}`)
+      .map((lib) => `${lib.id}:${lib.online ? 'up' : 'down'}`)
       .join(',');
     return `${fileSignature(catalogPath)}|${fileSignature(registryPath)}|${libraries}`;
   }
 
-  function catalogNeedsRefresh(catalog) {
+  async function catalogNeedsRefresh(catalog) {
     try {
       const catalogMtime = fs.statSync(catalogPath).mtimeMs;
       const registryMtime = fs.statSync(registryPath).mtimeMs;
@@ -224,7 +383,9 @@ export function apply(ctx, config = {}) {
     } catch {
       // A missing registry with a cached catalog has no new registration to pick up.
     }
-    return (catalog.libraries || []).some((lib) => Boolean(lib.online) !== libraryAvailable(lib));
+    const libraries = Array.isArray(catalog.libraries) ? catalog.libraries : [];
+    const mismatches = await Promise.all(libraries.map(async (lib) => Boolean(lib.online) !== await libraryAvailable(lib)));
+    return mismatches.some(Boolean);
   }
 
   function cachedState() {
@@ -236,37 +397,9 @@ export function apply(ctx, config = {}) {
       ok: true,
       cached: true,
       revision: revisionFor(cached),
+      background: jobSnapshot(),
       cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
-  }
-
-  async function refreshState() {
-    if (refreshPromise) return refreshPromise;
-    refreshPromise = (async () => {
-      const cli = getCli();
-      let warning = null;
-      if (cli) {
-        try {
-          await callCli(cli, ['refresh', '--json'], home);
-        } catch (err) {
-          warning = `无法刷新目录：${err.message}`;
-        }
-      } else {
-        warning = '未找到 omicsds CLI；仅显示本地缓存（如有）。';
-      }
-      const cached = readCache(home);
-      if (!cached) {
-        return { ok: false, error: warning || '未找到目录缓存；请先安装并运行 omicsds CLI，或检查库路径配置。' };
-      }
-      return {
-        ...cached,
-        ok: true,
-        cached: false,
-        revision: revisionFor(cached),
-        cli: { found: !!cli, path: cli || '', home, warning },
-      };
-    })().finally(() => { refreshPromise = null; });
-    return refreshPromise;
   }
 
   function collect(webServer) {
@@ -307,32 +440,43 @@ export function apply(ctx, config = {}) {
     route('GET', `${API}/catalog`, async (_req, res) => {
       // Hot path: return the last local snapshot immediately. Only an explicit
       // refresh or a write runs the scanning CLI and INDEX regeneration.
-      const state = cachedState() || await refreshState();
-      sendJson(res, state.ok ? 200 : 503, state);
+      const state = cachedState();
+      if (state) {
+        sendJson(res, 200, state);
+        return;
+      }
+      const job = autoRefreshCoolingDown() ? jobSnapshot() : requestRefresh('initial');
+      sendJson(res, 200, { ...emptyCatalogState(), background: job });
     });
 
     route('POST', `${API}/catalog/refresh`, async (_req, res) => {
-      const state = await refreshState();
-      sendJson(res, state.ok ? 200 : 503, state);
+      const job = requestRefresh('manual');
+      const state = cachedState();
+      if (state) {
+        sendJson(res, 200, { ...state, accepted: true, background: job });
+        return;
+      }
+      sendJson(res, 200, { ...emptyCatalogState(), accepted: true, background: job });
     });
 
     route('GET', `${API}/catalog/poll`, async (_req, res) => {
       const cached = readCache(home);
       if (!cached) {
-        const state = await refreshState();
-        sendJson(res, state.ok ? 200 : 503, { ...state, changed: state.ok });
+        if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
+        sendJson(res, 200, { ok: true, changed: false, revision: null, background: jobSnapshot() });
         return;
       }
       // Disk insertion/removal or a new registration changes the cheap live
-      // signature while the cached online flags are stale → rescan once.
-      if (catalogNeedsRefresh(cached)) {
-        const state = await refreshState();
-        sendJson(res, state.ok ? 200 : 503, { ...state, changed: state.ok });
+      // signature while the cached online flags are stale → schedule a scan in
+      // the background and answer this poll immediately.
+      if (await catalogNeedsRefresh(cached)) {
+        if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
+        sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot() });
         return;
       }
       // A CLI refresh by the Skill/Agent already updated catalog.json. Report
       // its new lightweight revision; the Client fetches that fresh snapshot.
-      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached) });
+      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot() });
     });
 
     route('POST', `${API}/dataset/update`, async (req, res) => {
@@ -363,17 +507,11 @@ export function apply(ctx, config = {}) {
           args.push(`--${key.replaceAll('_', '-')}`, value);
         }
       }
-      args.push('--json');
-      const out = await callCli(cli, args, home);
-      const edited = JSON.parse(out);
-      // The CLI edit command already regenerated the cache and INDEX.xlsx.
-      const state = cachedState();
-      if (!state) return sendJson(res, 500, { ok: false, error: '信息已保存，但读取目录缓存失败' });
-      sendJson(res, 200, {
-        ...state,
-        cached: false,
-        updated: { dataset_id: edited.dataset_id, updated_fields: edited.updated_fields, updated_at: edited.updated_at },
-      });
+      args.push('--defer-index', '--json');
+      // Authoritative write happens in the background queue; the Client shows
+      // the optimistic edit immediately and watches this job via polling.
+      const job = requestWrite('edit', args, { library_id: libraryId, dataset_id: datasetId });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
 
     route('POST', `${API}/open-folder`, async (req, res) => {
@@ -404,11 +542,8 @@ export function apply(ctx, config = {}) {
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法创建库');
       const args = ['library', 'create', '--path', targetPath, '--name', name, '--json'];
-      const out = await callCli(cli, args, home);
-      const created = JSON.parse(out);
-      const state = await refreshState();
-      if (!state.ok) return sendJson(res, 500, { ok: false, error: state.error || '库已创建但刷新目录失败', created });
-      sendJson(res, 200, { ...state, created });
+      const job = requestWrite('create', args, { name });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
 
     route('POST', `${API}/library/rename`, async (req, res) => {
@@ -419,12 +554,12 @@ export function apply(ctx, config = {}) {
       if (!name) throw new Error('请填写库显示名称');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法修改库显示名称');
-      const out = await callCli(cli, ['library', 'rename', '--id', libraryId, '--name', name, '--json'], home);
-      const renamed = JSON.parse(out);
-      // The CLI rename command already synchronized marker, registry and catalog.
-      const state = cachedState();
-      if (!state) return sendJson(res, 500, { ok: false, error: '显示名称已保存，但读取目录缓存失败', renamed });
-      sendJson(res, 200, { ...state, cached: false, renamed });
+      const catalog = readCache(home);
+      const target = (catalog?.libraries || []).find((item) => item.id === libraryId);
+      if (!target) throw new Error('找不到要重命名的库，请刷新后重试');
+      if (!target.online) throw new Error('库离线，无法修改显示名称');
+      const job = requestWrite('rename', ['library', 'rename', '--id', libraryId, '--name', name, '--json'], { library_id: libraryId, name });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
 
     route('POST', `${API}/library/register`, async (req, res) => {
@@ -433,13 +568,9 @@ export function apply(ctx, config = {}) {
       if (!targetPath) throw new Error('请填写已有库的根目录路径');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法登记库');
-      const args = ['library', 'register', '--path', targetPath];
-      args.push('--json');
-      const out = await callCli(cli, args, home);
-      const registered = JSON.parse(out);
-      const state = await refreshState();
-      if (!state.ok) return sendJson(res, 500, { ok: false, error: state.error || '库已登记但刷新目录失败', registered });
-      sendJson(res, 200, { ...state, registered });
+      const args = ['library', 'register', '--path', targetPath, '--defer-refresh', '--json'];
+      const job = requestWrite('register', args, {});
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
     return disposers;
   }
