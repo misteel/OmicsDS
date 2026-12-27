@@ -28,7 +28,7 @@ from omicsds.removal import (
     restore_dataset,
 )
 from omicsds.transfer import _local_state, render_dataset_readme
-from omicsds.util import dump_yaml, load_yaml
+from omicsds.util import dump_yaml, load_yaml, long_path
 
 COMPONENT_FIELDS = [
     "component_id", "name", "type", "purpose", "purpose_short", "scope",
@@ -358,6 +358,63 @@ class RemovalBase(unittest.TestCase):
 
 
 class ComponentContentRemovalTest(RemovalBase):
+    def test_explicit_ownership_deep_windows_path_preview_and_delete(self):
+        ds_dir, _ = add_dataset(
+            self.lib,
+            "public",
+            "DS-DEEP-PATH",
+            components=[
+                make_component(
+                    "comp-a", local_status="downloaded", bundle_id="b1",
+                    local_dir="deep", local_size_gib="0.1",
+                ),
+            ],
+            bundles=[],
+        )
+        bundle_dir = ds_dir / "bundles" / "b1"
+        files_dir = bundle_dir / "files"
+        segments = ["deep"] + [f"{index:02d}_" + "x" * 48 for index in range(6)]
+        rel = "/".join(segments + ["data.bin"])
+        target = files_dir.joinpath(*rel.split("/"))
+        os.makedirs(long_path(target.parent), exist_ok=True)
+        payload = b"D" * 123
+        with open(long_path(target), "wb") as fh:
+            fh.write(payload)
+        with open(bundle_dir / "manifest.tsv", "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=["path", "size_bytes", "sha256"], delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerow({
+                "path": rel,
+                "size_bytes": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            })
+        dump_yaml(
+            bundle_dir / "bundle.yaml",
+            {
+                "schema": "omics-bundle/v1",
+                "id": "b1",
+                "dataset_id": "DS-DEEP-PATH",
+                "files_count": 1,
+                "size_bytes": len(payload),
+            },
+        )
+        write_ownership(
+            ds_dir,
+            [{"component_id": "comp-a", "bundle_id": "b1", "path": rel}],
+        )
+        preview = preview_content_delete(self.lib, "DS-DEEP-PATH", "comp-a")
+        self.assertTrue(preview["can_delete"])
+        self.assertEqual(
+            preview["files_to_delete"],
+            [{"bundle_id": "b1", "path": rel, "size_bytes": len(payload)}],
+        )
+        self.assertTrue(os.path.isfile(long_path(target)))
+        result = delete_component_content(self.lib, "DS-DEEP-PATH", "comp-a", yes=True)
+        self.assertEqual(result["removed_files"], 1)
+        self.assertEqual(result["freed_bytes"], len(payload))
+        self.assertFalse(os.path.lexists(long_path(target)))
+        self.assertFalse(os.path.lexists(long_path(files_dir / "deep")))
+
     def test_shared_directory_explicit_ownership_deletes_only_owned_file(self):
         ds_dir, _ = add_dataset(
             self.lib,

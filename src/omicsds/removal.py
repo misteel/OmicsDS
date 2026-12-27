@@ -129,10 +129,11 @@ def _within(real: Path, base: Path) -> bool:
 
 def _ensure_real_inside(path: Path, base: Path, label: str) -> Path:
     try:
-        real = path.resolve(strict=True)
+        real = Path(long_path(path)).resolve(strict=True)
+        base_real = Path(long_path(base)).resolve(strict=True)
     except OSError as exc:
         raise RemovalError(f"{label} not found or inaccessible: {path} ({exc})") from exc
-    if not _within(real, base):
+    if not _within(real, base_real):
         raise RemovalError(f"{label} resolves outside the allowed root: {path} -> {real}")
     return real
 
@@ -1318,7 +1319,7 @@ def _check_target_file(
         raise RemovalError(f"refusing symbolic link or junction component file: {file_path}")
     if not os.path.lexists(long_path(file_path)):
         return None, None
-    if not file_path.is_file():
+    if not os.path.isfile(long_path(file_path)):
         raise RemovalError(f"component file path is not a regular file: {file_path}")
     _ensure_real_inside(file_path, bundle_files_real, "component file")
     try:
@@ -1397,7 +1398,7 @@ def _prune_empty_parent_dirs(bundle_files: Path, deleted_paths: Iterable[str]) -
     # Deepest directories first, so a fully emptied chain is pruned bottom-up.
     for rel_dir in sorted(candidates, key=lambda value: (value.count("/"), len(value)), reverse=True):
         directory = bundle_files.joinpath(*rel_dir.split("/"))
-        if _is_link_like(directory) or not directory.is_dir():
+        if _is_link_like(directory) or not os.path.isdir(long_path(directory)):
             continue
         try:
             with os.scandir(long_path(directory)) as it:
