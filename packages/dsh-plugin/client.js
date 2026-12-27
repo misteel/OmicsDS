@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
       downloaded: { label: '已下载', tone: 'ok' },
       partial: { label: '部分', tone: 'warn' },
       not_downloaded: { label: '未下载', tone: 'off' },
-      unknown: { label: '未知', tone: 'idle' },
+      unknown: { label: '待核实', tone: 'idle', hint: '尚未核实本地是否存在；可能未下载、未逐项核对，或需受控访问。' },
     };
     const ASSET_STATUS = {
       validated: { label: '已验证', tone: 'ok' },
@@ -447,22 +447,85 @@ window.__ModuleLoader__.load({
       try {
         const u = new URL(url);
         const host = u.hostname.replace(/^www\./, '');
-        if (host === 'doi.org') return 'DOI';
-        if (host === 'pubmed.ncbi.nlm.nih.gov') return 'PubMed';
-        if (host.endsWith('ncbi.nlm.nih.gov')) return 'NCBI';
-        if (host === 'github.com') return 'GitHub';
+        let parts = [];
+        try { parts = decodeURIComponent(u.pathname || '').split('/').filter(Boolean); }
+        catch { parts = (u.pathname || '').split('/').filter(Boolean); }
+        const q = u.searchParams;
+        if (host === 'doi.org') return `DOI · ${parts.join('/') || '文献'}`;
+        if (host === 'pubmed.ncbi.nlm.nih.gov') return `PubMed · ${parts[0] || '文献'}`;
+        if (host === 'pmc.ncbi.nlm.nih.gov') return `PMC · ${parts[parts.length - 1] || '全文'}`;
+        if (host === 'ncbi.nlm.nih.gov' || host.endsWith('.ncbi.nlm.nih.gov')) {
+          const acc = q.get('acc');
+          if (parts[0] === 'geo' && acc) return `GEO · ${acc}`;
+          const term = q.get('term');
+          if (parts[0] === 'sra' && term) return `SRA · ${term}`;
+          if (parts[0] === 'bioproject' && parts[1]) return `BioProject · ${parts[1]}`;
+          if (parts[0] === 'assembly' && parts[1]) return `Assembly · ${parts[1]}`;
+          if (parts.length) return `NCBI · ${parts[parts.length - 1]}`;
+          return 'NCBI';
+        }
+        if (host === 'encodeproject.org' || host.endsWith('.encodeproject.org')) {
+          if (parts[0] === 'experiments' && parts[1]) return `ENCODE · ${parts[1]}`;
+          if (parts[0] === 'search') return 'ENCODE · 搜索';
+          if (parts.length) return `ENCODE · ${parts[parts.length - 1]}`;
+          return 'ENCODE 门户';
+        }
+        if (host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk')) {
+          const last = parts[parts.length - 1];
+          return last ? `BioStudies · ${last}` : 'EBI 门户';
+        }
+        if (host === 'cellxgene.cziscience.com') {
+          if (parts[0] === 'collections' && parts[1]) return `CELLxGENE · 集合 ${parts[1].slice(0, 8)}`;
+          return parts.length ? `CELLxGENE · ${parts[parts.length - 1].slice(0, 14)}` : 'CELLxGENE';
+        }
+        if (host === 'datasets.cellxgene.cziscience.com') {
+          const id = (parts[parts.length - 1] || '').replace(/\.h5ad$/i, '');
+          return `CELLxGENE · 数据 ${id.slice(0, 8)}`;
+        }
+        if (host === 'api.cellxgene.cziscience.com') return 'CELLxGENE API';
+        if (host === 'db.cngb.org') {
+          const id = parts.find((p) => /^CNP\d+$/i.test(p));
+          return id ? `CNGB · ${id}` : 'CNGB 门户';
+        }
+        if (host === 'gdc.cancer.gov') return parts.includes('publications') ? 'GDC · 发表物' : (parts.length ? `GDC · ${parts[parts.length - 1]}` : 'GDC 门户');
+        if (host === 'portal.gdc.cancer.gov') return 'GDC 门户';
+        if (host === 'api.gdc.cancer.gov') return parts.length ? `GDC API · ${parts.join('/')}` : 'GDC API';
+        if (host === 'ega-archive.org' || host.endsWith('.ega-archive.org')) {
+          const id = parts[parts.length - 1];
+          return id ? `EGA · ${id}` : 'EGA 门户';
+        }
+        if (host === 'figshare.com') return `Figshare · ${parts[parts.length - 1] || '数据集'}`;
+        if (host === 'nature.com') return 'Nature · 论文';
+        if (host === 'github.com') return `GitHub · ${parts[1] || '仓库'}`;
+        if (host === 'decoder-genetics.wustl.edu') return parts[0] ? `CATlas · ${parts[0]}` : 'CATlas 门户';
+        if (host === 'data.humantumoratlas.org') return 'HTAN 数据门户';
+        if (host === 'health.tsinghua.edu.cn') return '清华健康学院 · 数据下载';
+        if (parts.length) {
+          const last = parts[parts.length - 1];
+          if (last && last.length <= 28) return `${host} · ${last}`;
+        }
         return host;
       } catch {
         return compact(url).slice(0, 36);
       }
     }
 
+    function sourceLinkEntries(urls) {
+      const seen = new Map();
+      return (urls || []).filter((u) => /^https?:\/\//i.test(String(u))).map((url, index) => {
+        const base = sourceLinkLabel(url);
+        const count = (seen.get(base) || 0) + 1;
+        seen.set(base, count);
+        return { url, label: count === 1 ? base : `${base} #${count}`, key: `${url}-${index}` };
+      });
+    }
+
     function StatusDot({ tone = 'idle' }) {
       return h('span', { className: `od-dot od-dot-${tone}`, 'aria-hidden': true });
     }
 
-    function StatusLine({ tone, children }) {
-      return h('span', { className: 'od-statusline' }, h(StatusDot, { tone }), h('span', null, children));
+    function StatusLine({ tone, title, children }) {
+      return h('span', { className: 'od-statusline', title: title || undefined }, h(StatusDot, { tone }), h('span', null, children));
     }
 
     function Highlight({ text: value, tokens }) {
@@ -561,12 +624,130 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function BackIcon() {
+      return h('svg', {
+        className: 'od-backicon', viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, h('path', { d: 'M9.5 3.5 5 8l4.5 4.5' }), h('path', { d: 'M5.5 8h8' }));
+    }
+
+    function BackButton({ onClick, disabled = false, children }) {
+      return h('button', { type: 'button', className: 'od-linkbtn od-back', onClick, disabled },
+        h(BackIcon), h('span', null, children));
+    }
+
+    function MenuChevronIcon() {
+      return h('svg', {
+        className: 'od-menu-chev', viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, h('path', { d: 'M4 6.25 8 10.25 12 6.25' }));
+    }
+
+    function SelectMenu({ value, options, onChange, ariaLabel, className = '', block = false, align = 'left', disabled = false }) {
+      const opts = (options || []).map((opt) => (
+        typeof opt === 'string' || typeof opt === 'number' ? { value: String(opt), label: String(opt) } : opt
+      ));
+      const [open, setOpen] = React.useState(false);
+      const selectedIndex = Math.max(0, opts.findIndex((opt) => opt.value === value));
+      const [activeIndex, setActiveIndex] = React.useState(selectedIndex);
+      const rootRef = React.useRef(null);
+      const triggerRef = React.useRef(null);
+      const optionRefs = React.useRef([]);
+      const current = opts[selectedIndex] || { value, label: value || '' };
+      const close = React.useCallback((restoreFocus = false) => {
+        setOpen(false);
+        if (restoreFocus && triggerRef.current) triggerRef.current.focus();
+      }, []);
+      const openMenu = () => {
+        if (disabled || !opts.length) return;
+        const idx = Math.max(0, opts.findIndex((opt) => opt.value === value));
+        setActiveIndex(idx);
+        setOpen(true);
+      };
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const onDown = (e) => {
+          if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+        };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+      }, [open]);
+      React.useEffect(() => {
+        if (!open) return;
+        const el = optionRefs.current[activeIndex];
+        if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+      }, [open, activeIndex]);
+      React.useEffect(() => {
+        if (disabled && open) setOpen(false);
+      }, [disabled, open]);
+      const choose = (opt) => {
+        setOpen(false);
+        if (triggerRef.current) triggerRef.current.focus();
+        if (opt && opt.value !== value) onChange(opt.value, opt);
+      };
+      const onTriggerKey = (e) => {
+        if (disabled) return;
+        if (e.key === 'Escape' && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (open) close();
+          else openMenu();
+        }
+      };
+      const onOptionKey = (e, idx) => {
+        if (!opts.length) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex((idx + 1) % opts.length); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex((idx - 1 + opts.length) % opts.length); }
+        else if (e.key === 'Home') { e.preventDefault(); setActiveIndex(0); }
+        else if (e.key === 'End') { e.preventDefault(); setActiveIndex(opts.length - 1); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(opts[idx]); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+        else if (e.key === 'Tab') { setOpen(false); }
+        else if (e.key.length === 1 && e.key.trim()) {
+          const lower = e.key.toLowerCase();
+          let next = opts.findIndex((opt, i) => i > idx && String(opt.label).toLowerCase().startsWith(lower));
+          if (next < 0) next = opts.findIndex((opt) => String(opt.label).toLowerCase().startsWith(lower));
+          if (next >= 0) { e.preventDefault(); setActiveIndex(next); }
+        }
+      };
+      return h('div', {
+        className: `od-menu${block ? ' od-menu-block' : ''}${open ? ' od-menu-open' : ''}${className ? ` ${className}` : ''}`,
+        ref: rootRef,
+      },
+        h('button', {
+          type: 'button', ref: triggerRef, className: `od-menutrigger${block ? ' od-menutrigger-block' : ''}`,
+          disabled, 'aria-haspopup': 'listbox', 'aria-expanded': open ? 'true' : 'false', 'aria-label': ariaLabel,
+          onClick: () => (open ? close() : openMenu()), onKeyDown: onTriggerKey,
+        },
+          h('span', { className: 'od-menu-value' }, current.label || '\u00a0'),
+          h(MenuChevronIcon),
+        ),
+        open ? h('div', {
+          className: `od-menu-pop${align === 'right' ? ' od-menu-pop-right' : ''}`, role: 'listbox', 'aria-label': ariaLabel,
+        }, opts.map((opt, idx) => h('button', {
+          key: `${opt.value}-${idx}`, ref: (el) => { optionRefs.current[idx] = el; }, type: 'button',
+          role: 'option', 'aria-selected': opt.value === value, tabIndex: idx === activeIndex ? 0 : -1,
+          className: `od-menu-option${opt.value === value ? ' od-menu-option-on' : ''}${idx === activeIndex ? ' od-menu-option-active' : ''}`,
+          onClick: () => choose(opt), onMouseEnter: () => setActiveIndex(idx),
+          onKeyDown: (e) => onOptionKey(e, idx),
+        },
+          h('span', { className: 'od-menu-option-label' }, opt.label),
+          opt.value === value && !opt.hideCheck ? h(CheckIcon) : null,
+        ))) : null,
+      );
+    }
+
     function Links({ urls }) {
-      const list = (urls || []).filter((u) => /^https?:\/\//i.test(String(u)));
-      if (!list.length) return null;
-      return h('div', { className: 'od-links' }, list.map((u, i) => h('a', {
-        key: i, className: 'od-linkchip', href: u, target: '_blank', rel: 'noreferrer noopener', title: u,
-      }, sourceLinkLabel(u))));
+      const entries = sourceLinkEntries(urls);
+      if (!entries.length) return null;
+      return h('div', { className: 'od-links' }, entries.map((entry) => h('a', {
+        key: entry.key, className: 'od-linkchip', href: entry.url, target: '_blank', rel: 'noreferrer noopener', title: entry.url,
+      }, entry.label)));
     }
 
     function AssetCard({ asset: a, onOpenDataset }) {
@@ -746,7 +927,7 @@ window.__ModuleLoader__.load({
                         briefPurpose ? h('span', { className: 'od-comp-purpose' }, briefPurpose) : null,
                       ),
                       h('span', { className: 'od-comp-side' },
-                        h(StatusLine, { tone: st.tone }, st.label),
+                        h(StatusLine, { tone: st.tone, title: st.hint || null }, st.label),
                         jobView ? h('span', { className: `od-comp-job od-comp-job-${jobView.tone}` }, jobView.label) : null,
                         sizeText ? h('span', { className: 'od-comp-size od-muted' }, sizeText) : null,
                       ),
@@ -783,7 +964,7 @@ window.__ModuleLoader__.load({
                             ),
                           ) : null,
                         ) : h('div', { className: 'od-download-info' },
-                          h('div', { className: 'od-muted' }, '未登记直接下载源'),
+                          h('div', { className: 'od-muted', title: 'downloads.tsv 中没有该组件的直接下载地址；可能尚未补全核对，或来源仅提供页面/需受控访问' }, '未登记直接下载源'),
                           c.source_url
                             ? h('a', {
                                 className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url,
@@ -873,9 +1054,9 @@ window.__ModuleLoader__.load({
         : section === 'components' ? componentsSection
         : section === 'versions' ? versionsSection : assetsSection;
 
-      return h('div', { className: 'od-detailview' },
+      return h('div', { className: 'od-detailview od-reveal' },
         h('div', { className: 'od-detail-bar' },
-          h('button', { type: 'button', className: 'od-linkbtn od-back', onClick: onBack }, '← 数据集'),
+          h(BackButton, { onClick: onBack }, '返回列表'),
           h('div', { className: 'od-detail-actions' },
             h('button', {
               type: 'button', className: 'od-btn', onClick: () => onOpenFolder(d), disabled: !online,
@@ -916,7 +1097,7 @@ window.__ModuleLoader__.load({
               onClick: () => setSection(key),
             }, label, count !== null && count !== undefined ? h('span', { className: 'od-tab-count' }, count) : null)),
           ),
-          h('div', { className: 'od-tabpanel', id: 'od-detail-panel', role: 'tabpanel', 'aria-labelledby': `od-tab-${section}`, tabIndex: 0 }, body),
+          h('div', { key: section, className: 'od-tabpanel od-reveal', id: 'od-detail-panel', role: 'tabpanel', 'aria-labelledby': `od-tab-${section}`, tabIndex: 0 }, body),
         ),
       );
     }
@@ -943,9 +1124,9 @@ window.__ModuleLoader__.load({
       };
       return h('div', { className: 'od-detailview' },
         h('div', { className: 'od-detail-bar' },
-          h('button', { type: 'button', className: 'od-linkbtn od-back', onClick: onCancel, disabled: busy }, '← 返回详情'),
+          h(BackButton, { onClick: onCancel, disabled: busy }, '返回详情'),
         ),
-        h('form', { className: 'od-dossier od-dossier-edit', onSubmit },
+        h('form', { className: 'od-dossier od-dossier-edit od-reveal', onSubmit },
           h('header', { className: 'od-dossier-head' },
             h('div', { className: 'od-eyebrow' },
               h('span', { className: 'od-mono', title: '稳定的内部编号，用于命令行、跨库关联及文件定位' }, `内部 ID · ${d.dataset_id || ''}`),
@@ -964,17 +1145,17 @@ window.__ModuleLoader__.load({
               ),
               h('div', { className: 'od-field' },
                 h('span', null, '数据类型（必填）'),
-                h('select', {
-                  className: 'od-select od-full', value: newType ? '__new__' : form.data_type, disabled: busy, 'aria-label': '数据类型',
-                  onChange: (e) => {
-                    const value = e.target.value;
+                h(SelectMenu, {
+                  value: newType ? '__new__' : form.data_type, disabled: busy, ariaLabel: '数据类型', block: true,
+                  options: [
+                    ...choices.map((x) => ({ value: x, label: x })),
+                    { value: '__new__', label: '＋ 输入新类型…' },
+                  ],
+                  onChange: (value) => {
                     if (value === '__new__') { setNewType(true); setForm((f) => ({ ...f, data_type: '' })); }
                     else { setNewType(false); setForm((f) => ({ ...f, data_type: value })); }
                   },
-                },
-                  choices.map((x) => h('option', { key: x, value: x }, x)),
-                  h('option', { value: '__new__' }, '＋ 输入新类型…'),
-                ),
+                }),
                 newType ? h('input', {
                   className: 'od-input od-full', value: form.data_type, disabled: busy, autoFocus: true,
                   placeholder: '输入新的数据类型名称', 'aria-label': '新的数据类型名称', onChange: update('data_type'),
@@ -991,19 +1172,18 @@ window.__ModuleLoader__.load({
               ),
               h('div', { className: 'od-field' },
                 h('span', null, '物种（可选）'),
-                h('select', {
-                  className: 'od-select od-full', value: '', disabled: busy,
-                  'aria-label': '添加物种',
-                  onChange: (e) => {
-                    const value = e.target.value;
+                h(SelectMenu, {
+                  value: '', disabled: busy, ariaLabel: '添加物种', block: true,
+                  options: [
+                    { value: '', label: availableSpecies.length ? (selectedSpecies.length ? '＋ 添加物种…' : '选择物种…') : '已选全部常见物种', hideCheck: true },
+                    ...availableSpecies.map((name) => ({ value: name, label: name })),
+                    { value: '__custom__', label: '＋ 输入其他物种…', hideCheck: true },
+                  ],
+                  onChange: (value) => {
                     if (value === '__custom__') setCustomSpecies(true);
                     else if (value) appendSpecies(value);
                   },
-                },
-                  h('option', { value: '' }, availableSpecies.length ? (selectedSpecies.length ? '＋ 添加物种…' : '选择物种…') : '已选全部常见物种'),
-                  availableSpecies.map((name) => h('option', { key: name, value: name }, name)),
-                  h('option', { value: '__custom__' }, '＋ 输入其他物种…'),
-                ),
+                }),
                 customSpecies ? h('div', { className: 'od-inline-add' },
                   h('input', {
                     className: 'od-input od-full', value: customSpeciesText, disabled: busy, autoFocus: true,
@@ -1109,10 +1289,10 @@ window.__ModuleLoader__.load({
       ];
       return h('div', { className: 'od-view' },
         h('div', { className: 'od-toolbar-main' },
-          h('div', { className: 'od-categories', role: 'group', 'aria-label': '数据类别' },
+          h('div', { className: 'od-mode-switch od-categories', role: 'group', 'aria-label': '数据类别' },
             categoryItems.map(([key, label, count]) => h('button', {
               key, type: 'button', 'aria-pressed': category === key,
-              className: `od-category${category === key ? ' od-category-on' : ''}`,
+              className: `od-mode-tab od-category${category === key ? ' od-mode-tab-on od-category-on' : ''}`,
               onClick: () => setCategory(key),
             }, label, h('span', { className: 'od-category-count' }, count))),
           ),
@@ -1130,35 +1310,31 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'od-resultbar' },
           h('div', { className: 'od-inlinefilters', role: 'group', 'aria-label': '筛选条件' },
-            h('label', { className: 'od-inlinefilter' },
-              h('span', { className: 'od-muted' }, '数据类型'),
-              h('select', {
-                className: 'od-select od-select-plain', value: filters.dataType, 'aria-label': '按数据类型筛选',
-                onChange: (e) => setFilters((f) => ({ ...f, dataType: e.target.value })),
-              },
-                h('option', { value: '' }, '全部'),
-                typeOptions.map((x) => h('option', { key: x, value: x }, x)),
-              ),
+            h('div', { className: 'od-inlinefilter' },
+              h('span', { className: 'od-filter-label' }, '数据类型'),
+              h(SelectMenu, {
+                value: filters.dataType, ariaLabel: '按数据类型筛选',
+                options: [{ value: '', label: '全部' }, ...typeOptions.map((x) => ({ value: x, label: x }))],
+                onChange: (value) => setFilters((f) => ({ ...f, dataType: value })),
+              }),
             ),
-            h('label', { className: 'od-inlinefilter' },
-              h('span', { className: 'od-muted' }, '物种'),
-              h('select', {
-                className: 'od-select od-select-plain', value: filters.species, 'aria-label': '按物种筛选',
-                onChange: (e) => setFilters((f) => ({ ...f, species: e.target.value })),
-              },
-                h('option', { value: '' }, '全部'),
-                speciesOptions.map((x) => h('option', { key: x, value: x }, x)),
-              ),
+            h('div', { className: 'od-inlinefilter' },
+              h('span', { className: 'od-filter-label' }, '物种'),
+              h(SelectMenu, {
+                value: filters.species, ariaLabel: '按物种筛选',
+                options: [{ value: '', label: '全部' }, ...speciesOptions.map((x) => ({ value: x, label: x }))],
+                onChange: (value) => setFilters((f) => ({ ...f, species: value })),
+              }),
             ),
           ),
-          h('label', { className: 'od-sort' }, h('span', { className: 'od-muted' }, '排序'),
-            h('select', {
-              className: 'od-select od-select-plain', value: sort.key, 'aria-label': '排序方式',
-              onChange: (e) => {
-                const key = e.target.value;
+          h('div', { className: 'od-sort' }, h('span', { className: 'od-filter-label' }, '排序'),
+            h(SelectMenu, {
+              value: sort.key, ariaLabel: '排序方式', align: 'right',
+              options: SORT_OPTIONS.map(([key, label]) => ({ value: key, label })),
+              onChange: (key) => {
                 setSort({ key, dir: key === 'title' || key === 'dataset_id' ? 1 : -1 });
               },
-            }, SORT_OPTIONS.map(([key, label]) => h('option', { key, value: key }, label))),
+            }),
           ),
         ),
         !rows.length ? h('div', { className: 'od-empty' },
@@ -1332,6 +1508,8 @@ window.__ModuleLoader__.load({
       const [selectedKey, setSelectedKey] = React.useState(() => savedView?.selectedKey || null);
       const [dialog, setDialog] = React.useState(null);
       const [form, setForm] = React.useState({ path: '', name: '' });
+      const [nameAuto, setNameAuto] = React.useState(true);
+      const [pathProbing, setPathProbing] = React.useState(false);
       const [renameId, setRenameId] = React.useState('');
       const [renameName, setRenameName] = React.useState('');
       const [renameBusy, setRenameBusy] = React.useState(false);
@@ -1526,6 +1704,51 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('keydown', onKey);
       }, [dialog, busy]);
       React.useEffect(() => {
+        if (!dialog || confirming) return undefined;
+        const pathText = form.path.trim();
+        if (!nameAuto) {
+          setPathProbing(false);
+          return undefined;
+        }
+        if (!pathText) {
+          setPathProbing(false);
+          if (form.name) setForm((f) => ({ ...f, name: '' }));
+          return undefined;
+        }
+        if (dialog === 'create') {
+          setPathProbing(false);
+          const suggested = folderNameOf(pathText);
+          if (suggested && form.name !== suggested) setForm((f) => ({ ...f, name: suggested }));
+          return undefined;
+        }
+        let cancelled = false;
+        setPathProbing(true);
+        const timer = setTimeout(async () => {
+          let suggested = folderNameOf(pathText);
+          try {
+            const info = await api('/library/inspect', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: pathText }),
+            });
+            if (cancelled) return;
+            if (info && info.is_library && info.marker && info.marker.name) {
+              suggested = String(info.marker.name).trim() || suggested;
+            }
+          } catch {
+            /* fall back to the folder name when inspection fails */
+          }
+          if (cancelled) return;
+          if (suggested) setForm((f) => ({ ...f, name: suggested }));
+          setPathProbing(false);
+        }, 220);
+        return () => {
+          cancelled = true;
+          clearTimeout(timer);
+          setPathProbing(false);
+        };
+      }, [dialog, confirming, form.path, nameAuto]);
+      React.useEffect(() => {
         if (!actionDialog) return undefined;
         const onKey = (e) => { if (e.key === 'Escape' && !actionBusy) setActionDialog(null); };
         window.addEventListener('keydown', onKey);
@@ -1574,6 +1797,8 @@ window.__ModuleLoader__.load({
         setDialogError('');
         setConfirming(false);
         setPicking(false);
+        setPathProbing(false);
+        setNameAuto(true);
         setForm({ path: '', name: '' });
         if (!renameRequestRef.current) {
           setRenameId('');
@@ -1654,11 +1879,7 @@ window.__ModuleLoader__.load({
           if (chosen) {
             const selectedPath = String(chosen).trim();
             if (selectedPath) {
-              setForm((f) => ({
-                ...f,
-                path: selectedPath,
-                name: dialog === 'create' && !f.name.trim() ? folderNameOf(selectedPath) : f.name,
-              }));
+              setForm((f) => ({ ...f, path: selectedPath }));
             }
           }
         } catch (err) {
@@ -1674,7 +1895,8 @@ window.__ModuleLoader__.load({
         const path = form.path.trim();
         const name = form.name.trim();
         if (!path) { setDialogError('请填写库根目录'); return; }
-        if (dialog === 'create' && !name) { setDialogError('请填写库名称'); return; }
+        if (dialog === 'register' && pathProbing) { setDialogError('正在读取已有库信息，请稍候'); return; }
+        if (!name) { setDialogError('请填写库名称'); return; }
         // Creating is confirmed inside the same native-style dialog, not in a browser popup.
         if (dialog === 'create' && !confirming) { setDialogError(''); setConfirming(true); return; }
         setBusy(true);
@@ -1683,7 +1905,7 @@ window.__ModuleLoader__.load({
           const result = await api(`/library/${dialog}`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(dialog === 'create' ? { path, name } : { path }),
+            body: JSON.stringify({ path, name }),
           });
           if (result.background) applyBackground(result.background);
           setDialog(null);
@@ -2001,7 +2223,7 @@ window.__ModuleLoader__.load({
         };
       };
       const downloadPanel = h('div', {
-        className: 'od-download-pop', id: 'od-download-panel', role: 'dialog', 'aria-label': '下载目录',
+        className: 'od-download-pop od-reveal', id: 'od-download-panel', role: 'dialog', 'aria-label': '下载目录',
       },
         h('div', { className: 'od-download-pophead' },
           h('div', null,
@@ -2122,7 +2344,7 @@ window.__ModuleLoader__.load({
               ),
             )
           : h('div', { key: dialog, className: 'od-modal-modebody' },
-              h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记磁盘上已有的 omicsds 库，不移动或修改其中的数据文件。'),
+              h('p', { className: 'od-modal-desc' }, dialog === 'create' ? '新建空库，只初始化目录结构和索引，不复制数据。' : '登记已有库，不移动数据文件；库名称已按库内信息预填，可修改。'),
               h('div', { className: 'od-field' },
                 h('label', { htmlFor: 'od-lib-path' }, dialog === 'create' ? '库根目录' : '已有库根目录'),
                 h('div', { className: 'od-pathrow' },
@@ -2135,15 +2357,21 @@ window.__ModuleLoader__.load({
                 ),
                 h('span', { className: 'od-hint' }, dialog === 'create' ? '可手动填写，也可选择现有文件夹；新建库请选择空文件夹或尚不存在的位置。' : '选择包含 .omics-library 的库文件夹，也可以手动填写路径。'),
               ),
-              dialog === 'create' ? h(React.Fragment, null,
-                h('label', { className: 'od-field' },
-                  h('span', null, '库名称'),
-                  h('input', {
-                    className: 'od-input od-full', value: form.name, placeholder: '例如 实验组学库', disabled: busy || picking,
-                    onChange: (e) => setForm((f) => ({ ...f, name: e.target.value })),
-                  }),
-                ),
-              ) : null,
+              h('label', { className: 'od-field' },
+                h('span', null, '库名称'),
+                h('input', {
+                  className: 'od-input od-full', value: form.name, disabled: busy || picking,
+                  placeholder: dialog === 'create' ? '例如 实验组学库' : (pathProbing ? '正在读取库名称…' : (nameAuto ? '选择库文件夹后自动预填' : '请输入库名称')),
+                  onChange: (e) => {
+                    const nextName = e.target.value;
+                    setForm((f) => ({ ...f, name: nextName }));
+                    setNameAuto(false);
+                  },
+                }),
+                h('span', { className: 'od-hint' }, dialog === 'register'
+                  ? (pathProbing ? '正在读取已有库的名称…' : '已按库内名称或文件夹名预填，可修改显示名称；不改文件夹或数据。')
+                  : '创建后可随时在库标签处重命名；只改显示名称，不改文件夹或数据。'),
+              ),
             ),
         dialogError ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, dialogError) : null,
         h('div', { className: 'od-modal-actions' },
@@ -2152,8 +2380,9 @@ window.__ModuleLoader__.load({
             onClick: () => { if (confirmingCreate) { setDialogError(''); setConfirming(false); } else setDialog(null); },
           }, confirmingCreate ? '返回修改' : '取消'),
           h('button', {
-            type: 'submit', className: 'od-btn od-btn-primary', disabled: busy || picking, autoFocus: confirmingCreate,
-          }, busy ? '处理中…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库'))),
+            type: 'submit', className: 'od-btn od-btn-primary',
+            disabled: busy || picking || (dialog === 'register' && pathProbing), autoFocus: confirmingCreate,
+          }, busy ? '处理中…' : (dialog === 'register' && pathProbing ? '读取库信息…' : (confirmingCreate ? '确认创建' : (dialog === 'create' ? '创建空库' : '登记库')))),
         ),
       )) : null;
 
@@ -2312,7 +2541,10 @@ window.__ModuleLoader__.load({
             h('h2', { className: 'od-modal-title', id: 'od-action-title' }, modalTitle),
             h('button', { type: 'button', className: 'od-closebtn', onClick: closeAction, disabled: actionBusy, 'aria-label': '关闭' }, '×'),
           ),
-          body,
+          h('div', {
+            key: `${a.type}:${a.step || 'ready'}:${a.purgeConfirm ? 'purge' : 'main'}`,
+            className: 'od-modal-modebody',
+          }, body),
           a.error && a.step !== 'error' ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, a.error) : null,
         ));
       })() : null;
@@ -2427,7 +2659,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); opacity: .9; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -2461,11 +2693,10 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-libtab-state { font-size: 11px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
 .od-libtab-offline .od-libtab-state { color: var(--dsw-alias-state-warn-primary); }
 .od-toolbar-main { display: flex; align-items: center; gap: 16px; }
-.od-categories { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; flex: none; padding: 2px; border-radius: 9px; }
-.od-category { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-.od-category:hover { color: var(--dsw-alias-label-primary); }
-.od-category-on, .od-category-on:hover { color: var(--dsw-alias-label-primary); font-weight: 500; }
-.od-category-count { font-size: 11px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+    .od-categories { width: fit-content; flex: none; margin: 0; }
+    .od-categories .od-category { gap: 6px; padding: 5px 11px; font-size: 13px; }
+    .od-categories .od-category-count { font-size: 11px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+    .od-categories .od-category-on .od-category-count { color: var(--dsw-alias-label-primary); opacity: .72; }
 .od-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; white-space: nowrap; }
 .od-chip:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .od-chip-on { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }
@@ -2476,21 +2707,35 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-search-inline { flex: 1; min-width: 240px; max-width: 460px; margin-left: auto; justify-content: flex-end; }
 .od-searchbox { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; color: var(--dsw-alias-label-secondary); }
 .od-searchbox > svg { position: absolute; left: 11px; pointer-events: none; }
-.od-input, .od-select { height: 34px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 0 10px; font: inherit; font-size: 13px; box-sizing: border-box; outline: none; }
-.od-input:focus, .od-select:focus { border-color: var(--dsw-alias-brand-primary); }
+    .od-input { height: 34px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 0 10px; font: inherit; font-size: 13px; box-sizing: border-box; outline: none; }
+    .od-input:focus { border-color: var(--dsw-alias-brand-primary); }
 .od-search { width: 100%; padding-left: 34px; background: var(--dsw-alias-bg-layer-1); }
 .od-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .75; }
-.od-select { padding-right: 4px; cursor: pointer; }
-.od-select-plain { height: 30px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-primary); padding-left: 2px; font-size: 12.5px; }
-.od-select-plain:hover { background: transparent; }
-.od-full { width: 100%; }
-.od-inlinefilter, .od-sort { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 2px 0 10px; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
-.od-inlinefilter .od-select-plain, .od-sort .od-select-plain { height: 30px; border-color: transparent; background: transparent; padding: 0 4px 0 2px; }
-.od-inlinefilter .od-select-plain:hover, .od-sort .od-select-plain:hover { background: transparent; }
-.od-inlinefilter .od-select-plain:focus-visible, .od-sort .od-select-plain:focus-visible { outline: none; }
+    .od-full { width: 100%; }
+    .od-menu { position: relative; display: inline-flex; min-width: 0; }
+    .od-menu-block { display: flex; width: 100%; }
+    .od-menutrigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; height: 30px; padding: 0 8px 0 10px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; white-space: nowrap; transition: background-color .14s ease, border-color .14s ease, color .14s ease; }
+    .od-menutrigger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, var(--dsw-alias-bg-base)); border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 26%, transparent); }
+    .od-menu-open > .od-menutrigger { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, var(--dsw-alias-bg-base)); }
+    .od-menutrigger:disabled { opacity: .55; cursor: default; }
+    .od-menutrigger-block { width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--dsw-alias-bg-base); border-color: var(--dsw-alias-border-l2); font-size: 13px; }
+    .od-menu-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .od-menu-chev { flex: none; color: var(--dsw-alias-label-secondary); transition: transform .14s ease; }
+    .od-menu-open .od-menu-chev { transform: rotate(180deg); }
+    .od-menu-pop { position: absolute; top: calc(100% + 5px); left: 0; z-index: 35; box-sizing: border-box; min-width: 100%; width: max-content; max-width: min(360px, calc(100vw - 32px)); max-height: 300px; overflow: auto; padding: 5px; border: 1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 30%, var(--dsw-alias-bg-base)); box-shadow: 0 14px 32px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .2); animation: od-menu-in .14s ease-out; transform-origin: top left; }
+    .od-menu-pop-right { left: auto; right: 0; transform-origin: top right; }
+    .od-menu-block .od-menu-pop { width: 100%; max-width: 100%; }
+    .od-menu-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; box-sizing: border-box; min-height: 30px; padding: 5px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; line-height: 1.45; text-align: left; cursor: pointer; }
+    .od-menu-option:hover, .od-menu-option-active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
+    .od-menu-option:focus-visible { outline: none; }
+    .od-menu-option-on { font-weight: 550; }
+    .od-menu-option-on svg { flex: none; color: var(--dsw-alias-brand-primary); }
+    .od-menu-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @keyframes od-menu-in { from { opacity: 0; transform: translateY(-3px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .od-inlinefilter, .od-sort { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+    .od-filter-label { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .od-resultbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; padding: 0 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .od-inlinefilters { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
-.od-inlinefilter .od-select-plain { max-width: 190px; }
 .od-list { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .od-table .od-listhead, .od-table .od-row { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(124px, .82fr) minmax(84px, .5fr) minmax(172px, .95fr) 82px; align-items: center; column-gap: 18px; }
 .od-table.od-table-with-lib .od-listhead, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(230px, 1.8fr) minmax(118px, .78fr) minmax(80px, .48fr) minmax(166px, .92fr) 78px 110px; }
@@ -2542,8 +2787,11 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-empty > .od-btn { margin-top: 14px; }
 .od-detailview { display: flex; flex-direction: column; gap: 10px; }
 .od-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.od-back { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
-.od-back:hover { color: var(--dsw-alias-label-primary); }
+    .od-back { display: inline-flex; align-items: center; gap: 6px; margin-left: -8px; padding: 4px 8px; border-radius: 7px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); transition: background-color .14s ease, color .14s ease; }
+    .od-back:hover:not(:disabled) { color: var(--dsw-alias-label-primary); text-decoration: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+    .od-back:disabled { opacity: .55; cursor: default; }
+    .od-backicon { flex: none; transition: transform .14s ease; }
+    .od-back:hover:not(:disabled) .od-backicon { transform: translateX(-1.5px); }
 .od-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .od-dossier { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .od-dossier-head { padding: 18px 20px 14px; }
@@ -2572,8 +2820,8 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-fact-v { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
 .od-facts-comp { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .od-links { display: flex; flex-wrap: wrap; gap: 6px; }
-.od-linkchip { display: inline-flex; align-items: center; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; padding: 2px 8px; color: var(--dsw-alias-label-secondary); text-decoration: none; font-size: 12px; line-height: 1.5; }
-.od-linkchip:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
+    .od-linkchip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; padding: 3px 9px; color: var(--dsw-alias-label-secondary); text-decoration: none; font-size: 12px; line-height: 1.5; transition: background-color .14s ease, color .14s ease, border-color .14s ease; }
+    .od-linkchip:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent); }
 .od-textlink { color: var(--dsw-alias-brand-primary); text-decoration: none; }
 .od-textlink:hover { text-decoration: underline; }
 .od-paper-title { font-size: 13px; font-weight: 550; line-height: 1.55; max-width: 80ch; }
@@ -2637,12 +2885,16 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-asset-side { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 12px; }
 .od-asset-body { padding: 2px 14px 16px 35px; display: flex; flex-direction: column; gap: 10px; }
 .od-linkrow { display: inline-flex; flex-wrap: wrap; gap: 10px; }
-.od-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--dsw-alias-bg-base) 58%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.od-modal { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-sizing: border-box; }
+    .od-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--dsw-alias-bg-base) 58%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 24px; animation: od-fade-in .14s ease-out; }
+    .od-modal { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-sizing: border-box; animation: od-dialog-in .16s ease-out; }
 .od-modal-library { width: min(500px, 100%); min-height: 360px; }
 .od-modal-library .od-modal-actions { margin-top: auto; }
-.od-modal-modebody { display: flex; flex-direction: column; gap: 12px; animation: od-mode-in .16s ease-out; }
-@keyframes od-mode-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+    .od-modal-modebody { display: flex; flex-direction: column; gap: 12px; animation: od-mode-in .16s ease-out; }
+    .od-reveal { animation: od-mode-in .18s ease-out; }
+    .od-download-pop.od-reveal { transform-origin: top right; }
+    @keyframes od-mode-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes od-fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes od-dialog-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .od-modal-wide { width: min(600px, 100%); }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -2719,28 +2971,13 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-edit-grid { grid-template-columns: 1fr; }
   .od-edit-full { grid-column: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .od-chev, .od-mode-tab, .od-progress-fill { transition: none; } .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody { animation: none; } }
-/* Toolbar surfaces: this DSH build maps light-theme layer tokens to white and
-   omits its newer muted/selected tokens, so the light palette is derived from
-   the same DSH neutrals and the dark palette from white-alpha overlays. */
-.od-root .od-categories { border: 1px solid #d9dde2 !important; background: #f5f6f7 !important; }
-.od-root .od-category:hover { background: #ebeef2 !important; border-color: #c9cdd2 !important; }
-.od-root .od-category-on, .od-root .od-category-on:hover { background: #e6eaf0 !important; border-color: #7d848c !important; }
-.od-root .od-inlinefilter, .od-root .od-sort { border: 1px solid #c9cdd2 !important; background: #f5f6f7 !important; }
-.od-root .od-inlinefilter:hover, .od-root .od-sort:hover { border-color: #979da6 !important; background: #ebeef2 !important; }
-.od-root .od-inlinefilter:focus-within, .od-root .od-sort:focus-within { border-color: var(--dsw-alias-brand-primary) !important; }
-body[data-ds-dark-theme] .od-root .od-categories { border-color: rgba(255, 255, 255, .16) !important; background: rgba(255, 255, 255, .05) !important; }
-body[data-ds-dark-theme] .od-root .od-category:hover { background: rgba(255, 255, 255, .08) !important; border-color: rgba(255, 255, 255, .22) !important; }
-body[data-ds-dark-theme] .od-root .od-category-on, body[data-ds-dark-theme] .od-root .od-category-on:hover { background: rgba(255, 255, 255, .14) !important; border-color: rgba(255, 255, 255, .55) !important; }
-body[data-ds-dark-theme] .od-root .od-inlinefilter, body[data-ds-dark-theme] .od-root .od-sort { border-color: rgba(255, 255, 255, .22) !important; background: rgba(255, 255, 255, .06) !important; }
-body[data-ds-dark-theme] .od-root .od-inlinefilter:hover, body[data-ds-dark-theme] .od-root .od-sort:hover { border-color: rgba(255, 255, 255, .38) !important; background: rgba(255, 255, 255, .10) !important; }
-body[data-ds-dark-theme] .od-root .od-inlinefilter:focus-within, body[data-ds-dark-theme] .od-root .od-sort:focus-within { border-color: var(--dsw-alias-brand-primary) !important; }
-body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }
-body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input:focus { border-color: var(--dsw-alias-brand-primary); }
-/* Native select popups follow color-scheme; give options explicit theme colors
-   as well so they stay readable in both DSH themes. */
-.od-root select option { background-color: #ffffff; color: #0f1115; }
-body[data-ds-dark-theme] .od-root select option { background-color: #232325; color: #f9fafb; }
+    @media (prefers-reduced-motion: reduce) {
+      .od-chev, .od-mode-tab, .od-progress-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon { transition: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal { animation: none; }
+    }
+    /* Dark-theme overrides that the DSH token set does not yet cover. */
+    body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }
+    body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input:focus { border-color: var(--dsw-alias-brand-primary); }
 `;
 
     return {

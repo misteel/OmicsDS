@@ -23,7 +23,7 @@ from .catalog import (
 )
 from .edit import DatasetEditError, update_dataset_metadata
 from .downloads import DownloadError, group_downloads, read_download_manifest, run_download_job
-from .library import LibraryError, create_library, probe_library, register_library, rename_library
+from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
 from .registry import load_registry
@@ -69,6 +69,11 @@ def _cmd_library(args: argparse.Namespace) -> int:
         return 0
     if sub == "register":
         result = register_library(args.path, home=home)
+        requested_name = str(getattr(args, "name", "") or "").strip()
+        if requested_name and requested_name != str(result["library"].get("name") or "").strip():
+            renamed = rename_library(result["library"]["id"], requested_name, home=home)
+            result["library"]["name"] = renamed["library"]["name"]
+            result["renamed"] = bool(renamed.get("renamed"))
         if getattr(args, "defer_refresh", False):
             # Plugin returns immediately and runs the initial dataset scan in
             # the background; the cache entry makes the library visible now.
@@ -82,6 +87,17 @@ def _cmd_library(args: argparse.Namespace) -> int:
             print(f"已登记已有库：{lib['name']} ({lib['id']})")
             print(f"  路径：{lib['path']}")
         _warn(cat.get("warnings", []))
+        return 0
+    if sub == "inspect":
+        result = inspect_library(args.path)
+        if args.json:
+            _print_json(result)
+        elif result.get("is_library"):
+            marker = result.get("marker") or {}
+            print(f"已有的组学库：{marker.get('name') or marker.get('id') or '未命名'} ({marker.get('id') or '—'})")
+            print(f"  路径：{result.get('path')}")
+        else:
+            print(f"该路径不是有效的组学库：{result.get('path')}（{result.get('reason') or '未找到库标记'}）")
         return 0
     if sub == "rename":
         result = rename_library(args.id, args.name, home=home)
@@ -625,9 +641,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=_cmd_library)
     r = libsub.add_parser("register", help="登记一个已存在的库（不修改库内容）")
     r.add_argument("--path", required=True)
+    r.add_argument("--name", default=None, help="可选：登记后显示的库名称（与库内名称不同时同步更新库显示名）")
     r.add_argument("--defer-refresh", dest="defer_refresh", action="store_true", help="仅登记并更新本地缓存，首次扫描留给后台刷新")
     r.add_argument("--json", action="store_true")
     r.set_defaults(func=_cmd_library)
+    ins = libsub.add_parser("inspect", help="只读查看一个路径是否为 omicsds 库并读取名称（不登记、不修改）")
+    ins.add_argument("--path", required=True)
+    ins.add_argument("--json", action="store_true")
+    ins.set_defaults(func=_cmd_library)
     rn = libsub.add_parser("rename", help="只修改库的显示名称（不改文件夹、库 ID 或数据）")
     rn.add_argument("--id", dest="id", required=True, help="要重命名的库 ID")
     rn.add_argument("--name", required=True, help="新的库显示名称")

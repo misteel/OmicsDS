@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from omicsds.assets import add_derived_asset
 from omicsds.catalog import load_catalog, refresh_catalog, resolve_dataset, search_datasets
 from omicsds.edit import DatasetEditError, update_dataset_metadata
-from omicsds.library import LibraryError, create_library, register_library, rename_library
+from omicsds.library import LibraryError, create_library, inspect_library, register_library, rename_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
 from omicsds.registry import catalog_cache_path, load_registry, registry_path
@@ -286,6 +286,39 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(registered["libraries"][0]["online"], True)
         self.assertEqual(registered["datasets"], [])
         self.assertTrue((other / "datasets" / "public" / "SYN-DEFER-REG" / "dataset.yaml").exists())
+
+    def test_library_inspect_and_register_with_display_name(self):
+        from omicsds import cli
+
+        other = self.root / "InspectLibrary"
+        other_home = self.root / "inspect-home"
+        create_library(other, "Original Library", home=other_home)
+        inspected = inspect_library(other)
+        self.assertTrue(inspected["is_library"])
+        self.assertEqual(inspected["marker"]["name"], "Original Library")
+        self.assertFalse(inspect_library(self.root / "missing-library")["is_library"])
+        self.assertFalse(inspect_library(other_home)["is_library"])
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = cli._cmd_library(SimpleNamespace(
+                library_command="inspect", path=str(other), json=True, home=str(other_home),
+            ))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["marker"]["name"], "Original Library")
+
+        with mock.patch("omicsds.cli.refresh_catalog", side_effect=AssertionError("deferred register must not scan")):
+            with redirect_stdout(io.StringIO()):
+                rc = cli._cmd_library(SimpleNamespace(
+                    library_command="register", path=str(other), name="Preferred Library Name",
+                    defer_refresh=True, json=True, home=str(other_home),
+                ))
+        self.assertEqual(rc, 0)
+        registered = load_catalog(other_home)
+        self.assertEqual(registered["libraries"][0]["name"], "Preferred Library Name")
+        marker = load_yaml(other / ".omics-library" / "library.yaml")
+        self.assertEqual(marker["name"], "Preferred Library Name")
+        self.assertIn("Preferred Library Name", (other / "README.md").read_text(encoding="utf-8"))
 
     def test_refresh_writes_cache_after_registry_to_avoid_rescan_loop(self):
         res = create_library(self.lib, "Stamp Order", home=self.home)

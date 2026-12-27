@@ -70,6 +70,7 @@ const expected = [
   'exact /omicsds/api/download/retry',
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
+  'exact /omicsds/api/library/inspect',
   'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
   'exact /omicsds/api/trash/purge',

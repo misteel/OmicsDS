@@ -138,6 +138,18 @@ try {
   assert.equal(Array.isArray(initialCatalog.payload.recycle_bin), true);
   let revision = initialCatalog.payload.revision;
 
+  // Library pre-inspection feeds the Add Library name field without registering anything.
+  const inspectRoute = route('library/inspect');
+  const inspectedLibrary = await invokeJson(inspectRoute, 'POST', { path: libraryRoot });
+  assert.equal(inspectedLibrary.status, 200, JSON.stringify(inspectedLibrary.payload));
+  assert.equal(inspectedLibrary.payload.is_library, true);
+  assert.equal(inspectedLibrary.payload.marker.name, 'Synthetic workflow');
+  const notLibrary = await invokeJson(inspectRoute, 'POST', { path: tempRoot });
+  assert.equal(notLibrary.status, 200);
+  assert.equal(notLibrary.payload.is_library, false);
+  const missingName = await invokeJson(route('library/register'), 'POST', { path: libraryRoot });
+  assert.equal(missingName.status, 400);
+
   async function refreshCatalog() {
     const response = await invokeJson(catalogRoute, 'GET');
     assert.equal(response.status, 200);
@@ -477,6 +489,24 @@ try {
   assert.equal(catalog.recycle_bin.length, 0);
   const trashRoot = path.join(libraryRoot, '.omics-library', 'trash');
   assert.equal(fs.existsSync(trashRoot) ? fs.readdirSync(trashRoot).length : 0, 0);
+
+  // 9) Register an existing library with a pre-filled, editable display name.
+  const extraLibrary = path.join(tempRoot, 'ExtraLibrary');
+  const extraHome = path.join(tempRoot, 'extra-home');
+  execFileSync(cli, ['--home', extraHome, 'library', 'create', '--path', extraLibrary, '--name', 'Original Extra'], {
+    env: { ...env, OMICSDS_HOME: extraHome }, encoding: 'utf8',
+  });
+  const registerStart = await invokeJson(route('library/register'), 'POST', {
+    path: extraLibrary, name: 'Preferred Extra',
+  });
+  assert.equal(registerStart.status, 200, JSON.stringify(registerStart.payload));
+  assert.equal(registerStart.payload.accepted, true);
+  await waitCatalogRevision(revision);
+  catalog = await refreshCatalog();
+  const extraEntry = catalog.libraries.find((item) => item.path === extraLibrary);
+  assert.ok(extraEntry, 'registered extra library appears in catalog');
+  assert.equal(extraEntry.name, 'Preferred Extra');
+  assert.match(fs.readFileSync(path.join(extraLibrary, '.omics-library', 'library.yaml'), 'utf8'), /name:\s*Preferred Extra/);
   console.log('omicsds DSH host workflow ok: download controls, recycle/purge, offline-gated resume');
 } finally {
   if (typeof cleanup === 'function') cleanup();

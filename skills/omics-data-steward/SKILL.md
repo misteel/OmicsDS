@@ -24,7 +24,8 @@ description: "本地组学数据管理秘书。当你在组学项目中提到数
 ```powershell
 omicsds library status
 omicsds library create --path <新空文件夹> --name "<库显示名>"
-omicsds library register --path <已有库根目录>
+omicsds library inspect --path <已有库根目录> --json
+omicsds library register --path <已有库根目录> [--name "<库显示名>"]
 omicsds library rename --id <库 ID> --name "<新的库显示名>"
 omicsds search "关键词" --json
 omicsds show <dataset_id> --json
@@ -52,7 +53,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 需要改库名称时使用 `omicsds library rename --id <库 ID> --name "<新名称>"`（或插件中悬停库标签时出现的铅笔图标，点击后在原位修改并确认）。这只修改显示名称并写入库内 `.omics-library/library.yaml`，同时同步本机注册表、生成说明与本地目录缓存；不会扫描数据集或重建 `INDEX.xlsx`。不改磁盘文件夹、库 ID 或数据集路径。名称随库标记跨设备沿用。不要用文件管理器改文件夹名来代替重命名。
 
-插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、通过单一「添加库」按钮（弹窗内切换新建空库/登记已有库）、与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
+插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、通过单一「添加库」按钮（弹窗内切换新建空库/登记已有库，两种模式都有库名称字段；登记已有库输入或选择路径后通过只读 `library inspect` 预填库内名称，可修改）、与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。`library register --name` 只在名称与库内原名不同时复用重命名流程同步库标记/注册表/README，不改文件夹、库 ID 或数据；`library inspect` 只读不登记不修改。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
 
 右上角下载图标常驻，点击展开「下载目录」面板，可统一查看任务并暂停、继续、取消、重试或移除；有排队/下载任务时图标显示下载动画和进行中数量。回收站入口也始终常驻（有条目时附数量），空回收站也可打开查看；刷新按钮只反映元数据后台任务。下载任务独立于元数据写/索引队列；每个任务开始时自动检测网络环境（`OMICSDS_PROXY` → 标准代理环境变量 → 系统代理；无代理时直连），不弹窗、不需要用户选择代理，也不把端口写死。代理连接失败不会静默改走直连。任务状态和 `.part` 续传分片保留在本机；插件中可手动暂停/继续/取消下载，取消会清理暂存分片与任务记录。只有重新打开插件且任务所属库确实在线时才自动续传；库离线、任务已暂停、失败或已取消时不会自动开始。仅当用户当前明确要求下载时使用 `omicsds download`，不要为了“准备好”而批量下载大文件。
 
@@ -100,7 +101,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 | 数据集（accession / 论文） | 作者文件或组件 | 用途简介 | 本地状态 | 已有可复用产出 |
 |---|---|---|---|---|
 
-- 本地状态只能是：`downloaded` / `partial` / `not_downloaded` / `unknown`（可中英并列）。
+- 本地状态只能是：`downloaded` / `partial` / `not_downloaded` / `unknown`（可中英并列）；插件把 `unknown` 显示为「待核实」，表示尚未核实本地是否存在（可能未下载、未逐项核对或需受控访问）。
 - 大量同质文件（如整套 FASTQ）可按组件合并一行，注明数量；已下载内容的逐文件明细用 bundle 的 `manifest.tsv`，未下载内容已登记的直接下载源见数据集根目录的 `downloads.tsv`，不要倾倒全部内容。
 - 明确告诉用户：**哪些作者提供的结果/预处理文件本地没有**，哪些已有可复用产出。
 - 把候选/选定数据集、bundle、待确认问题和已做的决定写入 `datasets.yaml`（没有就创建；只维护与该用户需求有关的记录）。
@@ -130,7 +131,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 下载（仅用户明确要求时）：
 
-1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv`，确认目标组件未下载且已登记直接下载源；没有登记时说明“未登记直接下载源”，不要假装可以下载，也不要自行联网抓直链。
+1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv`，确认目标组件未下载且已登记直接下载源；没有登记时说明“未登记直接下载源”仅表示 `downloads.tsv` 尚无该组件的直接文件地址（可能尚未补全核对，也可能来源仅提供页面或需受控访问），不代表一定没有直链；不要假装可以下载，也不要自行联网抓直链。
 2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。代理错误时如实报告，不要擅自改直连绕过代理。
 3. 下载成功会创建独立 bundle、写 manifest 和 `component_files.tsv` 文件归属、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。插件中可对下载中任务暂停或取消、对已暂停/失败任务继续或移除；暂停/失败不自动恢复，重新打开插件且库在线时才自动续传未完成的中断任务。插件右上角下载图标与「下载目录」面板可统一查看和管理任务。
 

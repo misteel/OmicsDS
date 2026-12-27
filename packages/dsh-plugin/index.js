@@ -1014,12 +1014,29 @@ export function apply(ctx, config = {}) {
     route('POST', `${API}/library/register`, async (req, res) => {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '').trim();
+      const name = String(body.name || '').trim();
       if (!targetPath) throw new Error('请填写已有库的根目录路径');
+      if (!name) throw new Error('请填写库名称');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法登记库');
-      const args = ['library', 'register', '--path', targetPath, '--defer-refresh', '--json'];
-      const job = requestWrite('register', args, {});
+      const args = ['library', 'register', '--path', targetPath, '--name', name, '--defer-refresh', '--json'];
+      const job = requestWrite('register', args, { name });
       sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+    });
+
+    route('POST', `${API}/library/inspect`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const targetPath = String(body.path || '').trim();
+      if (!targetPath) throw new Error('请填写已有库的根目录路径');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法读取库信息');
+      try {
+        const stdout = await callCli(cli, ['library', 'inspect', '--path', targetPath, '--json'], home, 15000);
+        const parsed = JSON.parse(stdout);
+        sendJson(res, 200, { ok: true, ...parsed });
+      } catch (err) {
+        sendJson(res, 200, { ok: true, is_library: false, path: targetPath, reason: String(err?.message || err) });
+      }
     });
 
     function onlineLibrary(libraryId) {

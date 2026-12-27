@@ -64,6 +64,26 @@ def read_marker(root: str | os.PathLike[str]) -> dict[str, Any] | None:
     return data
 
 
+def inspect_library(root: str | os.PathLike[str]) -> dict[str, Any]:
+    """Read an existing library's marker for UI prefill; never registers or modifies it."""
+    target = resolve_path(root)
+    if not target.exists():
+        return {"is_library": False, "path": str(target), "reason": "path not found"}
+    if not target.is_dir():
+        return {"is_library": False, "path": str(target), "reason": "path is not a directory"}
+    try:
+        marker = read_marker(target)
+    except LibraryError as exc:
+        return {"is_library": False, "path": str(target), "reason": str(exc)}
+    if not marker:
+        return {"is_library": False, "path": str(target), "reason": "library marker not found"}
+    return {
+        "is_library": True,
+        "path": str(target),
+        "marker": {"id": str(marker.get("id") or ""), "name": str(marker.get("name") or marker.get("id") or "")},
+    }
+
+
 def _overlaps(a: Path, b: Path) -> bool:
     """True if paths are equal or one is nested inside the other."""
     try:
