@@ -32,6 +32,25 @@ window.__ModuleLoader__.load({
       not_downloaded: { label: '未下载', tone: 'off' },
       unknown: { label: '待核实', tone: 'idle', hint: '尚未核实本地是否存在；可能未下载、未逐项核对，或需受控访问。' },
     };
+    const DOWNLOAD_SOURCE_STATUS = {
+      direct: { label: '', hint: '' },
+      too_many_files: {
+        label: '文件较多，仅提供来源页',
+        hint: '该组件文件数超过单组件 20 个直链上限；按约定不登记逐文件直链，请通过来源页面获取。',
+      },
+      study_level_only: {
+        label: '原始 reads，仅研究级获取',
+        hint: '原始测序 reads 仅保留研究级获取信息，不登记逐文件直链；请通过研究编号与来源页面获取。',
+      },
+      controlled_access: { label: '受控访问，无公开直链', hint: '来源为受控访问数据，需要授权或数据使用协议，无公开直接下载源。' },
+      auth_required: { label: '需登录认证，未登记直链', hint: '官方直链当前需机构登录或认证，不作为公开直接下载源；请通过来源页面登录获取。' },
+      private_no_public_url: { label: '私有数据，无公开直链', hint: '私有或合作交付数据，无公开可用的直接下载源。' },
+      local_generated: { label: '本地自生，无公开直链', hint: '本地生成或工具生成的辅助文件，官方没有对应下载地址。' },
+      archive_package: { label: '仅官方整包，未逐文件登记', hint: '本地是官方压缩包解包后的多文件，当前下载器不解包，仅能通过来源页面获取整包。' },
+      ambiguous_source: { label: '来源待确认，未登记直链', hint: '来源版本或文件内容一致性尚未确认，暂不登记直接下载源。' },
+      no_public_direct_url: { label: '无公开直链', hint: '未找到可公开直接下载的文件；请通过来源页面或研究编号获取。' },
+      unclassified: { label: '未登记直接下载源', hint: 'downloads.tsv 中没有该组件的直接下载地址；可能尚未补全核对，或来源仅提供页面、受控访问或为私有数据。' },
+    };
     const ASSET_STATUS = {
       validated: { label: '已验证', tone: 'ok' },
       reusable: { label: '可复用', tone: 'ok' },
@@ -470,8 +489,28 @@ window.__ModuleLoader__.load({
           if (parts.length) return `ENCODE · ${parts[parts.length - 1]}`;
           return 'ENCODE 门户';
         }
+        if (host === 'pride.ebi.ac.uk' || host.endsWith('.pride.ebi.ac.uk')) {
+          const pxd = parts.find((p) => /^PXD\d+$/i.test(p));
+          return pxd ? `PRIDE · ${pxd}` : 'PRIDE 门户';
+        }
         if (host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk')) {
           const last = parts[parts.length - 1];
+          if (parts[0] === 'pride') {
+            const pxd = parts.find((p) => /^PXD\d+$/i.test(p));
+            return pxd ? `PRIDE · ${pxd}` : 'PRIDE 门户';
+          }
+          if (parts[0] === 'ena') {
+            const acc = parts.find((p) => /^(?:PRJ|ERP|SRP|ERR|SRR|DRP|DRR|SAM|ERX|SRX|ERS)[A-Z0-9]+$/i.test(p));
+            return acc ? `ENA · ${acc}` : 'ENA 门户';
+          }
+          if (parts[0] === 'biostudies') {
+            const id = parts.find((p) => /^[SED]-[A-Z]+-\d+$/i.test(p)) || last;
+            return id ? `BioStudies · ${id}` : 'BioStudies 门户';
+          }
+          if (parts[0] === 'arrayexpress') {
+            const id = parts.find((p) => /^E-[A-Z]+-\d+$/i.test(p)) || last;
+            return id ? `ArrayExpress · ${id}` : 'ArrayExpress 门户';
+          }
           return last ? `BioStudies · ${last}` : 'EBI 门户';
         }
         if (host === 'cellxgene.cziscience.com') {
@@ -962,6 +1001,7 @@ window.__ModuleLoader__.load({
                   const sizeText = formatSize(c.local_size_gib);
                   const expectedBytes = Number(c.download_expected_bytes) || 0;
                   const expectedSizeText = expectedBytes > 0 ? formatAmount(expectedBytes) : '';
+                  const sourceStatus = DOWNLOAD_SOURCE_STATUS[c.download_source_status] || DOWNLOAD_SOURCE_STATUS.unclassified;
                   const late = ['not_downloaded', 'unknown'].includes(c.local_status || 'unknown');
                   const job = late ? jobOf(c) : null;
                   const jobView = downloadJobView(job);
@@ -1003,7 +1043,7 @@ window.__ModuleLoader__.load({
                         h('p', { className: 'od-longtext' }, compact(c.notes)),
                       ) : null,
                       late ? h('div', { className: 'od-block od-download-block' },
-                        h('div', { className: 'od-label' }, '下载源'),
+                        h('div', { className: 'od-label' }, fileCount > 0 ? '下载源' : '获取方式'),
                         fileCount > 0 ? h(React.Fragment, null,
                           h('div', { className: 'od-download-info' },
                             `${fileCount} 个文件`,
@@ -1014,7 +1054,7 @@ window.__ModuleLoader__.load({
                         ) : h(React.Fragment, null,
                           expectedSizeText ? h('div', { className: 'od-download-info' }, `预计下载大小约 ${expectedSizeText}`) : null,
                           h('div', { className: 'od-download-info' },
-                            h('div', { className: 'od-muted', title: 'downloads.tsv 中没有该组件的直接下载地址：原始测序 reads 仅保留研究级获取信息，不登记逐文件直链；其他情况可能尚未补全核对，或来源仅提供页面、受控访问或为私有数据' }, '未登记直接下载源'),
+                            h('div', { className: 'od-muted', title: sourceStatus.hint || null }, sourceStatus.label),
                             c.source_url
                               ? h('a', {
                                   className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url,
@@ -1031,9 +1071,14 @@ window.__ModuleLoader__.load({
                           h('span', { className: 'od-muted' }, ' · 删除本地内容后可重新下载'),
                         ),
                         downloadList,
-                      ) : (!late && fileCount === 0 && expectedSizeText ? h('div', { className: 'od-block od-download-block' },
-                        h('div', { className: 'od-label' }, '获取说明'),
-                        h('div', { className: 'od-download-info' }, `预计下载大小约 ${expectedSizeText}；未登记逐文件直链，请通过来源页面获取。`),
+                      ) : (!late && fileCount === 0 && (expectedSizeText || (c.download_source_status && c.download_source_status !== 'direct')) ? h('div', { className: 'od-block od-download-block' },
+                        h('div', { className: 'od-label' }, '获取方式'),
+                        h('div', { className: 'od-download-info' },
+                          expectedSizeText ? h('div', null, `预计下载大小约 ${expectedSizeText}`) : null,
+                          (c.download_source_status && c.download_source_status !== 'direct')
+                            ? h('div', { className: 'od-muted', title: sourceStatus.hint || null }, sourceStatus.label)
+                            : null,
+                        ),
                       ) : null)),
                       (c.local_status === 'downloaded' || c.local_status === 'partial') && ownedFiles.length
                         ? h('div', { className: 'od-block od-ownership-block' },

@@ -127,6 +127,7 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     "source_url": (raw.get("source_url") or "").strip(),
                     "notes": (raw.get("notes") or "").strip(),
                     "download_expected_bytes": expected_bytes,
+                    "download_source_status": (raw.get("download_source_status") or "").strip(),
                 })
     except Exception as exc:
         warnings.append(f"cannot read components for {dataset_id}: {exc}")

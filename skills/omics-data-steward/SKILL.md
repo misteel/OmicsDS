@@ -125,6 +125,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 - `source_url` 继续表示来源页面，不要求它是直链；不要把仅有的来源页面自动复制为 `downloads.tsv` 的 `url`。
 - 补录既有 `downloads.tsv` 时：从官方 API/目录获取直接文件 URL 与可确认的 `size_bytes`，不得猜测或编造大小与 `sha256`（MD5 不能当 SHA-256），无法确认的 `sha256` 留空；只登记公开可访问文件，受控访问（如 GDC controlled、EGA 需授权）或私有数据不生成直链，保留 `source_url` 并在 `notes` 说明；抽样验证 URL 可达与大小；补录后运行 `omicsds refresh --json` 并确认 catalog 无 `download_manifest_error`。
 - 原始测序 reads 组件（SRA/ENA/ENCODE/GEO 等按 run 提供的 FASTQ/BAM，如 `raw_reads*`、`raw_fastq*`）仅保留研究级获取信息（GEO/SRA/ENA/BioProject/ENCODE 编号、来源页、核对的 run/文件/大小汇总），不登记逐文件 `downloads.tsv`，插件中这些组件不显示下载按钮；原始测序 reads 不存在官方单文件整合包直链，不要把 ENA filereport 的 URL 清单接口当作数据直链。若组件本身就是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip），仍按直接文件登记。
+- `components.tsv` 的可选列 `download_source_status` 用机器码区分组件获取方式，避免用“未登记直接下载源”笼统描述所有无直链组件：`direct`（已登记逐文件直链）、`too_many_files`（超过单组件 20 个文件上限，仅保留来源页与预计大小）、`study_level_only`（原始测序 reads 仅研究级获取）、`controlled_access`（受控访问）、`auth_required`（官方直链当前需登录认证）、`private_no_public_url`（私有数据）、`local_generated`（本地自生辅助文件）、`archive_package`（仅官方整包，本地为解包多文件）、`ambiguous_source`（来源待确认）、`no_public_direct_url`（无公开直链）。新增或修改组件获取方式时同步维护该列；没有直接来源时仍保留 `source_url`、`notes` 与可确认的 `download_size_bytes`。
 - 新增、迁移、编辑或手工修改 `dataset.yaml` 后运行 `omicsds refresh --json` 更新目录快照与 `INDEX.xlsx`。打开中的插件会自动检测目录更新并静默刷新，不需要用户再点“刷新”；不要只写 YAML 而不刷新目录。
 - 当前迁移路径：先 `migrate plan` 生成只读计划，确认复核项后，仅对确认过的数据集 `migrate apply`；不要跳过复核标记。
 - 旧盘原始数据只读；不要修改旧盘源数据。
@@ -133,7 +134,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 下载（仅用户明确要求时）：
 
-1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv`，确认目标组件未下载且已登记直接下载源；没有登记时说明“未登记直接下载源”仅表示 `downloads.tsv` 尚无该组件的直接文件地址（可能尚未补全核对，也可能来源仅提供页面或需受控访问），不代表一定没有直链；不要假装可以下载，也不要自行联网抓直链。
+1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv` 与组件的 `download_source_status` / `notes`，确认目标组件未下载且已登记直接下载源；没有逐文件登记时按状态准确说明（如“文件较多，仅提供来源页”“原始 reads，仅研究级获取”“受控访问，无公开直链”），不要笼统说成未找到来源，也不代表一定没有直链；没有直链行时不要假装可以下载，也不要自行联网抓直链。用户明确要求下载大数量级源时，可按来源 API 的官方文件清单顺序下载并校验，但必须先说明这是逐文件批量获取，不是单个整合包直链，并确认目标磁盘容量与串行写入安排。
 2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。代理错误时如实报告，不要擅自改直连绕过代理。
 3. 下载成功会创建独立 bundle、写 manifest 和 `component_files.tsv` 文件归属、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。插件中可对下载中任务暂停或取消、对已暂停/失败任务继续或移除；暂停/失败不自动恢复，重新打开插件且库在线时才自动续传未完成的中断任务。插件右上角下载图标与「下载目录」面板可统一查看和管理任务。
 
