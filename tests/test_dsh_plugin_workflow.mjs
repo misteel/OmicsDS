@@ -197,6 +197,8 @@ try {
     fs.readFileSync(path.join(dsDir, 'bundles', bundleId, 'files', 'processed', 'counts.tsv')),
     data,
   );
+  const ownershipText = fs.readFileSync(path.join(dsDir, 'component_files.tsv'), 'utf8');
+  assert.match(ownershipText, new RegExp(`^comp-host\\t${bundleId}\\tprocessed/counts\\.tsv$`, 'm'));
   assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${started.payload.job.id}.json.pid`)), false);
   const duplicateDownload = await invokeJson(downloadRoute, 'POST', {
     library_id: libraryId, dataset_id: 'SYN-HOST', component_ids: ['comp-host'],
@@ -223,6 +225,7 @@ try {
   assert.equal(catalog.datasets[0].components[0].local_status, 'not_downloaded');
   assert.equal(fs.existsSync(path.join(dsDir, 'bundles', bundleId)), false);
   assert.equal(fs.existsSync(path.join(dsDir, 'downloads.tsv')), true);
+  assert.doesNotMatch(fs.readFileSync(path.join(dsDir, 'component_files.tsv'), 'utf8'), /^comp-host\t/m);
 
   // 3) Download all again, then delete the dataset (content removed, shell to recycle bin).
   const again = await invokeJson(downloadRoute, 'POST', {

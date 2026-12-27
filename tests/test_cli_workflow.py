@@ -18,6 +18,7 @@ from unittest import mock
 
 from omicsds.catalog import load_catalog
 from omicsds.cli import main
+from omicsds.component_files import read_component_files
 from omicsds.library import create_library
 from omicsds.registry import catalog_cache_path
 from omicsds.util import dump_yaml
@@ -169,6 +170,14 @@ class CliWorkflowTest(unittest.TestCase):
             manifest = list(csv.DictReader(fh, delimiter="\t"))
         self.assertEqual({row["path"] for row in manifest}, {"processed/matrix.tsv", "processed/samples.tsv"})
         self.assertTrue(all(len(row["sha256"]) == 64 for row in manifest))
+        ownership = read_component_files(ds)
+        self.assertEqual(
+            [(row["component_id"], row["bundle_id"], row["path"]) for row in ownership],
+            [
+                ("comp-a", bundle_id, "processed/matrix.tsv"),
+                ("comp-a", bundle_id, "processed/samples.tsv"),
+            ],
+        )
         self.assertTrue((ds / "downloads.tsv").exists())
         cat = load_catalog(self.home)
         ds_rec = next(d for d in cat["datasets"] if d["dataset_id"] == "SYN-DL")
@@ -177,6 +186,8 @@ class CliWorkflowTest(unittest.TestCase):
         self.assertEqual(comp_rec["download_file_count"], 2)
         self.assertEqual(comp_rec["download_hash_count"], 2)
         self.assertEqual(len(comp_rec["download_paths"]), 2)
+        self.assertEqual(comp_rec["owned_file_count"], 2)
+        self.assertEqual(set(comp_rec["owned_file_paths"]), {"processed/matrix.tsv", "processed/samples.tsv"})
         self.assertIn("recycle_bin", cat)
 
         # No deletion happens without explicit --yes.
@@ -196,6 +207,7 @@ class CliWorkflowTest(unittest.TestCase):
         comp_a = next(row for row in comp_rows if row["component_id"] == "comp-a")
         self.assertEqual(comp_a["local_status"], "not_downloaded")
         self.assertEqual(comp_a["bundle_id"], "")
+        self.assertEqual(read_component_files(ds), [])
         self.assertTrue((ds / "downloads.tsv").exists())
 
         # --all selects only the component with a registered download manifest.

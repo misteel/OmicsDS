@@ -157,6 +157,47 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function downloadJobPercent(job) {
+      if (!job) return null;
+      if (job.status === 'done') return 100;
+      if (job.status === 'queued') return 0;
+      const p = job.progress || {};
+      let pct = Number.isFinite(Number(p.percent)) ? Number(p.percent) : null;
+      if (pct === null) {
+        const done = Number(p.bytes_done) || 0;
+        const total = Number(p.bytes_total) || 0;
+        if (total > 0) pct = (done / total) * 100;
+      }
+      return pct === null ? null : Math.max(0, Math.min(100, pct));
+    }
+
+    function downloadJobActions(job, handlers = {}, { canResume = true } = {}) {
+      if (!job) return [];
+      const btn = (label, title, onClick, danger = false, disabled = false) => h('button', {
+        type: 'button', className: `od-btn od-btn-sm${danger ? ' od-btn-danger' : ''}`,
+        onClick, title, disabled,
+      }, label);
+      if (job.status === 'queued' || job.status === 'running') {
+        return [
+          btn('暂停', '暂停下载并保留已下载分片，稍后可从断点继续', () => handlers.onPause?.(job.id)),
+          btn('取消下载', '终止并清理未完成的下载分片，不保留任务', () => handlers.onCancel?.(job.id), true),
+        ];
+      }
+      if (job.status === 'paused') {
+        return [
+          btn('继续下载', canResume ? '从已保留的分片继续下载' : '库离线，连接磁盘后才能继续下载', () => handlers.onContinue?.(job.id), false, !canResume),
+          btn('取消下载', '放弃已暂停的任务并清理未完成分片', () => handlers.onCancel?.(job.id), true),
+        ];
+      }
+      if (job.status === 'failed') {
+        return [
+          btn('重试下载', canResume ? '重新尝试并从已保留的分片继续' : '库离线，连接磁盘后才能重试下载', () => handlers.onContinue?.(job.id), false, !canResume),
+          btn('移除任务', '移除失败任务并清理未完成的临时分片', () => handlers.onCancel?.(job.id), true),
+        ];
+      }
+      return [];
+    }
+
     function escapeRegExp(s) {
       return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
@@ -486,6 +527,33 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function DownloadIcon({ active = false }) {
+      return h('svg', {
+        className: `od-downloadicon${active ? ' od-downloadicon-active' : ''}`,
+        viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': true, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('g', { className: 'od-download-arrow' },
+          h('path', { d: 'M12 3v11' }),
+          h('path', { d: 'm7.5 10 4.5 4.5 4.5-4.5' }),
+        ),
+        h('path', { d: 'M5 19.5h14' }),
+      );
+    }
+
+    function TrashIcon() {
+      return h('svg', {
+        className: 'od-btnicon', viewBox: '0 0 24 24', width: 15, height: 15, 'aria-hidden': true, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M4 7h16' }),
+        h('path', { d: 'M9 7V4h6v3' }),
+        h('path', { d: 'M6.5 7 7.5 20h9l1-13' }),
+        h('path', { d: 'M10 11v5' }),
+        h('path', { d: 'M14 11v5' }),
+      );
+    }
+
     function Fact({ label, children }) {
       return h('div', { className: 'od-fact' },
         h('dt', { className: 'od-fact-k' }, label),
@@ -666,36 +734,10 @@ window.__ModuleLoader__.load({
                   const downloadFiles = late ? (d.downloads || []).filter((row) => row.component_id === c.component_id) : [];
                   const downloadBytes = Number(c.download_bytes) || 0;
                   const hashCount = Number(c.download_hash_count) || 0;
-                  const jobActions = [];
-                  if (online && job) {
-                    if (job.status === 'queued' || job.status === 'running') {
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm', onClick: () => onPauseDownload(job.id),
-                        title: '暂停下载并保留已下载分片，稍后可从断点继续',
-                      }, '暂停'));
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm od-btn-danger', onClick: () => onCancelDownload(job.id),
-                        title: '终止并清理未完成的下载分片，不保留任务',
-                      }, '取消下载'));
-                    } else if (job.status === 'paused') {
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm', onClick: () => onRetryDownload(job.id),
-                        title: '从已保留的分片继续下载',
-                      }, '继续下载'));
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm od-btn-danger', onClick: () => onCancelDownload(job.id),
-                        title: '放弃已暂停的任务并清理未完成分片',
-                      }, '取消下载'));
-                    } else if (job.status === 'failed') {
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm', onClick: () => onRetryDownload(job.id),
-                      }, '重试下载'));
-                      jobActions.push(h('button', {
-                        type: 'button', className: 'od-btn od-btn-sm od-btn-danger', onClick: () => onCancelDownload(job.id),
-                        title: '移除失败任务并清理未完成的临时分片',
-                      }, '移除任务'));
-                    }
-                  }
+                  const ownedFiles = Array.isArray(c.owned_file_paths) ? c.owned_file_paths : [];
+                  const jobActions = online ? downloadJobActions(job, {
+                    onPause: onPauseDownload, onContinue: onRetryDownload, onCancel: onCancelDownload,
+                  }) : [];
                   return h('details', { key: c.component_id || c.name, className: 'od-comp' },
                     h('summary', { className: 'od-comp-sum' },
                       h('span', { className: 'od-chev', 'aria-hidden': true }, '›'),
@@ -749,6 +791,19 @@ window.__ModuleLoader__.load({
                             : h('div', { className: 'od-muted' }, '未记录来源链接'),
                         ),
                       ) : null,
+                      (c.local_status === 'downloaded' || c.local_status === 'partial') && ownedFiles.length
+                        ? h('div', { className: 'od-block od-ownership-block' },
+                            h('div', { className: 'od-label' }, '文件归属'),
+                            h('details', { className: 'od-more' },
+                              h('summary', null, `归属于此内容的 ${ownedFiles.length} 个文件`),
+                              h('ul', { className: 'od-pathlist' },
+                                ownedFiles.map((path, idx) => h('li', { key: `${path}-${idx}`, className: 'od-pathitem' },
+                                  h('code', { className: 'od-code' }, path),
+                                )),
+                              ),
+                            ),
+                          )
+                        : null,
                       jobView ? h('div', { className: `od-jobnote od-jobnote-${jobView.tone}` },
                         h('div', { className: 'od-jobline' },
                           jobView.active ? h(SpinnerIcon) : h(StatusDot, { tone: jobView.tone }),
@@ -1299,6 +1354,8 @@ window.__ModuleLoader__.load({
       const [downloadJobs, setDownloadJobs] = React.useState(() => initialJobs);
       const downloadJobsRef = React.useRef(initialJobs);
       const downloadStartingRef = React.useRef(false);
+      const [downloadPanelOpen, setDownloadPanelOpen] = React.useState(false);
+      const downloadPanelRef = React.useRef(null);
       const [actionDialog, setActionDialog] = React.useState(null);
       const [actionBusy, setActionBusy] = React.useState(false);
 
@@ -1474,6 +1531,19 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
       }, [actionDialog, actionBusy]);
+      React.useEffect(() => {
+        if (!downloadPanelOpen) return undefined;
+        const onDown = (e) => {
+          if (downloadPanelRef.current && !downloadPanelRef.current.contains(e.target)) setDownloadPanelOpen(false);
+        };
+        const onKey = (e) => { if (e.key === 'Escape') setDownloadPanelOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        window.addEventListener('keydown', onKey);
+        return () => {
+          document.removeEventListener('mousedown', onDown);
+          window.removeEventListener('keydown', onKey);
+        };
+      }, [downloadPanelOpen]);
       const cat = state.catalog || { libraries: [], datasets: [], assets: [], duplicates: [], warnings: [] };
       const datasets = cat.datasets || [];
       const libraries = cat.libraries || [];
@@ -1510,6 +1580,17 @@ window.__ModuleLoader__.load({
           setRenameName('');
         }
         setDialog(mode);
+      };
+
+      const switchDialogMode = (mode) => {
+        if (busy || picking || confirming) return;
+        setDialogError('');
+        setPicking(false);
+        setDialog(mode);
+        if (mode === 'create' && !form.name.trim()) {
+          const pathText = form.path.trim();
+          if (pathText) setForm((f) => ({ ...f, name: folderNameOf(pathText) }));
+        }
       };
 
       const startRename = (libraryId) => {
@@ -1898,13 +1979,71 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const downloadActive = downloadJobs.some((job) => job.status === 'queued' || job.status === 'running');
-      const anyBackgroundRunning = backgroundRunning || downloadActive;
+      const downloadActiveCount = downloadJobs.filter((job) => job.status === 'queued' || job.status === 'running').length;
       const trashCount = (cat.recycle_bin || []).length;
-      const refreshBusy = state.loading || anyBackgroundRunning;
-      const refreshTitle = anyBackgroundRunning
+      const refreshBusy = state.loading || backgroundRunning;
+      const refreshTitle = backgroundRunning
         ? '后台任务进行中，可继续浏览和编辑'
         : (state.loading ? '正在读取本地目录…' : '在后台重新扫描本地目录');
+      const sortedDownloadJobs = downloadJobs.slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      const downloadTargetOf = (job) => {
+        const dataset = datasets.find((item) => item.dataset_id === job.dataset_id && item.library_id === job.library_id);
+        const componentNames = (job.component_ids || []).map((id) => {
+          const component = (dataset?.components || []).find((item) => item.component_id === id);
+          return component?.name || id;
+        });
+        const library = libraries.find((item) => item.id === job.library_id);
+        return {
+          title: dataset?.title || job.dataset_id || '未命名数据集',
+          components: componentNames.join('、'),
+          library: library?.name || job.library_id || '',
+          online: Boolean(library?.online),
+        };
+      };
+      const downloadPanel = h('div', {
+        className: 'od-download-pop', id: 'od-download-panel', role: 'dialog', 'aria-label': '下载目录',
+      },
+        h('div', { className: 'od-download-pophead' },
+          h('div', null,
+            h('div', { className: 'od-download-poptitle' }, '下载目录'),
+            h('div', { className: 'od-small od-muted' },
+              downloadActiveCount ? `${downloadActiveCount} 个任务进行中` : (downloadJobs.length ? `${downloadJobs.length} 个任务` : '暂无任务'),
+            ),
+          ),
+          h('button', {
+            type: 'button', className: 'od-closebtn', onClick: () => setDownloadPanelOpen(false), 'aria-label': '关闭下载目录',
+          }, '×'),
+        ),
+        sortedDownloadJobs.length ? h('div', { className: 'od-download-list' }, sortedDownloadJobs.map((job) => {
+          const view = downloadJobView(job);
+          const pct = downloadJobPercent(job);
+          const target = downloadTargetOf(job);
+          const actions = downloadJobActions(job, {
+            onPause: pauseDownload, onContinue: retryDownload, onCancel: cancelDownload,
+          }, { canResume: target.online });
+          return h('div', { key: job.id, className: 'od-download-item' },
+            h('div', { className: 'od-download-rowtop' },
+              h('div', { className: 'od-download-target' },
+                h('div', { className: 'od-download-name', title: target.title }, target.title),
+                target.components ? h('div', { className: 'od-small od-muted od-download-components', title: target.components }, target.components) : null,
+              ),
+              h('span', { className: `od-comp-job od-comp-job-${view.tone}` }, view.label),
+            ),
+            pct !== null ? h('div', { className: 'od-progress', 'aria-hidden': true },
+              h('span', {
+                className: `od-progress-fill${job.status === 'failed' ? ' od-progress-fill-error' : ''}`,
+                style: { width: `${Math.round(pct)}%` },
+              }),
+            ) : null,
+            view.detail ? h('div', { className: 'od-small od-muted od-download-detail' }, view.detail) : null,
+            view.error ? h('div', { className: 'od-joberror' }, view.error) : null,
+            h('div', { className: 'od-download-foot' },
+              h('span', { className: 'od-small od-muted od-download-library' }, target.library),
+              actions.length ? h('div', { className: 'od-comp-actions' }, actions) : null,
+            ),
+          );
+        })) : h('div', { className: 'od-download-empty' }, '暂无下载任务'),
+      );
       const head = h('div', { className: 'od-head' },
         h('div', { className: 'od-heading' },
           h('h1', { className: 'od-title' }, '组学数据'),
@@ -1914,15 +2053,31 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button', 'aria-busy': refreshBusy, className: 'od-btn od-refreshbtn',
             onClick: manualRefresh, disabled: refreshBusy, title: refreshTitle,
-            'aria-label': anyBackgroundRunning ? '后台任务进行中' : '刷新',
+            'aria-label': backgroundRunning ? '后台任务进行中' : '刷新',
           }, refreshBusy ? h(SpinnerIcon) : '刷新'),
-          trashCount ? h('button', {
-            type: 'button', className: 'od-btn',
+          h('div', { className: 'od-download-wrap', ref: downloadPanelRef },
+            h('button', {
+              type: 'button', 'aria-busy': downloadActiveCount > 0,
+              className: `od-btn od-iconbtn od-downloadbtn${downloadActiveCount ? ' od-iconbtn-active' : ''}`,
+              'aria-label': downloadActiveCount ? `下载目录，${downloadActiveCount} 个任务进行中` : '下载目录',
+              'aria-expanded': downloadPanelOpen, 'aria-controls': 'od-download-panel',
+              onClick: () => setDownloadPanelOpen((open) => !open),
+              title: downloadActiveCount ? `下载目录（${downloadActiveCount} 个任务进行中）` : '下载目录',
+            },
+              h(DownloadIcon, { active: downloadActiveCount > 0 }),
+              downloadActiveCount ? h('span', { className: 'od-count-badge' }, downloadActiveCount) : null,
+            ),
+            downloadPanelOpen ? downloadPanel : null,
+          ),
+          h('button', {
+            type: 'button', className: 'od-btn od-btn-withicon',
             onClick: () => { setActionBusy(false); setActionDialog({ type: 'trash', error: '' }); },
-            'aria-label': `回收站，${trashCount} 项`, title: '查看回收站并恢复已删除的数据集壳子',
-          }, '回收站', h('span', { className: 'od-tab-count' }, trashCount)) : null,
-          h('button', { type: 'button', className: 'od-btn', onClick: () => openDialog('register') }, '登记已有库'),
-          h('button', { type: 'button', className: 'od-btn od-btn-primary', onClick: () => openDialog('create') }, '新建库'),
+            'aria-label': `回收站，${trashCount} 项`, title: '查看回收站，恢复或清空已删除的数据集壳子',
+          }, h(TrashIcon), '回收站', trashCount ? h('span', { className: 'od-tab-count' }, trashCount) : null),
+          h('button', {
+            type: 'button', className: 'od-btn od-btn-primary',
+            onClick: () => openDialog('create'), title: '新建空库或登记已有库',
+          }, '添加库'),
         ),
       );
 
@@ -1938,9 +2093,21 @@ window.__ModuleLoader__.load({
         className: 'od-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
         },
         h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : (dialog === 'create' ? '新建库' : '登记已有库')),
+          h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : '添加库'),
           h('button', { type: 'button', className: 'od-closebtn', onClick: () => setDialog(null), disabled: busy, 'aria-label': '关闭' }, '×'),
         ),
+        !confirmingCreate ? h('div', { className: 'od-mode-switch', role: 'tablist', 'aria-label': '添加库方式' },
+          h('button', {
+            type: 'button', role: 'tab', 'aria-selected': dialog === 'create',
+            className: `od-mode-tab${dialog === 'create' ? ' od-mode-tab-on' : ''}`,
+            onClick: () => switchDialogMode('create'),
+          }, '新建空库'),
+          h('button', {
+            type: 'button', role: 'tab', 'aria-selected': dialog === 'register',
+            className: `od-mode-tab${dialog === 'register' ? ' od-mode-tab-on' : ''}`,
+            onClick: () => switchDialogMode('register'),
+          }, '登记已有库'),
+        ) : null,
         confirmingCreate
           ? h(React.Fragment, null,
               h('p', { className: 'od-modal-desc' }, '请核对空库的位置和名称。创建后只初始化目录结构和索引，不复制数据。'),
@@ -2098,35 +2265,36 @@ window.__ModuleLoader__.load({
           );
         } else {
           const plan = a.plan;
-          const affected = plan.affected_components || [];
           const target = plan.target || {};
           const canDelete = plan.can_delete !== false;
+          const filesToDelete = Array.isArray(plan.files_to_delete) ? plan.files_to_delete : [];
+          const keptShared = Array.isArray(plan.kept_shared_files) ? plan.kept_shared_files : [];
           body = h(React.Fragment, null,
-            h('p', { className: 'od-modal-desc' }, '将删除该内容的本地文件，保留组件条目、用途、来源和下载清单；受影响组件会恢复为未下载。'),
+            h('p', { className: 'od-modal-desc' }, '只删除归属于该内容、且未被其他内容共享的本地文件；组件条目、用途、来源和下载清单保留，该内容恢复为未下载，其他组件不受影响。'),
             h('div', { className: 'od-confirm' },
               h('dl', { className: 'od-facts od-facts-comp' },
                 h(Fact, { label: '数据集' }, [plan.title || a.title, plan.dataset_id || a.dataset_id].filter(Boolean).join(' · ')),
                 h(Fact, { label: '内容' }, target.name || a.component_name || target.component_id || a.component_id),
                 h(Fact, { label: '将删除' }, `${Number(plan.estimated_files) || 0} 个文件 · ${formatAmount(plan.estimated_bytes || 0)}`),
+                keptShared.length ? h(Fact, { label: '共享保留' }, `${keptShared.length} 个文件仍归属其他内容，不会删除`) : null,
                 h(Fact, { label: '保留' }, '组件条目、来源链接、downloads.tsv 下载清单'),
               ),
             ),
-            affected.length > 1 ? h('div', { className: 'od-notice od-notice-warn' },
-              h('strong', null, `共享或嵌套目录：将一并清除 ${affected.length} 项内容的本地文件`),
+            plan.ownership_source === 'exclusive_directory' ? h('div', { className: 'od-notice od-notice-warn' },
+              '该内容尚未登记文件归属，当前目录与其他组件不重叠，因此按该独占目录内的文件进行删除；建议补充 component_files.tsv 明确到每个文件。',
+            ) : null,
+            keptShared.length ? h('div', { className: 'od-notice od-notice-warn' },
+              h('strong', null, '共享文件保留：以下文件仍归属于其他内容，不随本次删除清除'),
               h('ul', { className: 'od-danger-list' },
-                affected.map((item) => h('li', { key: item.component_id || item.name },
-                  `${item.name || item.component_id}${item.component_id ? `（${item.component_id}）` : ''}${item.bundle_id ? ` · ${item.bundle_id}` : ''}`,
-                )),
+                keptShared.map((item, idx) => h('li', { key: `${item.path}-${idx}` }, h('code', { className: 'od-code' }, item.path))),
               ),
             ) : null,
-            affected.length === 1 && affected[0].component_id !== (target.component_id || a.component_id) ? h('div', { className: 'od-notice od-notice-warn' },
-              `所选目录属于 ${affected[0].name || affected[0].component_id}，将一并清除该内容。`,
-            ) : null,
-            Array.isArray(plan.delete_roots) && plan.delete_roots.length ? h('details', { className: 'od-more' },
-              h('summary', null, '将删除的目录'),
+            filesToDelete.length ? h('details', { className: 'od-more' },
+              h('summary', null, `查看将删除的文件（${filesToDelete.length}）`),
               h('ul', { className: 'od-pathlist' },
-                plan.delete_roots.map((root, idx) => h('li', { key: `${root.bundle_id}-${idx}`, className: 'od-pathitem' },
-                  h('code', { className: 'od-code' }, `${root.bundle_id}/${root.local_dir || 'files 根目录'}`),
+                filesToDelete.map((item, idx) => h('li', { key: `${item.path}-${idx}`, className: 'od-pathitem' },
+                  h('code', { className: 'od-code' }, item.path),
+                  item.size_bytes !== null && item.size_bytes !== undefined ? h('span', { className: 'od-muted' }, formatAmount(item.size_bytes)) : null,
                 )),
               ),
             ) : null,
@@ -2177,8 +2345,10 @@ window.__ModuleLoader__.load({
               h('div', { className: 'od-empty-title' }, '还没有登记本地库'),
               h('div', { className: 'od-muted' }, '创建空库，或登记磁盘上已有的库。'),
               h('div', { className: 'od-empty-actions' },
-                h('button', { type: 'button', className: 'od-btn', onClick: () => openDialog('register') }, '登记已有库'),
-                h('button', { type: 'button', className: 'od-btn od-btn-primary', onClick: () => openDialog('create') }, '新建库'),
+                h('button', {
+                  type: 'button', className: 'od-btn od-btn-primary',
+                  onClick: () => openDialog('create'), title: '新建空库或登记已有库',
+                }, '添加库'),
               ),
             ) : null,
             !selected && libraries.length ? h(DatasetList, {
@@ -2213,11 +2383,37 @@ window.__ModuleLoader__.load({
 .od-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 .od-root { color-scheme: light; }
 body[data-ds-dark-theme] .od-root { color-scheme: dark; }
-.od-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
+.od-head { position: relative; z-index: 10; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .od-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.od-iconbtn { position: relative; width: 32px; height: 32px; padding: 0; box-sizing: border-box; justify-content: center; }
+.od-iconbtn-active { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.od-iconbtn-active:hover:not(:disabled) { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
+.od-downloadicon { display: block; width: 16px; height: 16px; flex: none; overflow: visible; }
+.od-downloadicon-active .od-download-arrow { animation: od-download-bounce .9s ease-in-out infinite; }
+@keyframes od-download-bounce { 0%, 100% { transform: translateY(-1.5px); opacity: .55; } 45%, 62% { transform: translateY(2.5px); opacity: 1; } }
+.od-count-badge { position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.od-btn-withicon { gap: 6px; }
+.od-btnicon { display: block; width: 15px; height: 15px; flex: none; }
+.od-download-wrap { position: relative; display: inline-flex; }
+.od-download-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: min(390px, calc(100vw - 32px)); max-height: min(65vh, 520px); display: flex; flex-direction: column; overflow: hidden; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; box-shadow: 0 10px 30px color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent); }
+.od-download-pophead { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 11px 12px 9px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.od-download-poptitle { font-size: 13px; font-weight: 600; line-height: 1.45; }
+.od-download-list { overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.od-download-item { flex: none; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--dsw-alias-bg-base); }
+.od-download-rowtop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.od-download-target { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.od-download-name { font-size: 12.5px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.od-download-components { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-progress { height: 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; }
+.od-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); transition: width .25s ease; }
+.od-progress-fill-error { background: var(--dsw-alias-state-error-primary); }
+.od-download-detail { line-height: 1.45; overflow-wrap: anywhere; }
+.od-download-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.od-download-library { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-download-empty { padding: 22px 12px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
 .od-main { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; padding: 6px 28px 52px; }
 .od-page { max-width: 1180px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .od-view { display: flex; flex-direction: column; gap: 12px; }
@@ -2239,7 +2435,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); opacity: .9; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-btn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-select:focus-visible, .od-closebtn:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -2457,6 +2653,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-closebtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 21px; line-height: 1; padding: 0 2px; cursor: pointer; }
 .od-closebtn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
 .od-modal-desc { margin: -4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.55; }
+.od-mode-switch { display: flex; align-items: center; gap: 2px; padding: 2px; width: fit-content; max-width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.od-mode-tab { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12.5px; line-height: 1.5; padding: 4px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.od-mode-tab:hover { color: var(--dsw-alias-label-primary); }
+.od-mode-tab-on { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-weight: 550; box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 30%, transparent); }
 .od-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .od-pathrow { display: flex; align-items: center; gap: 8px; }
 .od-pathinput { flex: 1; min-width: 0; width: auto; }
@@ -2523,7 +2723,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-edit-grid { grid-template-columns: 1fr; }
   .od-edit-full { grid-column: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } .od-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .od-chev { transition: none; } .od-spinner, .od-downloadicon-active .od-download-arrow { animation: none; } .od-progress-fill { transition: none; } }
 /* Toolbar surfaces: this DSH build maps light-theme layer tokens to white and
    omits its newer muted/selected tokens, so the light palette is derived from
    the same DSH neutrals and the dark palette from white-alpha overlays. */

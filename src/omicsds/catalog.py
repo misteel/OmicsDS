@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .excel import build_index_rows, write_index_xlsx
+from .component_files import ComponentFilesError, read_component_files
 from .downloads import DownloadError, group_downloads, read_download_manifest
 from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
@@ -157,6 +158,16 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         download_error = str(exc)
         warnings.append(f"cannot read downloads.tsv for {dataset_id}: {exc}")
     grouped_downloads = group_downloads(download_rows) if download_rows else {}
+    ownership_rows: list[dict] = []
+    ownership_error: str | None = None
+    try:
+        ownership_rows = read_component_files(ds_dir)
+    except ComponentFilesError as exc:
+        ownership_error = str(exc)
+        warnings.append(f"cannot read component_files.tsv for {dataset_id}: {exc}")
+    ownership_by_component: dict[str, list[str]] = defaultdict(list)
+    for row in ownership_rows:
+        ownership_by_component[row["component_id"]].append(row["path"])
     for component in components:
         rows = grouped_downloads.get(component["component_id"], [])
         component["download_file_count"] = len(rows)
@@ -164,6 +175,9 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         component["download_size_complete"] = bool(rows) and all(row.get("size_bytes") is not None for row in rows)
         component["download_hash_count"] = sum(1 for row in rows if row.get("sha256"))
         component["download_paths"] = [row["path"] for row in rows]
+        owned_paths = ownership_by_component.get(component["component_id"], [])
+        component["owned_file_count"] = len(owned_paths)
+        component["owned_file_paths"] = list(owned_paths)
     study = doc.get("study")
     size = _num(doc.get("size_gib"))
     if size == "":
@@ -208,6 +222,7 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "components": components,
         "downloads": download_rows,
         "download_manifest_error": download_error,
+        "component_files_error": ownership_error,
         "derived_assets": [],
     }
     return ds

@@ -36,6 +36,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping
 
+from .component_files import (
+    COMPONENT_FILES_NAME,
+    ComponentFilesError,
+    read_component_files,
+    write_component_files,
+)
 from .transfer import _local_state, _write_manifest, render_dataset_readme, sha256_file
 from .util import (
     atomic_write_text,
@@ -1092,9 +1098,15 @@ def _commit_bundles(
     components_path = ds_dir / "components.tsv"
     dataset_path = ds_dir / "dataset.yaml"
     readme_path = ds_dir / "README.md"
+    ownership_path = ds_dir / COMPONENT_FILES_NAME
     old_components_bytes = components_path.read_bytes()
     old_dataset_bytes = dataset_path.read_bytes()
     old_readme_bytes = readme_path.read_bytes() if readme_path.exists() else None
+    old_ownership_bytes = ownership_path.read_bytes() if ownership_path.exists() else None
+    try:
+        existing_ownership = read_component_files(ds_dir)
+    except ComponentFilesError as exc:
+        raise _fail(f"无法读取 {COMPONENT_FILES_NAME}：{exc}", resumable=False) from exc
     existing_assets = _existing_assets(readme_path)
 
     plan: list[dict[str, Any]] = []
@@ -1190,10 +1202,23 @@ def _commit_bundles(
         new_dataset["size_gib"] = round(total_local_gib, 4)
         new_dataset["updated_at"] = now_iso()
         new_readme = render_dataset_readme(new_dataset, component_records, existing_assets)
+        replaced_components = set(component_ids)
+        ownership_rows = [
+            row for row in existing_ownership if row["component_id"] not in replaced_components
+        ]
+        for item in plan:
+            bundle_id = item["bundle_id"]
+            for record in item["records"]:
+                ownership_rows.append({
+                    "component_id": item["component_id"],
+                    "bundle_id": bundle_id,
+                    "path": record["path"],
+                })
 
         atomic_write_text(components_path, new_components_text)
         dump_yaml(dataset_path, new_dataset)
         atomic_write_text(readme_path, new_readme)
+        write_component_files(ds_dir, ownership_rows)
     except Exception:
         # Roll back any bundle already moved into the formal directory and all metadata.
         for final_dir, build_dir in reversed(moved):
@@ -1216,6 +1241,14 @@ def _commit_bundles(
                     _unlink(readme_path)
             else:
                 _restore_bytes(readme_path, old_readme_bytes)
+        except OSError:
+            pass
+        try:
+            if old_ownership_bytes is None:
+                if ownership_path.exists():
+                    _unlink(ownership_path)
+            else:
+                _restore_bytes(ownership_path, old_ownership_bytes)
         except OSError:
             pass
         if not bundles_dir_existed:
