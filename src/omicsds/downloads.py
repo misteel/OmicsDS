@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Download backend for omicsds.
 
-The module reads a dataset-local ``downloads.tsv`` manifest, downloads the listed
-files into library staging with HTTP Range resume, validates their actual size and
-SHA-256, and only then commits one new bundle per component and updates dataset
-metadata.  It never reads or writes the catalog cache (the CLI refreshes it).
+The module resolves each component's download source--preferring a runtime
+``bulk_source`` descriptor from ``components.tsv`` and falling back to the
+dataset-local ``downloads.tsv`` static manifest--then downloads the resolved
+files into library staging with HTTP Range resume, validates their actual size
+and SHA-256, and only then commits one new bundle per component and updates
+dataset metadata.  It never reads or writes the catalog cache (the CLI refreshes it).
 
 Public API
 ----------
@@ -23,10 +25,13 @@ import hashlib
 import http.client
 import importlib.util
 import io
+import json
 import math
 import os
 import re
+import shutil
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +47,7 @@ from .component_files import (
     read_component_files,
     write_component_files,
 )
+from .bulk import BulkError, resolve_bulk_source, validate_bulk_descriptor
 from .transfer import _local_state, _write_manifest, render_dataset_readme, sha256_file
 from .util import (
     atomic_write_text,
@@ -769,6 +775,48 @@ def _network_failure(url: str, exc: BaseException) -> DownloadError:
     return _fail(f"下载失败（{_display_url(url)}）: {reason}", resumable=True)
 
 
+def _is_transient_download_exception(exc: BaseException) -> bool:
+    if isinstance(exc, (
+        http.client.RemoteDisconnected,
+        ConnectionResetError,
+        ConnectionAbortedError,
+        BrokenPipeError,
+        http.client.BadStatusLine,
+    )):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, (
+            ssl.SSLEOFError,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            BrokenPipeError,
+            TimeoutError,
+            socket.timeout,
+            http.client.RemoteDisconnected,
+            http.client.BadStatusLine,
+        )):
+            return True
+        if isinstance(reason, ssl.SSLError) and "EOF" in str(reason).upper():
+            return True
+    return False
+
+
+def _open_with_transient_retry(opener: Any, request_factory: Callable[[], urllib.request.Request], url: str) -> Any:
+    """Retry a small number of connection-closed failures with the same opener/URL."""
+    attempts = 5
+    for index in range(attempts):
+        try:
+            return opener.open(request_factory(), timeout=DOWNLOAD_TIMEOUT)
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            if not _is_transient_download_exception(exc) or index + 1 >= attempts:
+                raise
+            time.sleep(min(1.0 * (2 ** index), 8.0))
+    raise _network_failure(url, RuntimeError("download retry exhausted"))
+
+
 def _fetch_one(
     opener: Any,
     *,
@@ -824,9 +872,12 @@ def _fetch_one(
         headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
         if use_range:
             headers["Range"] = f"bytes={part_size}-"
-        request = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            resp = opener.open(request, timeout=DOWNLOAD_TIMEOUT)
+            resp = _open_with_transient_retry(
+                opener,
+                lambda headers=headers: urllib.request.Request(url, headers=headers, method="GET"),
+                url,
+            )
         except urllib.error.HTTPError as exc:
             code = int(getattr(exc, "code", 0) or 0)
             error_headers = getattr(exc, "headers", None)
@@ -999,7 +1050,39 @@ def _initial_progress() -> dict[str, Any]:
         "current_bytes": 0,
         "current_total": None,
         "percent": 0.0,
+        "phase": "starting",
+        "phase_detail": "",
     }
+
+
+def _human_bytes(value: int) -> str:
+    amount = float(max(0, int(value)))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+        if amount < 1024.0 or unit == "PiB":
+            return f"{amount:.0f} {unit}" if unit == "B" else f"{amount:.2f} {unit}"
+        amount /= 1024.0
+    return f"{amount:.2f} PiB"
+
+
+def _collect_local_encode_accessions(ds_dir: Path, component_records: Iterable[Mapping[str, Any]]) -> set[str]:
+    """Collect ENCFF accessions owned by already-local components of this dataset."""
+    local_components = {
+        str(record.get("component_id") or "").strip()
+        for record in component_records
+        if str(record.get("local_status") or "").strip() in {"downloaded", "partial"}
+    }
+    if not local_components:
+        return set()
+    try:
+        ownership_rows = read_component_files(ds_dir)
+    except ComponentFilesError:
+        return set()
+    found: set[str] = set()
+    for row in ownership_rows:
+        if str(row.get("component_id") or "") not in local_components:
+            continue
+        found.update(re.findall(r"ENCFF[A-Z0-9]+", str(row.get("path") or "").upper()))
+    return found
 
 
 def _staging_component_key(index: int, cid: str) -> str:
@@ -1086,6 +1169,7 @@ def _commit_bundles(
     component_records: list[dict[str, str]],
     dataset_doc: dict[str, Any],
     job_id: str,
+    acquisition_sources: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Create one bundle per component and update components/dataset/README atomically."""
     bundles_dir = ds_dir / "bundles"
@@ -1137,18 +1221,35 @@ def _commit_bundles(
             records_sorted = sorted(records, key=lambda item: item["path"])
             local_dir = _common_parent_dir(record["path"] for record in records)
             component_bytes = sum(record["size_bytes"] for record in records)
+            acquisition = dict((acquisition_sources or {}).get(cid) or {})
+            mode = str(acquisition.get("mode") or "static")
+            if mode == "runtime":
+                bundle_source = str(acquisition.get("source") or "runtime:unknown")
+                bundle_note = (
+                    f"Runtime bulk manifest resolved by omicsds from {acquisition.get('summary') or bundle_source}; "
+                    "every file is verified against its resolved size and SHA-256 when provided."
+                )
+            elif mode == "static_fallback":
+                bundle_source = "downloads.tsv"
+                bundle_note = (
+                    "Downloaded from the downloads.tsv static fallback after runtime bulk-source resolution failed; "
+                    "every file is verified against its declared size and SHA-256 when provided."
+                )
+            else:
+                bundle_source = "downloads.tsv"
+                bundle_note = (
+                    "Downloaded from downloads.tsv by omicsds; every file is verified against its "
+                    "declared size and SHA-256 when provided."
+                )
             dump_yaml(build_dir / "bundle.yaml", {
                 "schema": "omics-bundle/v1",
                 "id": bundle_id,
                 "dataset_id": dataset_id,
-                "source": "downloads.tsv",
+                "source": bundle_source,
                 "acquired_at": now_iso(),
                 "files_count": len(records),
                 "size_bytes": component_bytes,
-                "note": (
-                    "Downloaded from downloads.tsv by omicsds; every file is verified against its "
-                    "declared size and SHA-256 when provided."
-                ),
+                "note": bundle_note,
                 "component_id": cid,
                 "job_id": job_id,
             })
@@ -1422,6 +1523,8 @@ def run_download_job(
         "resumable": False,
         "proxy": {"mode": "auto", "source": "pending", "label": "正在解析代理设置"},
         "progress": _initial_progress(),
+        "preflight": None,
+        "warnings": [],
         "result": None,
     }
     store = _JobStore(job_path, job)
@@ -1453,29 +1556,149 @@ def run_download_job(
         for cid in cids:
             _check_component_downloadable(ds_dir, cid, by_id[cid])
 
-        rows = read_download_manifest(ds_dir)
-        if not rows:
-            raise DownloadError(f"数据集 {did} 缺少 downloads.tsv 或其中没有下载条目")
-        groups = group_downloads(rows)
-        missing_entries = [cid for cid in cids if not groups.get(cid)]
+        static_error: DownloadError | None = None
+        static_rows: list[dict[str, Any]] = []
+        try:
+            static_rows = read_download_manifest(ds_dir)
+        except DownloadError as exc:
+            static_error = exc
+        static_groups = group_downloads(static_rows) if static_rows else {}
+        bulk_descs: dict[str, dict[str, Any] | None] = {}
+        bulk_errors: dict[str, str] = {}
+        for cid in cids:
+            raw_bulk = (by_id[cid].get("bulk_source") or "").strip()
+            if not raw_bulk:
+                bulk_descs[cid] = None
+                continue
+            try:
+                bulk_descs[cid] = validate_bulk_descriptor(json.loads(raw_bulk))
+            except Exception as exc:
+                bulk_descs[cid] = None
+                bulk_errors[cid] = f"组件 {cid} 的 bulk_source 描述无效：{exc}"
+        if static_error is not None:
+            for cid in cids:
+                if bulk_descs.get(cid) is not None:
+                    continue
+                if bulk_errors.get(cid):
+                    if not static_groups.get(cid):
+                        raise DownloadError(
+                            bulk_errors[cid] + "；downloads.tsv 无法读取，不能作为静态兜底"
+                        )
+                    continue
+                if not static_groups.get(cid):
+                    raise static_error
+            job["warnings"].append(
+                _safe_text(f"downloads.tsv 无法读取（{static_error}）；本次仅使用运行时来源", 1000)
+            )
+        for cid in cids:
+            if bulk_descs.get(cid) is not None or static_groups.get(cid):
+                continue
+            if bulk_errors.get(cid):
+                raise DownloadError(
+                    bulk_errors[cid] + "；downloads.tsv 中没有该组件的静态兜底清单"
+                )
+        missing_entries = [cid for cid in cids if not static_groups.get(cid) and bulk_descs.get(cid) is None and not bulk_errors.get(cid)]
         if missing_entries:
             raise DownloadError("以下组件在 downloads.tsv 中没有下载条目: " + ", ".join(missing_entries))
+
+        opener = _make_opener(proxy_info, opener_factory)
+        local_encff = _collect_local_encode_accessions(ds_dir, component_records)
+        resolver_cache: dict[str, Any] = {}
+        groups: dict[str, list[dict[str, Any]]] = {}
+        acquisition_sources: dict[str, dict[str, str]] = {}
+        for cid in cids:
+            static_entries = list(static_groups.get(cid) or [])
+            desc = bulk_descs.get(cid)
+            if desc is not None:
+                job["progress"] = {
+                    **_initial_progress(),
+                    "phase": "resolving",
+                    "phase_detail": f"正在解析 {cid} 的来源清单…",
+                    "files_total": desc["expected_file_count"],
+                    "bytes_total": desc["expected_bytes"],
+                }
+                store.save()
+                try:
+                    resolved = resolve_bulk_source(
+                        desc,
+                        cid,
+                        opener=opener,
+                        local_accessions=local_encff,
+                        cache=resolver_cache,
+                    )
+                except BulkError as exc:
+                    if static_entries:
+                        message = f"组件 {cid} 运行时来源解析失败，已使用 downloads.tsv 静态清单兜底：{exc}"
+                        job["warnings"].append(_safe_text(message, 1000))
+                        groups[cid] = static_entries
+                        acquisition_sources[cid] = {
+                            "mode": "static_fallback",
+                            "source": "downloads.tsv",
+                            "label": "静态清单兜底",
+                            "summary": "downloads.tsv",
+                        }
+                        continue
+                    raise DownloadError(
+                        f"组件 {cid} 运行时来源解析失败：{exc}；downloads.tsv 中没有该组件的静态兜底清单，已中止"
+                    ) from exc
+                groups[cid] = list(resolved["rows"])
+                acquisition_sources[cid] = {
+                    "mode": "runtime",
+                    "source": resolved["source"],
+                    "label": resolved["label"],
+                    "summary": resolved["summary"],
+                }
+            else:
+                if bulk_errors.get(cid) and static_entries:
+                    job["warnings"].append(_safe_text(bulk_errors[cid] + "；已使用 downloads.tsv 静态清单兜底", 1000))
+                groups[cid] = static_entries
+                acquisition_sources[cid] = {
+                    "mode": "static_fallback" if bulk_errors.get(cid) else "static",
+                    "source": "downloads.tsv",
+                    "label": "downloads.tsv 静态清单",
+                    "summary": "downloads.tsv",
+                }
 
         tasks: list[_FileTask] = []
         for index, cid in enumerate(cids):
             comp_dir = files_dir / _staging_component_key(index, cid)
+            if not groups.get(cid):
+                raise DownloadError(f"组件 {cid} 没有可下载条目")
             for row in groups[cid]:
+                if str(row.get("component_id") or "") != cid:
+                    raise DownloadError(f"组件 {cid} 的下载清单包含其他组件条目")
+                rel_path = _validate_download_path(row["path"], f"组件 {cid} 下载清单")
+                url = _validate_download_url(row["url"], f"组件 {cid} 下载清单")
                 tasks.append(_FileTask(
                     component_id=cid,
-                    path=row["path"],
-                    url=row["url"],
+                    path=rel_path,
+                    url=url,
                     expected_size=row["size_bytes"],
                     expected_sha256=row["sha256"],
-                    target=comp_dir.joinpath(*row["path"].split("/")),
+                    target=comp_dir.joinpath(*rel_path.split("/")),
                 ))
         files_total = len(tasks)
         bytes_total_known = sum(task.expected_size or 0 for task in tasks)
         all_sizes_known = all(task.expected_size is not None for task in tasks)
+        try:
+            disk = shutil.disk_usage(lib_root)
+            free_bytes = int(disk.free)
+        except OSError as exc:
+            raise DownloadError(f"无法检查目标磁盘剩余空间：{exc}") from exc
+        if bytes_total_known > free_bytes:
+            required_text = (
+                f"需要 {bytes_total_known} 字节" if all_sizes_known
+                else f"已知需要至少 {bytes_total_known} 字节"
+            )
+            raise DownloadError(
+                f"目标磁盘空间不足：{required_text}（约 {_human_bytes(bytes_total_known)}），"
+                f"可用 {free_bytes} 字节（约 {_human_bytes(free_bytes)}）；已中止，未写入数据"
+            )
+        job["preflight"] = {
+            "required_bytes": bytes_total_known,
+            "free_bytes": free_bytes,
+            "all_sizes_known": all_sizes_known,
+        }
         job["progress"] = {
             "files_total": files_total,
             "files_done": 0,
@@ -1485,10 +1708,11 @@ def run_download_job(
             "current_bytes": 0,
             "current_total": None,
             "percent": 0.0,
+            "phase": "downloading",
+            "phase_detail": "",
         }
         store.save()
 
-        opener = _make_opener(proxy_info, opener_factory)
         os.makedirs(long_path(files_dir), exist_ok=True)
 
         completed_bytes = 0
@@ -1524,14 +1748,22 @@ def run_download_job(
                 )
                 save_progress()
 
-            size, digest = _fetch_one(
-                opener,
-                url=task.url,
-                target=task.target,
-                expected_size=task.expected_size,
-                expected_sha256=task.expected_sha256,
-                on_progress=on_file_progress,
-            )
+            max_file_attempts = 3 if acquisition_sources.get(task.component_id, {}).get("mode") == "runtime" else 1
+            for file_attempt in range(max_file_attempts):
+                try:
+                    size, digest = _fetch_one(
+                        opener,
+                        url=task.url,
+                        target=task.target,
+                        expected_size=task.expected_size,
+                        expected_sha256=task.expected_sha256,
+                        on_progress=on_file_progress,
+                    )
+                    break
+                except DownloadError as exc:
+                    if file_attempt + 1 >= max_file_attempts or not getattr(exc, "resumable", False):
+                        raise
+                    time.sleep(1.5 * (file_attempt + 1))
             task.actual_size = size
             task.actual_sha256 = digest
             completed_bytes += size
@@ -1555,7 +1787,9 @@ def run_download_job(
             component_records=component_records,
             dataset_doc=dataset_doc,
             job_id=job_id,
+            acquisition_sources=acquisition_sources,
         )
+        result["sources"] = acquisition_sources
         cleanup_warning: str | None = None
         try:
             remove_tree(job_root)
@@ -1573,6 +1807,8 @@ def run_download_job(
             "current_bytes": 0,
             "current_total": None,
             "percent": 100.0,
+            "phase": "done",
+            "phase_detail": "",
         })
         job["status"] = "done"
         job["error"] = None

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
 from collections import defaultdict
 from datetime import datetime
@@ -12,6 +13,7 @@ from typing import Any
 
 from .excel import build_index_rows, write_index_xlsx
 from .component_files import ComponentFilesError, read_component_files
+from .bulk import BulkError, validate_bulk_descriptor
 from .downloads import DownloadError, group_downloads, read_download_manifest
 from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
@@ -112,6 +114,23 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     continue
                 raw_expected = (raw.get("download_size_bytes") or "").strip()
                 expected_bytes = int(raw_expected) if raw_expected.isdigit() else None
+                raw_bulk = (raw.get("bulk_source") or "").strip()
+                bulk_source: dict | None = None
+                if raw_bulk:
+                    try:
+                        bulk_source = validate_bulk_descriptor(json.loads(raw_bulk))
+                    except (BulkError, ValueError, TypeError) as exc:
+                        warnings.append(
+                            f"invalid bulk_source for {dataset_id}/{(raw.get('component_id') or '').strip()}: {exc}"
+                        )
+                if bulk_source is not None:
+                    bulk_expected = int(bulk_source["expected_bytes"])
+                    if expected_bytes is not None and expected_bytes != bulk_expected:
+                        warnings.append(
+                            f"download_size_bytes mismatch for {dataset_id}/{(raw.get('component_id') or '').strip()}: "
+                            f"{expected_bytes} != {bulk_expected}; using bulk_source"
+                        )
+                    expected_bytes = bulk_expected
                 rows.append({
                     "dataset_id": dataset_id,
                     "component_id": (raw.get("component_id") or "").strip(),
@@ -127,6 +146,11 @@ def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[d
                     "source_url": (raw.get("source_url") or "").strip(),
                     "notes": (raw.get("notes") or "").strip(),
                     "download_expected_bytes": expected_bytes,
+                    "download_expected_files": (
+                        int(bulk_source["expected_file_count"]) if bulk_source is not None else None
+                    ),
+                    "download_bulk_ready": bulk_source is not None,
+                    "bulk_source": bulk_source,
                     "download_source_status": (raw.get("download_source_status") or "").strip(),
                 })
     except Exception as exc:
@@ -178,6 +202,11 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         component["download_bytes"] = sum(row["size_bytes"] for row in rows if row.get("size_bytes") is not None)
         component["download_size_complete"] = bool(rows) and all(row.get("size_bytes") is not None for row in rows)
         component["download_hash_count"] = sum(1 for row in rows if row.get("sha256"))
+        known_sizes = [int(row["size_bytes"]) for row in rows if row.get("size_bytes") is not None]
+        component["download_max_file_bytes"] = max(known_sizes) if known_sizes else 0
+        component["download_large_file_count"] = sum(1 for size in known_sizes if size > 1024**3)
+        if component.get("download_expected_files") is None and rows:
+            component["download_expected_files"] = len(rows)
         if component.get("download_expected_bytes") is None and rows and component["download_size_complete"]:
             component["download_expected_bytes"] = component["download_bytes"]
         owned_paths = ownership_by_component.get(component["component_id"], [])

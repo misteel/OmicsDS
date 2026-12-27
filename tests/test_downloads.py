@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -28,6 +29,7 @@ from omicsds.downloads import (
     resolve_proxy,
     run_download_job,
 )
+from omicsds.bulk import BulkError
 from omicsds.transfer import render_dataset_readme
 from omicsds.util import dump_yaml, load_yaml, local_data_dir, read_json
 
@@ -1627,6 +1629,224 @@ class DownloadJobProxyTest(_DownloadJobTestBase):
             self.assertEqual(len(file_state.requests), 1)
             bundle_id = job["result"]["bundle_ids"]["raw"]
             self.assertEqual((ds_dir / "bundles" / bundle_id / "files" / "data.bin").read_bytes(), payload)
+
+
+class DownloadJobRuntimeBulkTest(_DownloadJobTestBase):
+    @staticmethod
+    def _bulk_desc(size: int, count: int = 1) -> dict:
+        return {
+            "provider": "geo", "series": "GSE316389", "scope": "gsm_suppl",
+            "include_suffixes": [".bw"], "expected_file_count": count, "expected_bytes": size,
+        }
+
+    def _runtime_result(self, cid: str, url: str, size: int) -> dict:
+        return {
+            "component_id": cid,
+            "provider": "geo",
+            "rows": [{
+                "component_id": cid,
+                "path": f"{cid}/GSM123/file.bw",
+                "url": url,
+                "size_bytes": size,
+                "sha256": None,
+            }],
+            "file_count": 1,
+            "bytes_total": size,
+            "label": "GEO · GSE316389",
+            "source": "runtime:geo:GSE316389",
+            "summary": "GEO GSE316389 样本级补充文件（测试）",
+        }
+
+    def test_runtime_source_takes_priority_uses_same_proxy_opener_and_records_source(self):
+        runtime_payload = b"runtime-payload" * 200
+        static_payload = b"static-fallback-payload" * 100
+        state = _FileServerState({"/runtime.bin": runtime_payload, "/static.bin": static_payload})
+        captured: dict = {}
+        created_openers: list = []
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            base = f"http://127.0.0.1:{srv.port}"
+            desc = self._bulk_desc(len(runtime_payload))
+            header = STANDARD_COMPONENT_FIELDS + ["bulk_source"]
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw", bulk_source=json.dumps(desc))],
+                component_header=header,
+                downloads=[download_row("raw", "raw/static.bin", base + "/static.bin", len(static_payload))],
+            )
+            downloads_before = (ds_dir / "downloads.tsv").read_bytes()
+
+            def factory(proxy_info):
+                self.assertEqual(proxy_info["mode"], "none")
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                created_openers.append(opener)
+                return opener
+
+            def fake_resolve(descriptor, cid, **kwargs):
+                captured["descriptor"] = descriptor
+                captured["cid"] = cid
+                captured.update(kwargs)
+                return self._runtime_result(cid, base + "/runtime.bin", len(runtime_payload))
+
+            with mock.patch("omicsds.downloads.resolve_bulk_source", side_effect=fake_resolve):
+                job = run_download_job(
+                    self.lib, "SYN-DL", ["raw"], home=self.home,
+                    opener_factory=factory,
+                )
+
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(captured["cid"], "raw")
+            self.assertEqual(captured["descriptor"]["provider"], "geo")
+            self.assertIs(captured["opener"], created_openers[0], "runtime resolution must share the download opener")
+            self.assertEqual([req["path"] for req in state.requests], ["/runtime.bin"])
+            self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), downloads_before)
+            self.assertEqual(job["warnings"], [])
+            self.assertEqual(job["progress"]["phase"], "done")
+            self.assertEqual(job["preflight"]["required_bytes"], len(runtime_payload))
+            self.assertGreater(job["preflight"]["free_bytes"], 0)
+            self.assertEqual(job["result"]["sources"]["raw"]["mode"], "runtime")
+            self.assertEqual(job["result"]["sources"]["raw"]["source"], "runtime:geo:GSE316389")
+            bundle_id = job["result"]["bundle_ids"]["raw"]
+            bundle_yaml = load_yaml(ds_dir / "bundles" / bundle_id / "bundle.yaml")
+            self.assertEqual(bundle_yaml["source"], "runtime:geo:GSE316389")
+            self.assertIn("Runtime bulk manifest resolved", bundle_yaml["note"])
+            self.assertEqual(
+                (ds_dir / "bundles" / bundle_id / "files" / "raw" / "GSM123" / "file.bw").read_bytes(),
+                runtime_payload,
+            )
+
+    def test_runtime_failure_falls_back_to_static_manifest_with_warning(self):
+        static_payload = b"static-fallback" * 150
+        state = _FileServerState({"/static.bin": static_payload, "/runtime.bin": b"should-not-download"})
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            base = f"http://127.0.0.1:{srv.port}"
+            desc = self._bulk_desc(len(static_payload) + 1)
+            header = STANDARD_COMPONENT_FIELDS + ["bulk_source"]
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw", bulk_source=json.dumps(desc))],
+                component_header=header,
+                downloads=[download_row("raw", "raw/static.bin", base + "/static.bin", len(static_payload))],
+            )
+            with mock.patch(
+                "omicsds.downloads.resolve_bulk_source",
+                side_effect=BulkError("模拟运行时清单不一致"),
+            ):
+                job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home)
+
+            self.assertEqual(job["status"], "done")
+            self.assertEqual([req["path"] for req in state.requests], ["/static.bin"])
+            self.assertEqual(len(job["warnings"]), 1)
+            self.assertIn("运行时来源解析失败", job["warnings"][0])
+            self.assertIn("模拟运行时清单不一致", job["warnings"][0])
+            self.assertIn("静态清单兜底", job["warnings"][0])
+            self.assertEqual(job["result"]["sources"]["raw"]["mode"], "static_fallback")
+            bundle_id = job["result"]["bundle_ids"]["raw"]
+            bundle_yaml = load_yaml(ds_dir / "bundles" / bundle_id / "bundle.yaml")
+            self.assertEqual(bundle_yaml["source"], "downloads.tsv")
+            self.assertIn("static fallback", bundle_yaml["note"])
+
+    def test_invalid_bulk_descriptor_with_static_manifest_falls_back_with_warning(self):
+        payload = b"static-after-invalid-descriptor"
+        state = _FileServerState({"/data.bin": payload})
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            url = f"http://127.0.0.1:{srv.port}/data.bin"
+            header = STANDARD_COMPONENT_FIELDS + ["bulk_source"]
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw", bulk_source="{not valid json")],
+                component_header=header,
+                downloads=[download_row("raw", "raw/data.bin", url, len(payload))],
+            )
+            job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home)
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(job["result"]["sources"]["raw"]["mode"], "static_fallback")
+            self.assertEqual(len(job["warnings"]), 1)
+            self.assertIn("bulk_source 描述无效", job["warnings"][0])
+            self.assertEqual(len(state.requests), 1)
+            self.assertTrue((ds_dir / "bundles").exists())
+
+    def test_runtime_failure_without_static_fallback_aborts_without_bundles(self):
+        with offline_proxy_env():
+            desc = self._bulk_desc(123)
+            header = STANDARD_COMPONENT_FIELDS + ["bulk_source"]
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw", bulk_source=json.dumps(desc))],
+                component_header=header,
+                downloads=None,
+            )
+            components_before = (ds_dir / "components.tsv").read_bytes()
+            job_file = self.root / "jobs" / "bulk-fail.json"
+            with mock.patch(
+                "omicsds.downloads.resolve_bulk_source",
+                side_effect=BulkError("解析到 0 个文件，描述符预计 1 个"),
+            ):
+                with self.assertRaises(DownloadError) as ctx:
+                    run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
+            self.assertIn("运行时来源解析失败", str(ctx.exception))
+            self.assertIn("没有该组件的静态兜底清单", str(ctx.exception))
+            self.assertEqual((ds_dir / "components.tsv").read_bytes(), components_before)
+            self.assertFalse((ds_dir / "bundles").exists())
+            failed = read_json(job_file)
+            self.assertEqual(failed["status"], "failed")
+            self.assertFalse(failed["resumable"])
+            self.assertIsNone(failed["result"])
+
+    def test_runtime_source_auto_resumes_mid_file_network_drop(self):
+        payload = bytes((i * 37 + 11) % 256 for i in range(160_000))
+        state = _FileServerState({"/runtime.bin": payload})
+        state.interrupt["/runtime.bin"] = 45_000
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            base = f"http://127.0.0.1:{srv.port}"
+            desc = self._bulk_desc(len(payload))
+            header = STANDARD_COMPONENT_FIELDS + ["bulk_source"]
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw", bulk_source=json.dumps(desc))],
+                component_header=header,
+                downloads=None,
+            )
+            with mock.patch(
+                "omicsds.downloads.resolve_bulk_source",
+                return_value=self._runtime_result("raw", base + "/runtime.bin", len(payload)),
+            ), mock.patch("omicsds.downloads.time.sleep"):
+                job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home)
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(len(state.requests), 2)
+            self.assertNotIn("range", state.requests[0]["headers"])
+            self.assertEqual(state.requests[1]["headers"].get("range"), "bytes=45000-")
+            self.assertEqual(job["progress"]["files_done"], 1)
+            self.assertEqual(job["progress"]["bytes_done"], len(payload))
+            bundle_id = job["result"]["bundle_ids"]["raw"]
+            stored = ds_dir / "bundles" / bundle_id / "files" / "raw" / "GSM123" / "file.bw"
+            self.assertEqual(stored.read_bytes(), payload)
+
+    def test_capacity_preflight_fails_before_any_download_and_reports_need_and_free(self):
+        payload = b"x" * 100
+        state = _FileServerState({"/data.bin": payload})
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            url = f"http://127.0.0.1:{srv.port}/data.bin"
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw")],
+                downloads=[download_row("raw", "raw/data.bin", url, len(payload))],
+            )
+            components_before = (ds_dir / "components.tsv").read_bytes()
+            job_file = self.root / "jobs" / "no-space.json"
+            with mock.patch("omicsds.downloads.shutil.disk_usage", return_value=mock.Mock(free=10)):
+                with self.assertRaises(DownloadError) as ctx:
+                    run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
+            message = str(ctx.exception)
+            self.assertIn("目标磁盘空间不足", message)
+            self.assertIn("需要 100 字节", message)
+            self.assertIn("可用 10 字节", message)
+            self.assertIn("未写入数据", message)
+            self.assertEqual(state.requests, [])
+            self.assertEqual((ds_dir / "components.tsv").read_bytes(), components_before)
+            self.assertFalse((ds_dir / "bundles").exists())
+            failed = read_json(job_file)
+            self.assertEqual(failed["status"], "failed")
+            self.assertFalse(failed["resumable"])
 
 
 if __name__ == "__main__":

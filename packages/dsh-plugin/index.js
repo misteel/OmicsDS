@@ -68,6 +68,19 @@ function readCache(home) {
   }
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let value = n;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return index === 0 ? `${value.toFixed(0)} B` : `${value.toFixed(2)} ${units[index]}`;
+}
+
 function sendJson(res, status, obj) {
   try {
     if (res.writableEnded) return;
@@ -378,8 +391,57 @@ export function apply(ctx, config = {}) {
         current_bytes: Number(progress.current_bytes) || 0,
         current_total: Number.isFinite(Number(progress.current_total)) ? Number(progress.current_total) : null,
         percent: Number.isFinite(Number(progress.percent)) ? Number(progress.percent) : null,
+        phase: progress.phase || null,
+        phase_detail: progress.phase_detail || '',
       },
+      preflight: job.preflight && typeof job.preflight === 'object' ? {
+        required_bytes: Number.isFinite(Number(job.preflight.required_bytes)) ? Number(job.preflight.required_bytes) : null,
+        free_bytes: Number.isFinite(Number(job.preflight.free_bytes)) ? Number(job.preflight.free_bytes) : null,
+        all_sizes_known: job.preflight.all_sizes_known !== false,
+      } : null,
+      warnings: Array.isArray(job.warnings) ? job.warnings.map(String).slice(0, 10) : [],
     };
+  }
+
+  function isDownloadableComponent(component) {
+    return Boolean(component) && (Number(component.download_file_count) > 0 || component.download_bulk_ready === true);
+  }
+
+  function ensureDownloadSpace(library, components) {
+    let required = 0;
+    let allKnown = true;
+    for (const component of components) {
+      if (!component) continue;
+      const expected = Number(component.download_expected_bytes);
+      if (Number.isFinite(expected) && expected > 0) {
+        required += expected;
+        if (component.download_bulk_ready === true || component.download_size_complete) continue;
+        if (Number(component.download_file_count) > 0) allKnown = false;
+        continue;
+      }
+      const known = Number(component.download_bytes);
+      if (Number.isFinite(known) && known > 0) {
+        required += known;
+        allKnown = false;
+      } else {
+        allKnown = false;
+      }
+    }
+    if (!(required > 0)) return;
+    let free = null;
+    try {
+      const stat = fs.statfsSync(String(library?.path || ''));
+      free = Number(stat.bsize) * Number(stat.bavail);
+    } catch {
+      return;
+    }
+    if (!Number.isFinite(free)) return;
+    if (required > free) {
+      throw new Error(
+        `目标磁盘空间不足：${allKnown ? '需要' : '已知需要至少'} ${formatBytes(required)}（${required} 字节），`
+        + `可用 ${formatBytes(free)}（${free} 字节）；已中止，未开始下载`,
+      );
+    }
   }
 
   function downloadJobSnapshots() {
@@ -677,7 +739,10 @@ export function apply(ctx, config = {}) {
       progress: {
         files_total: 0, files_done: 0, bytes_total: null, bytes_done: 0,
         current_file: null, current_bytes: 0, current_total: null, percent: null,
+        phase: 'queued', phase_detail: '',
       },
+      preflight: null,
+      warnings: [],
       result: null,
     };
   }
@@ -1142,10 +1207,10 @@ export function apply(ctx, config = {}) {
       if (body.all === true) {
         componentIds = components
           .filter((component) => ['not_downloaded', 'unknown'].includes(component.local_status || 'unknown'))
-          .filter((component) => Number(component.download_file_count) > 0)
+          .filter(isDownloadableComponent)
           .map((component) => component.component_id)
           .filter((id) => !busyComponents.has(String(id)));
-        if (!componentIds.length) throw new Error('没有可下载的内容：请刷新目录确认未下载内容已登记直接下载源');
+        if (!componentIds.length) throw new Error('没有可下载的内容：请刷新目录确认未下载内容已登记直接下载源或运行时来源');
       } else {
         componentIds = Array.isArray(body.component_ids) ? body.component_ids.map((id) => String(id || '').trim()).filter(Boolean) : [];
         if (!componentIds.length) throw new Error('请选择要下载的内容');
@@ -1156,11 +1221,12 @@ export function apply(ctx, config = {}) {
           if (!['not_downloaded', 'unknown'].includes(component.local_status || 'unknown')) {
             throw new Error('该内容已有本地文件；如需重新下载，请先删除本地内容');
           }
-          if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
+          if (!isDownloadableComponent(component)) throw new Error('该内容尚未登记直接下载源或运行时来源');
           if (busyComponents.has(componentId)) throw new Error('该内容已有进行中、已暂停或待处理的任务');
         }
       }
       if (hasActiveDownloadFor(datasetId, componentIds)) throw new Error('所选内容已有下载任务');
+      ensureDownloadSpace(lib, componentIds.map((id) => components.find((item) => item.component_id === id)));
       const job = makeDownloadJob(lib, dataset, componentIds);
       writeDownloadJob(job);
       enqueueDownload(job.id);
@@ -1185,16 +1251,19 @@ export function apply(ctx, config = {}) {
       }
       const dataset = catalogDataset(catalog, String(job.library_id), String(job.dataset_id || ''));
       const components = Array.isArray(dataset.components) ? dataset.components : [];
+      const selectedComponents = [];
       for (const componentId of job.component_ids || []) {
         const component = components.find((item) => item.component_id === componentId);
         if (!component) throw new Error(`找不到内容：${componentId}`);
         if (!['not_downloaded', 'unknown'].includes(component.local_status || 'unknown')) {
           throw new Error('所选内容已有本地文件，无需重试下载');
         }
-        if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
+        if (!isDownloadableComponent(component)) throw new Error('该内容尚未登记直接下载源或运行时来源');
+        selectedComponents.push(component);
       }
       if (activeDownload && activeDownload.id === jobId) throw new Error('该下载任务仍在运行');
       if (hasActiveDownloadFor(String(job.dataset_id || ''), job.component_ids || [], jobId)) throw new Error('所选内容已有其他下载任务');
+      ensureDownloadSpace(lib, selectedComponents);
       const stamp = nowIso();
       writeDownloadJob({ ...job, status: 'queued', error: null, resumable: true, finished_at: null, updated_at: stamp });
       enqueueDownload(jobId);

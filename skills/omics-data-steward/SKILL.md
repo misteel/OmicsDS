@@ -1,6 +1,6 @@
 ---
 name: omics-data-steward
-description: "本地组学数据管理秘书。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要登记、下载、删除/恢复、收尾整理数据时使用。不负责联网找候选数据集；下载只使用已登记的直链清单；任何删除、移动或覆盖都先预览并经用户明确确认。"
+description: "本地组学数据管理秘书。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要登记、下载、删除/恢复、收尾整理数据时使用。不负责联网找候选数据集；下载按组件运行时来源或已登记静态直链清单；任何删除、移动或覆盖都先预览并经用户明确确认。"
 ---
 
 # 组学数据管理秘书（omicsds）
@@ -121,11 +121,12 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 - 不完整的信息写 `unknown` 或留空；`not_downloaded` 只用于已确认存在但未下载的组件。
 - 写元数据时按上面的“面向界面的文案约定”同时提供 `summary_short` 与组件的 `purpose_short`（能确认时）；详细证据放进 `summary`/`notes`。这样新登记的数据在插件里默认就是简短可读的介绍与用途。
 - 录入/迁移时按“一个组件一个文件或文件夹”组织本地内容：优先一个组件一个独立 bundle；若同一交付包保留多个组件共用一个 bundle，则每个组件各自占用互不重叠的单个文件或独立文件夹，绝不把父文件夹与其中子文件夹登记成两个组件，也不要让两个组件指向同一文件。实际数据文件保留在 `bundles/<bundle_id>/files/`，不要为了缩短路径随意移动；每个已下载组件按最终落盘位置写 `local_dir`，并逐文件登记 `component_files.tsv` 归属；目录或归属变化后同步更新并 refresh。已有旧数据若目录重叠/嵌套，不自动搬动；先向用户列出涉及的数据集、组件与拆分方案（移入独立文件夹或独立 bundle）及对既有脚本路径的影响，经明确确认后再拆分并更新元数据。
-- **完整可下载内容清单**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有直接下载源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。
+- **可下载来源登记**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记以下至少一种可下载来源：① 官方 API/目录可按项目、实验或文件编号解析的公开多文件来源，在 `components.tsv` 的可选列 `bulk_source` 写单行 JSON 描述（见下条），下载时由插件解析当前文件清单，不预存逐文件链接；② 其余可确认逐文件直链的来源，登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有可用下载来源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。
 - `source_url` 继续表示来源页面，不要求它是直链；不要把仅有的来源页面自动复制为 `downloads.tsv` 的 `url`。
 - 补录既有 `downloads.tsv` 时：从官方 API/目录获取直接文件 URL 与可确认的 `size_bytes`，不得猜测或编造大小与 `sha256`（MD5 不能当 SHA-256），无法确认的 `sha256` 留空；只登记公开可访问文件，受控访问（如 GDC controlled、EGA 需授权）或私有数据不生成直链，保留 `source_url` 并在 `notes` 说明；抽样验证 URL 可达与大小；补录后运行 `omicsds refresh --json` 并确认 catalog 无 `download_manifest_error`。
-- 原始测序 reads 组件（SRA/ENA/ENCODE/GEO 等按 run 提供的 FASTQ/BAM，如 `raw_reads*`、`raw_fastq*`）仅保留研究级获取信息（GEO/SRA/ENA/BioProject/ENCODE 编号、来源页、核对的 run/文件/大小汇总），不登记逐文件 `downloads.tsv`，插件中这些组件不显示下载按钮；原始测序 reads 不存在官方单文件整合包直链，不要把 ENA filereport 的 URL 清单接口当作数据直链。若组件本身就是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip），仍按直接文件登记。
-- `components.tsv` 的可选列 `download_source_status` 用机器码区分组件获取方式，避免用“未登记直接下载源”笼统描述所有无直链组件：`direct`（已登记逐文件直链）、`too_many_files`（超过单组件 20 个文件上限，仅保留来源页与预计大小）、`study_level_only`（原始测序 reads 仅研究级获取）、`controlled_access`（受控访问）、`auth_required`（官方直链当前需登录认证）、`private_no_public_url`（私有数据）、`local_generated`（本地自生辅助文件）、`archive_package`（仅官方整包，本地为解包多文件）、`ambiguous_source`（来源待确认）、`no_public_direct_url`（无公开直链）。新增或修改组件获取方式时同步维护该列；没有直接来源时仍保留 `source_url`、`notes` 与可确认的 `download_size_bytes`。
+- 未纳入 `bulk_source` 运行时批量模式的原始测序 reads 组件（当前主要为 SRA/ENA 按 run 提供的 FASTQ/BAM，如 `raw_reads*`、`raw_fastq*`）仅保留研究级获取信息（GEO/SRA/ENA/BioProject/ENCODE 编号、来源页、核对的 run/文件/大小汇总），不登记逐文件 `downloads.tsv`，插件中这些组件不显示下载按钮；已纳入 `bulk_source` 的 ENCODE 原始 reads 聚合组件由运行时来源解析后下载；原始测序 reads 不存在官方单文件整合包直链，不要把 ENA filereport 的 URL 清单接口当作数据直链。若组件本身就是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip），仍按直接文件登记。
+- `components.tsv` 的可选列 `download_source_status` 用机器码区分组件获取方式，避免用“未登记直接下载源”笼统描述所有无直链组件：`direct`（已登记逐文件直链）、`bulk_runtime`（已配置运行时批量来源）、`too_many_files`（超过单组件 20 个文件上限，仅保留来源页与预计大小）、`study_level_only`（未纳入运行时模式的原始测序 reads 仅研究级获取）、`controlled_access`（受控访问）、`auth_required`（官方直链当前需登录认证）、`private_no_public_url`（私有数据）、`local_generated`（本地自生辅助文件）、`archive_package`（仅官方整包，本地为解包多文件）、`ambiguous_source`（来源待确认）、`no_public_direct_url`（无公开直链）。新增或修改组件获取方式时同步维护该列；没有可用下载来源时仍保留 `source_url`、`notes` 与可确认的 `download_size_bytes`。
+- **运行时批量来源 `bulk_source`（Phase 1）**：`components.tsv` 可选列 `bulk_source` 存单行 JSON（不含制表符/换行），至少包含 `provider`、`expected_file_count`、`expected_bytes`；支持 `pride`（accession=PXD，categories/suffixes 筛选）、`encode`（experiments=ENCSR 列表，可选 include/exclude output categories、output_types、file_formats、assemblies、exclude_accessions）、`gdc`（file_ids 集合，或 manifest_url + exclude_file_names/file_ids + include_manifest_file）、`geo`（series=GSE、scope=gsm_suppl、include_suffixes）、`catlas`（base_url、include_suffixes）。仅登记公开可访问文件；受控、私有、需登录来源不写。运行时解析的文件数或总字节与描述符不符时中止且不写半成品；与 `downloads.tsv` 并存时运行时优先，解析失败记录任务告警后回退静态清单；两者都没有则不显示下载按钮。写入后运行 `omicsds refresh --json`，确认 catalog 暴露 `download_bulk_ready` 与预计文件数/字节；具体编号、实验列表与预计字节由私有审计逐项验证，不写进公开仓库。SRA/ENA 原始 reads 批量下载留待 Phase 2，当前仍按 `study_level_only` 处理。
 - 新增、迁移、编辑或手工修改 `dataset.yaml` 后运行 `omicsds refresh --json` 更新目录快照与 `INDEX.xlsx`。打开中的插件会自动检测目录更新并静默刷新，不需要用户再点“刷新”；不要只写 YAML 而不刷新目录。
 - 当前迁移路径：先 `migrate plan` 生成只读计划，确认复核项后，仅对确认过的数据集 `migrate apply`；不要跳过复核标记。
 - 旧盘原始数据只读；不要修改旧盘源数据。
@@ -134,9 +135,9 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 下载（仅用户明确要求时）：
 
-1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv` 与组件的 `download_source_status` / `notes`，确认目标组件未下载且已登记直接下载源；没有逐文件登记时按状态准确说明（如“文件较多，仅提供来源页”“原始 reads，仅研究级获取”“受控访问，无公开直链”），不要笼统说成未找到来源，也不代表一定没有直链；没有直链行时不要假装可以下载，也不要自行联网抓直链。用户明确要求下载大数量级源时，可按来源 API 的官方文件清单顺序下载并校验，但必须先说明这是逐文件批量获取，不是单个整合包直链，并确认目标磁盘容量与串行写入安排。
-2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。代理错误时如实报告，不要擅自改直连绕过代理。
-3. 下载成功会创建独立 bundle、写 manifest 和 `component_files.tsv` 文件归属、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。插件中可对下载中任务暂停或取消、对已暂停/失败任务继续或移除；暂停/失败不自动恢复，重新打开插件且库在线时才自动续传未完成的中断任务。插件右上角下载图标与「下载目录」面板可统一查看和管理任务。
+1. 先 `omicsds show <dataset_id> --json`，或检查 `components.tsv` 的 `bulk_source` / `download_source_status`、`downloads.tsv` 与 `notes`，确认目标组件未下载且存在可用下载源（`download_bulk_ready=true` 的运行时来源，或 `downloads.tsv` 的直接行）；两者都没有时按状态准确说明（如“文件较多，仅提供来源页”“原始 reads，仅研究级获取”“受控访问，无公开直链”），不要笼统说成未找到来源，也不代表一定没有直链；没有可用来源时不要假装可以下载，也不要自行联网抓直链。运行时来源由插件下载时解析，不要把手写 `bulk_source` 当作已经下载完成。用户明确要求下载大数量级源时，必须先说明这是逐文件批量获取、不是单个整合包直链，并确认目标磁盘容量与串行写入安排。
+2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。`--all` 会同时选择静态直链和有效 `bulk_source` 的未下载组件，运行时来源优先、静态清单兜底，不需要把逐文件链接写进元数据。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。运行时解析与文件下载共用同一代理 opener；代理错误时如实报告，不要擅自改直连绕过代理。
+3. 下载成功会创建独立 bundle、写 manifest 和 `component_files.tsv` 文件归属、更新组件与目录缓存；失败不会留下半成品 bundle。运行时来源遇到连接中断会在任务内从 `.part` 自动续传重试（最多 2 次）；静态来源部分文件中断后重试并从 `.part` 续传，服务器不支持断点时会重下该文件。开始下载前检查目标盘剩余空间，空间不足直接中止；运行时清单或总字节与描述符预计不符也会中止。插件中可对下载中任务暂停或取消、对已暂停/失败任务继续或移除；暂停/失败不自动恢复，重新打开插件且库在线时才自动续传未完成的中断任务。插件点击「可下载（N）」批量下载时，若包含超过 1 GiB 的文件会先弹窗列出全部下载项并默认全选，由用户勾选确认后再开始。插件右上角下载图标与「下载目录」面板可统一查看和管理任务。
 
 删除内容（先预览，再确认，最后才 `--yes`）：
 

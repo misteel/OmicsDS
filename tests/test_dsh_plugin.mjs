@@ -237,6 +237,72 @@ try {
 }
 console.log('omicsds DSH host cache smoke ok');
 
+// Runtime bulk components are downloadable; the Host rejects batches whose
+// known required bytes exceed free space before creating a job.
+const bulkHome = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-host-bulk-'));
+try {
+  const bulkLibrary = path.join(bulkHome, 'library');
+  fs.mkdirSync(path.join(bulkLibrary, '.omics-library'), { recursive: true });
+  fs.writeFileSync(path.join(bulkLibrary, '.omics-library', 'library.yaml'), 'id: LIB-BULK\nname: Bulk library\n', 'utf8');
+  fs.writeFileSync(path.join(bulkHome, 'catalog.json'), JSON.stringify({
+    schema: 'omics-catalog/v1',
+    libraries: [{ id: 'LIB-BULK', name: 'Bulk library', path: bulkLibrary, online: true }],
+    datasets: [
+      {
+        dataset_id: 'SYN-BULK', library_id: 'LIB-BULK', title: 'Bulk dataset',
+        components: [
+          {
+            component_id: 'bulk-comp', name: 'Runtime bulk', local_status: 'not_downloaded',
+            download_file_count: 0, download_bulk_ready: true, download_expected_files: 2,
+            download_expected_bytes: 100, download_size_complete: false,
+          },
+          {
+            component_id: 'static-comp', name: 'Static fallback', local_status: 'not_downloaded',
+            download_file_count: 1, download_bytes: 50, download_size_complete: true,
+            download_expected_bytes: 50, download_bulk_ready: false,
+          },
+        ],
+      },
+      {
+        dataset_id: 'SYN-HUGE', library_id: 'LIB-BULK', title: 'Too large dataset',
+        components: [{
+          component_id: 'huge-comp', name: 'Huge runtime bulk', local_status: 'not_downloaded',
+          download_file_count: 0, download_bulk_ready: true, download_expected_files: 1,
+          download_expected_bytes: 1e18, download_size_complete: false,
+        }],
+      },
+    ],
+    assets: [], duplicates: [], warnings: [],
+  }), 'utf8');
+  const fakeBulkCli = path.join(bulkHome, process.platform === 'win32' ? 'fake-cli.exe' : 'fake-cli');
+  fs.writeFileSync(fakeBulkCli, 'not a real executable', 'utf8');
+  const bulkRoutes = [];
+  let bulkCleanup;
+  plugin.apply({
+    webServer: { register(route) { bulkRoutes.push(route); return () => {}; } },
+    effect(effect) { bulkCleanup = effect(); return bulkCleanup; },
+  }, { home: bulkHome, cli: fakeBulkCli });
+  const bulkDownloadRoute = bulkRoutes.find((route) => route.path === '/omicsds/api/download');
+  const tooLarge = await invokeJson(bulkDownloadRoute, 'POST', {
+    library_id: 'LIB-BULK', dataset_id: 'SYN-HUGE', component_ids: ['huge-comp'],
+  });
+  assert.equal(tooLarge.status, 400);
+  assert.match(tooLarge.payload.error, /目标磁盘空间不足/);
+  assert.match(tooLarge.payload.error, /需要/);
+  assert.match(tooLarge.payload.error, /可用/);
+  const bulkAll = await invokeJson(bulkDownloadRoute, 'POST', {
+    library_id: 'LIB-BULK', dataset_id: 'SYN-BULK', all: true,
+  });
+  assert.equal(bulkAll.status, 200, JSON.stringify(bulkAll.payload));
+  assert.equal(bulkAll.payload.accepted, true);
+  assert.deepEqual(bulkAll.payload.job.component_ids, ['bulk-comp', 'static-comp']);
+  assert.equal(bulkAll.payload.job.progress.phase, 'queued');
+  if (typeof bulkCleanup === 'function') bulkCleanup();
+} finally {
+  fs.rmSync(bulkHome, { recursive: true, force: true });
+}
+console.log('omicsds DSH host bulk download smoke ok');
+
 // Lightweight HTTP requests must never wait for a background CLI scan.
 const jobHome = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-host-jobs-'));
 try {

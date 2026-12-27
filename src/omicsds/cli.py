@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__
 from .assets import add_derived_asset
+from .bulk import BulkError, validate_bulk_descriptor
 from .catalog import (
     rebuild_indexes_from_cache,
     refresh_catalog,
@@ -334,6 +335,7 @@ def _cmd_download(args: argparse.Namespace) -> int:
             downloads = read_download_manifest(ds_dir)
             manifest_ids = list(group_downloads(downloads).keys())
             statuses: dict[str, str] = {}
+            bulk_ids: list[str] = []
             components_path = ds_dir / "components.tsv"
             if components_path.exists():
                 with open(components_path, "r", encoding="utf-8-sig", newline="") as fh:
@@ -341,7 +343,18 @@ def _cmd_download(args: argparse.Namespace) -> int:
                         cid = (row.get("component_id") or "").strip()
                         if cid:
                             statuses[cid] = (row.get("local_status") or "unknown").strip() or "unknown"
-            selected = [cid for cid in manifest_ids if statuses.get(cid) in {"not_downloaded", "unknown"}]
+                            raw_bulk = (row.get("bulk_source") or "").strip()
+                            if raw_bulk:
+                                try:
+                                    validate_bulk_descriptor(json.loads(raw_bulk))
+                                except (BulkError, ValueError, TypeError):
+                                    pass
+                                else:
+                                    bulk_ids.append(cid)
+            selected = [
+                cid for cid in dict.fromkeys(manifest_ids + bulk_ids)
+                if statuses.get(cid) in {"not_downloaded", "unknown"}
+            ]
             component_ids = list(dict.fromkeys(component_ids + selected))
         component_ids = list(dict.fromkeys(component_ids))
         if not component_ids:
@@ -351,10 +364,12 @@ def _cmd_download(args: argparse.Namespace) -> int:
         library_root, args.dataset, component_ids,
         home=args.home, job_id=job_id, job_file=job_file if job_meta is not None else None,
     )
-    warnings: list[str] = []
-    _refresh_after_action(args.home, warnings)
+    refresh_warnings: list[str] = []
+    _refresh_after_action(args.home, refresh_warnings)
+    job_warnings = [str(item) for item in (job.get("warnings") or [])] if isinstance(job.get("warnings"), list) else []
+    warnings = job_warnings + refresh_warnings
     payload = dict(job)
-    payload["warnings"] = list(job.get("warnings") or []) + warnings if isinstance(job.get("warnings"), list) else warnings
+    payload["warnings"] = warnings
     if args.json:
         _print_json(payload)
     else:
@@ -689,11 +704,11 @@ def build_parser() -> argparse.ArgumentParser:
     ed.add_argument("--json", action="store_true")
     ed.set_defaults(func=_cmd_edit)
 
-    dld = sub.add_parser("download", help="按 downloads.tsv 下载未下载内容（自动检测代理；中断后可从断点续传）")
+    dld = sub.add_parser("download", help="按运行时来源或 downloads.tsv 静态清单下载未下载内容（运行时优先、自动检测代理；支持断点续传）")
     dld.add_argument("dataset", help="数据集 ID")
     dld.add_argument("--library", required=True, help="数据集所在库根目录")
     dld.add_argument("--component", action="append", default=[], help="要下载的内容 ID，可重复指定")
-    dld.add_argument("--all", action="store_true", help="选择该数据集中所有已登记下载源且尚未下载的内容")
+    dld.add_argument("--all", action="store_true", help="选择该数据集中所有已登记下载源（运行时来源或静态清单）且尚未下载的内容")
     dld.add_argument("--job-file", dest="job_file", default=None, help="持久化下载任务 JSON（通常由插件后台队列提供）")
     dld.add_argument("--json", action="store_true")
     dld.set_defaults(func=_cmd_download)
