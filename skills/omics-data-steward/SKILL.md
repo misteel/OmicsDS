@@ -37,6 +37,7 @@ omicsds delete dataset <dataset_id> --library <库路径> --dry-run --json
 omicsds delete dataset <dataset_id> --library <库路径> --yes --json
 omicsds trash list --library <库路径> --json
 omicsds trash restore <回收站条目 ID> --library <库路径> --json
+omicsds trash purge --library <库路径> [--library <库路径> ...] [--trash-id <回收站条目 ID>] --yes --json
 omicsds refresh --json
 omicsds verify --hash
 omicsds migrate plan --source <旧盘数据目录> --inventory <盘点清单 CSV> --out <计划目录> --target <库路径>
@@ -45,7 +46,7 @@ omicsds asset add --library <库路径> --source <稳定早期产物路径> --ti
 omicsds project audit --project-dir <项目工作区> --out <报告输出目录> [--min-reuse-mb 100]
 ```
 
-不要假装存在尚未实现的命令或操作。`project audit` 仍只读列候选，`asset add` 是确认后的晋升动作；`delete` / `trash restore` 仅用于用户明确要求的特定操作，不能当作自动清理。用户没有明确要求删除时不要执行。
+不要假装存在尚未实现的命令或操作。`project audit` 仍只读列候选，`asset add` 是确认后的晋升动作；`delete` / `trash restore` / `trash purge` 仅用于用户明确要求的特定操作，不能当作自动清理。用户没有明确要求删除或清空回收站时不要执行。
 
 所有库都是平等的数据位置：没有主库、其他库、默认库或主从关系。不要使用已移除的 `--role`、`--set-default` 或 `library default`；不给库编造角色。`search` / `show` 默认覆盖全部已登记库，需要限定时使用明确的 `--library` 或路径。插件顶部并列显示所有库及在线/离线状态，由用户在「所有库」和某个库之间切换范围；数据集顶层只按「全部 / 公共数据 / 私有数据」分类，筛选只有数据类型与物种，不把内部就绪度或技术标签当作大类；可复用资产属于对应数据集，在数据集详情内展示，不是独立的顶层资产库。
 
@@ -53,7 +54,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、新建库、登记库与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
 
-下载任务独立于元数据写/索引队列；每个任务开始时自动检测网络环境（`OMICSDS_PROXY` → 标准代理环境变量 → 系统代理；无代理时直连），不弹窗、不需要用户选择代理，也不把端口写死。代理连接失败不会静默改走直连。任务状态和 `.part` 续传分片保留在本机；插件重开后自动继续。仅当用户当前明确要求下载时使用 `omicsds download`，不要为了“准备好”而批量下载大文件。
+下载任务独立于元数据写/索引队列；每个任务开始时自动检测网络环境（`OMICSDS_PROXY` → 标准代理环境变量 → 系统代理；无代理时直连），不弹窗、不需要用户选择代理，也不把端口写死。代理连接失败不会静默改走直连。任务状态和 `.part` 续传分片保留在本机；插件中可手动暂停/继续/取消下载，取消会清理暂存分片与任务记录。只有重新打开插件且任务所属库确实在线时才自动续传；库离线、任务已暂停、失败或已取消时不会自动开始。仅当用户当前明确要求下载时使用 `omicsds download`，不要为了“准备好”而批量下载大文件。
 
 数据集展示/检索信息可由用户在插件详情页直接编辑，也可在用户明确要求时用 `omicsds edit` 保存。允许修改的字段仅为 `title`（必填）、`data_type`（必填，可选已有大类或新输入）、`assay`、`species`、`tags`、`summary_short`、`summary`；其余字段（ID、来源、Accession、论文引文、文件、本地状态、组件、资产）只读，保持由登记/迁移/校验维护。Agent 代改前先展示将修改的字段与前后值并取得确认；保存后 catalog、列表、详情与筛选项会刷新。不要将用户编辑结果覆盖回 Agent 的旧草稿。
 
@@ -130,7 +131,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 1. 先 `omicsds show <dataset_id> --json` 或检查 `downloads.tsv`，确认目标组件未下载且已登记直接下载源；没有登记时说明“未登记直接下载源”，不要假装可以下载，也不要自行联网抓直链。
 2. 运行 `omicsds download <dataset_id> --library <库路径> --component <内容 ID>`；批量多文件可在用户同意后加 `--all`。无需询问或配置代理，CLI 每次任务自动检测；只有用户主动要求时才使用环境变量 `OMICSDS_PROXY=none`（强制直连）或显式代理 URL。代理错误时如实报告，不要擅自改直连绕过代理。
-3. 下载成功会创建独立 bundle、写 manifest、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。
+3. 下载成功会创建独立 bundle、写 manifest、更新组件与目录缓存；失败不会留下半成品 bundle。部分文件中断可重试并从 `.part` 续传，服务器不支持断点时会重下该文件。插件中可对下载中任务暂停或取消、对已暂停/失败任务继续或移除；暂停/失败不自动恢复，重新打开插件且库在线时才自动续传未完成的中断任务。
 
 删除内容（先预览，再确认，最后才 `--yes`）：
 
@@ -142,7 +143,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 1. 先运行 `omicsds delete dataset <dataset_id> --library <库路径> --dry-run --json`，向用户展示将永久删除的内容文件/bundle 数量、内容大小/字节数、将保留的资产引用与警告，并说明“内容文件永久删除、壳子进回收站，恢复后需重新下载内容”。用户明确确认后，才运行带 `--yes` 的命令。
 2. 删除会把整个 shell 移入 `.omics-library/trash/`、清空组件状态并保留下载清单；`derived/` 资产不动。恢复用 `omicsds trash list --library <库路径> --json` 找到 `trash_id`，再 `omicsds trash restore <trash_id> --library <库路径> --json`。恢复后内容仍为未下载，只有用户要求时才重新下载。
-3. 绝不把 `--yes` 当作“默认加上的参数”；没有预览与用户最终确认时只能做 `--dry-run` 或只读查询。也不要用递归删除目录代替 `omicsds delete`。
+3. 永久清空回收站会删除保留的壳子且无法恢复：只有用户明确要求清空时，先 `omicsds trash list --library <库路径> --json` 展示将清除的条目并取得最终确认，再运行 `omicsds trash purge --library <库路径> --yes --json`（可重复 `--library` 或 `--trash-id` 限定范围）。插件中的「清空回收站」只处理在线库并在二次确认后执行；离线库条目保留。不要把清空回收站当作自动清理，也不要用递归删除目录代替。
+4. 绝不把 `--yes` 当作“默认加上的参数”；没有预览与用户最终确认时只能做 `--dry-run` 或只读查询。也不要用递归删除目录代替 `omicsds delete` / `trash purge`。
 
 ## 场景 D：项目收尾（仅在用户主动调用时）
 
@@ -158,7 +160,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 ## 必须遵守的规则
 
-- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先展示预览、取得用户明确确认才执行；`delete` 必须 `--dry-run` 预览后再 `--yes`，`trash restore` 也要先确认恢复目标。
+- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先展示预览、取得用户明确确认才执行；`delete` 必须 `--dry-run` 预览后再 `--yes`，`trash restore` 也要先确认恢复目标，`trash purge` 必须单独确认永久清空。
 - 不编造论文、作者文件清单或本地状态；查不到就写未知/留空。
 - 只把任务相关的信息带回来：不要一次打印全部目录、整份 manifest 或长日志；用 `--json` 后只取需要的字段。
 - 用户没有明确说“清理/删除/移动”时不要做；只做查询和登记。

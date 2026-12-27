@@ -1115,6 +1115,74 @@ def list_trash(library_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
     return [item[2] for item in collected]
 
 
+def purge_trash(
+    library_root: str | os.PathLike[str],
+    *,
+    trash_id: Any | None = None,
+    yes: bool = False,
+) -> dict[str, Any]:
+    """Permanently remove one trash entry or empty the whole library trash.
+
+    Only the library's own ``.omics-library/trash`` children are touched.  Each
+    entry is validated and measured before deletion; symlinks are refused.  The
+    caller is responsible for an explicit user confirmation and for passing
+    ``yes=True``.  Dataset content was already removed when the shell entered
+    the trash; purging only removes retained metadata shells.
+    """
+    if not yes:
+        raise RemovalError("purge_trash requires explicit confirmation (yes=True); nothing was changed")
+    root, marker = _library_context(library_root)
+    marker_id = str(marker["id"])
+    trash_root = _get_trash_root(root, create=False)
+    removed: list[dict[str, Any]] = []
+    freed_files = 0
+    freed_bytes = 0
+    if trash_id is not None:
+        wanted = str(trash_id).strip()
+        _safe_segment(wanted, "trash_id")
+        entry_dir, _shell_dir, doc = _load_trash_entry(root, marker_id, wanted)
+        files, bytes_count, _ = _walk_stats(entry_dir, strict_links=True, label=f"trash/{wanted}")
+        remove_tree(entry_dir)
+        freed_files = files
+        freed_bytes = bytes_count
+        removed.append(_trash_entry_from_trash(doc))
+    elif os.path.lexists(long_path(trash_root)):
+        try:
+            with os.scandir(long_path(trash_root)) as it:
+                entries = sorted(list(it), key=lambda e: e.name)
+        except OSError as exc:
+            raise RemovalError(f"cannot list trash directory {trash_root}: {exc}") from exc
+        for entry in entries:
+            entry_path = trash_root / entry.name
+            _assert_no_links(trash_root, [entry.name])
+            if _is_link_like(entry_path):
+                raise RemovalError(f"refusing symbolic link in trash: {entry_path}")
+            if not entry.is_dir(follow_symlinks=False):
+                raise RemovalError(f"unexpected non-directory entry in trash: {entry_path}")
+            files, bytes_count, _ = _walk_stats(entry_path, strict_links=True, label=f"trash/{entry.name}")
+            try:
+                _entry_dir, _shell_dir, doc = _load_trash_entry(root, marker_id, entry.name)
+                light = _trash_entry_from_trash(doc)
+            except RemovalError:
+                light = {
+                    "id": entry.name, "trash_id": entry.name, "dataset_id": "", "title": "",
+                    "origin": "", "original_rel": "", "deleted_at": "", "content_bytes": 0,
+                    "content_files": 0, "bundle_count": 0, "library_id": marker_id, "warnings": [],
+                }
+            remove_tree(entry_path)
+            freed_files += files
+            freed_bytes += bytes_count
+            removed.append(light)
+    return {
+        "purged": True,
+        "library_id": marker_id,
+        "removed": removed,
+        "removed_count": len(removed),
+        "freed_files": freed_files,
+        "freed_bytes": freed_bytes,
+    }
+
+
 def restore_dataset(library_root: str | os.PathLike[str], trash_id: Any) -> dict[str, Any]:
     """Move a trash shell back to its original datasets/public|own path. Never overwrites."""
     root, marker = _library_context(library_root)

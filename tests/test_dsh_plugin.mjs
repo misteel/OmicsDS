@@ -65,11 +65,14 @@ const expected = [
   'exact /omicsds/api/dataset/delete/preview',
   'exact /omicsds/api/dataset/update',
   'exact /omicsds/api/download',
+  'exact /omicsds/api/download/cancel',
+  'exact /omicsds/api/download/pause',
   'exact /omicsds/api/download/retry',
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
   'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
+  'exact /omicsds/api/trash/purge',
   'exact /omicsds/api/trash/restore',
 ];
 assert.deepEqual([...routes.keys()].sort(), expected.sort());

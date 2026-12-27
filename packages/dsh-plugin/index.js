@@ -200,8 +200,7 @@ export function apply(ctx, config = {}) {
   let downloadQueue = [];
   let activeDownload = null;
   let downloadDisposed = false;
-  let resumeTimer = null;
-  const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register', 'restore', 'delete-dataset', 'delete-content']);
+  const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register', 'restore', 'delete-dataset', 'delete-content', 'trash-purge']);
 
   function nowIso() {
     return new Date().toISOString();
@@ -223,6 +222,42 @@ export function apply(ctx, config = {}) {
   function pidFileFor(jobId) {
     const file = jobFileFor(jobId);
     return file ? `${file}.pid` : null;
+  }
+
+  function longFsPath(value) {
+    const abs = path.resolve(String(value || ''));
+    if (process.platform === 'win32' && !abs.startsWith('\\\\?\\')) return `\\\\?\\${abs}`;
+    return abs;
+  }
+
+  function removeDirTree(dir) {
+    if (!dir) return;
+    try {
+      fs.rmSync(longFsPath(dir), { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
+  }
+
+  function jobStagingDir(job) {
+    if (!job?.library_root || !job?.id) return null;
+    const root = path.resolve(String(job.library_root));
+    const target = path.resolve(root, 'staging', 'downloads', String(job.id));
+    if (!isWithinPath(root, target)) return null;
+    return target;
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function waitUntil(predicate, timeoutMs = 6000, intervalMs = 50) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await sleepMs(intervalMs);
+    }
+    return predicate();
   }
 
   function readJsonFile(file) {
@@ -344,12 +379,13 @@ export function apply(ctx, config = {}) {
   }
 
   function activeDownloadJobs() {
-    return readDownloadJobs().filter((job) => job.status === 'queued' || job.status === 'running');
+    return readDownloadJobs().filter((job) => ['queued', 'running', 'paused'].includes(job.status));
   }
 
-  function hasActiveDownloadFor(datasetId, componentIds = null) {
+  function hasActiveDownloadFor(datasetId, componentIds = null, excludeJobId = null) {
     const wanted = componentIds ? new Set(componentIds.map(String)) : null;
     return activeDownloadJobs().some((job) => {
+      if (excludeJobId && job.id === excludeJobId) return false;
       if (String(job.dataset_id || '') !== String(datasetId || '')) return false;
       if (!wanted) return true;
       return (job.component_ids || []).some((id) => wanted.has(String(id)));
@@ -360,7 +396,7 @@ export function apply(ctx, config = {}) {
     if (downloadDisposed || activeDownload) return;
     const job = readDownloadJob(jobId);
     if (!job) return;
-    if (job.status === 'done' || job.status === 'failed') return;
+    if (['done', 'failed', 'paused', 'cancelled'].includes(job.status)) return;
     const cli = getCli();
     if (!cli) {
       markDownloadFailed(jobId, '未找到 omicsds CLI，无法下载');
@@ -395,15 +431,43 @@ export function apply(ctx, config = {}) {
     child.on('exit', (code, signal) => finishDownload(jobId, code, `下载进程已退出（${signal || `代码 ${code}`}）`));
   }
 
+  function finalizeDownloadStop(jobId, mode, fallbackJob = null) {
+    removeWorkerPid(jobId);
+    const job = readDownloadJob(jobId) || fallbackJob;
+    if (mode === 'pause') {
+      if (job && !['done', 'failed', 'paused', 'cancelled'].includes(job.status)) {
+        const stamp = nowIso();
+        try {
+          writeDownloadJob({
+            ...job, status: 'paused', resumable: true, error: null, finished_at: stamp, updated_at: stamp,
+          });
+        } catch { /* the persisted running job will be offered for recovery next time */ }
+      }
+      return;
+    }
+    if (mode === 'cancel') {
+      if (job) removeDirTree(jobStagingDir(job));
+      const file = jobFileFor(jobId);
+      if (file) {
+        try { fs.unlinkSync(file); } catch { /* already removed */ }
+      }
+    }
+  }
+
   function finishDownload(jobId, code, reason) {
     if (!activeDownload || activeDownload.id !== jobId) return;
-    if (activeDownload.external && activeDownload.timer) clearInterval(activeDownload.timer);
-    const wasExternal = !!activeDownload.external;
+    const state = activeDownload;
+    if (state.external && state.timer) clearInterval(state.timer);
     activeDownload = null;
+    if (state.stopMode === 'pause' || state.stopMode === 'cancel') {
+      finalizeDownloadStop(jobId, state.stopMode, state.job || null);
+      if (!downloadDisposed) pumpDownloads();
+      return;
+    }
     removeWorkerPid(jobId);
     if (downloadDisposed) return;
     const job = readDownloadJob(jobId);
-    if (!wasExternal && job && job.status !== 'done' && job.status !== 'failed') {
+    if (!state.external && job && !['done', 'failed', 'paused', 'cancelled'].includes(job.status)) {
       markDownloadFailed(jobId, code === 0 ? '下载进程已结束，但未写入完成状态' : (reason || '下载进程异常退出'));
     }
     pumpDownloads();
@@ -418,7 +482,26 @@ export function apply(ctx, config = {}) {
     state.timer = setInterval(() => {
       const current = readDownloadJob(jobId);
       const alive = pidAlive(pid);
-      if (current && (current.status === 'done' || current.status === 'failed')) {
+      if (!alive) {
+        clearInterval(state.timer);
+        if (activeDownload === state) {
+          activeDownload = null;
+          if (state.stopMode === 'pause' || state.stopMode === 'cancel') {
+            finalizeDownloadStop(jobId, state.stopMode, state.job || current || job);
+          } else {
+            removeWorkerPid(jobId);
+            const latest = readDownloadJob(jobId);
+            if (latest && ['queued', 'running'].includes(latest.status)) {
+              const stamp = nowIso();
+              writeDownloadJob({ ...latest, status: 'queued', error: null, updated_at: stamp });
+              downloadQueue.unshift(jobId);
+            }
+          }
+          if (!downloadDisposed) pumpDownloads();
+        }
+        return;
+      }
+      if (current && ['done', 'failed', 'paused', 'cancelled'].includes(current.status)) {
         clearInterval(state.timer);
         if (activeDownload === state) {
           activeDownload = null;
@@ -426,20 +509,6 @@ export function apply(ctx, config = {}) {
           if (!downloadDisposed) pumpDownloads();
         }
         return;
-      }
-      if (!alive) {
-        clearInterval(state.timer);
-        if (activeDownload === state) {
-          activeDownload = null;
-          removeWorkerPid(jobId);
-          const latest = readDownloadJob(jobId);
-          if (latest && latest.status !== 'done' && latest.status !== 'failed') {
-            const stamp = nowIso();
-            writeDownloadJob({ ...latest, status: 'queued', error: null, updated_at: stamp });
-            downloadQueue.unshift(jobId);
-          }
-          if (!downloadDisposed) pumpDownloads();
-        }
       }
     }, 500);
     activeDownload = state;
@@ -458,19 +527,40 @@ export function apply(ctx, config = {}) {
     while (downloadQueue.length) {
       const jobId = downloadQueue.shift();
       const job = readDownloadJob(jobId);
-      if (!job || job.status === 'done' || job.status === 'failed') continue;
+      if (!job || !['queued', 'running'].includes(job.status)) continue;
       spawnDownload(jobId);
       return;
     }
   }
 
-  function resumeInterruptedDownloads() {
+  async function jobLibraryOnline(job) {
+    const catalog = readCache(home);
+    if (!catalog) return false;
+    const libraryId = String(job?.library_id || '');
+    const jobRoot = String(job?.library_root || '');
+    const libs = Array.isArray(catalog.libraries) ? catalog.libraries : [];
+    const lib = (libraryId && libs.find((item) => String(item.id || '') === libraryId))
+      || (jobRoot && libs.find((item) => item.path && path.resolve(String(item.path)) === path.resolve(jobRoot)));
+    if (!lib || !lib.online) return false;
+    // The cached online flag may be stale right after an unplug: verify the
+    // marker asynchronously before starting a worker.
+    return libraryAvailable(lib);
+  }
+
+  async function maybeResumeInterruptedDownloads() {
     if (downloadDisposed) return;
     const jobs = readDownloadJobs();
     for (const job of jobs) {
-      if (job.status === 'done' || job.status === 'failed') continue;
+      // Paused, failed, done and cancelled jobs only change through explicit user action.
+      if (!['queued', 'running'].includes(job.status)) continue;
+      // Only resume after the plugin is opened (catalog/poll request) for a library
+      // currently known to be online. Offline libraries keep their partial jobs.
+      if (!(await jobLibraryOnline(job))) continue;
+      if (downloadQueue.includes(job.id) || activeDownload?.id === job.id) continue;
       const pid = readWorkerPid(job.id);
-      if (pid && pidAlive(pid) && attachExternalDownload(job.id)) continue;
+      if (pid && pidAlive(pid)) {
+        if (job.status === 'running' && attachExternalDownload(job.id)) continue;
+      }
       if (pid) removeWorkerPid(job.id);
       if (job.status === 'running') {
         try {
@@ -479,6 +569,45 @@ export function apply(ctx, config = {}) {
       }
       enqueueDownload(job.id);
     }
+  }
+
+  async function stopDownload(job, mode) {
+    const jobId = job.id;
+    if (activeDownload?.id === jobId) {
+      const state = activeDownload;
+      state.stopMode = mode;
+      state.job = job;
+      if (state.external) {
+        try { process.kill(state.pid, 'SIGTERM'); } catch { /* already exited */ }
+      } else if (state.child) {
+        try { state.child.kill(); } catch { /* already exited */ }
+      }
+      const cleared = await waitUntil(() => activeDownload?.id !== jobId, 6000);
+      if (!cleared) throw new Error('下载进程未及时响应，请稍后重试');
+      return readDownloadJob(jobId);
+    }
+    downloadQueue = downloadQueue.filter((item) => item !== jobId);
+    const pid = readWorkerPid(jobId);
+    if (pid && pidAlive(pid)) {
+      try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+      await waitUntil(() => !pidAlive(pid), 6000);
+    }
+    if (mode === 'pause') {
+      if (job.status === 'paused') return job;
+      if (!['queued', 'running'].includes(job.status)) {
+        throw new Error('只有排队中、下载中或已暂停的任务可以暂停');
+      }
+      removeWorkerPid(jobId);
+      const stamp = nowIso();
+      const paused = { ...job, status: 'paused', resumable: true, error: null, finished_at: stamp, updated_at: stamp };
+      writeDownloadJob(paused);
+      return paused;
+    }
+    if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
+      throw new Error(job.status === 'done' ? '已完成的下载任务不能取消' : '当前下载任务无法取消');
+    }
+    finalizeDownloadStop(jobId, 'cancel', job);
+    return null;
   }
 
   function makeDownloadJob(library, dataset, componentIds) {
@@ -577,7 +706,7 @@ export function apply(ctx, config = {}) {
       } else if (next.kind === 'register') {
         markMutation();
         requestRefresh('register', { output_library_id: outputLibraryId });
-      } else if (next.kind === 'restore' || next.kind === 'delete-dataset' || next.kind === 'delete-content') {
+      } else if (next.kind === 'restore' || next.kind === 'delete-dataset' || next.kind === 'delete-content' || next.kind === 'trash-purge') {
         markMutation();
       }
       // A lightweight write landed while a full scan was running: scan once
@@ -754,6 +883,9 @@ export function apply(ctx, config = {}) {
     route('GET', `${API}/catalog`, async (_req, res) => {
       // Hot path: return the last local snapshot immediately. Only an explicit
       // refresh or a write runs the scanning CLI and INDEX regeneration.
+      // Opening the panel is also the signal that may resume interrupted
+      // downloads for libraries that are currently online.
+      try { await maybeResumeInterruptedDownloads(); } catch { /* per-job failures are persisted in job files */ }
       const state = cachedState();
       if (state) {
         sendJson(res, 200, state);
@@ -774,6 +906,9 @@ export function apply(ctx, config = {}) {
     });
 
     route('GET', `${API}/catalog/poll`, async (_req, res) => {
+      // Poll requests exist only while the panel is mounted and visible, so
+      // resume is tied to an open plugin and re-checked as libraries come online.
+      try { await maybeResumeInterruptedDownloads(); } catch { /* per-job failures are persisted in job files */ }
       const cached = readCache(home);
       if (!cached) {
         if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
@@ -910,7 +1045,8 @@ export function apply(ctx, config = {}) {
       const { catalog, lib } = onlineLibrary(libraryId);
       const dataset = catalogDataset(catalog, libraryId, datasetId);
       const components = Array.isArray(dataset.components) ? dataset.components : [];
-      const active = activeDownloadJobs().filter((job) => job.dataset_id === datasetId && job.library_id === libraryId);
+      const active = readDownloadJobs().filter((job) => job.dataset_id === datasetId && job.library_id === libraryId
+        && ['queued', 'running', 'paused', 'failed'].includes(job.status));
       const busyComponents = new Set(active.flatMap((job) => job.component_ids || []).map(String));
       let componentIds;
       if (body.all === true) {
@@ -931,7 +1067,7 @@ export function apply(ctx, config = {}) {
             throw new Error('该内容已有本地文件；如需重新下载，请先删除本地内容');
           }
           if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
-          if (busyComponents.has(componentId)) throw new Error('该内容正在下载中');
+          if (busyComponents.has(componentId)) throw new Error('该内容已有进行中、已暂停或待处理的任务');
         }
       }
       if (hasActiveDownloadFor(datasetId, componentIds)) throw new Error('所选内容已有下载任务');
@@ -952,7 +1088,7 @@ export function apply(ctx, config = {}) {
       if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
       const job = readDownloadJob(jobId);
       if (!job) throw new Error('找不到下载任务');
-      if (job.status !== 'failed') throw new Error('只有失败的下载任务可以重试');
+      if (!['failed', 'paused'].includes(job.status)) throw new Error('只有失败或已暂停的下载任务可以继续');
       const { catalog, lib } = onlineLibrary(String(job.library_id || ''));
       if (path.resolve(String(lib.path || '')) !== path.resolve(String(job.library_root || ''))) {
         throw new Error('库路径已变化，请刷新目录后重新发起下载');
@@ -968,7 +1104,7 @@ export function apply(ctx, config = {}) {
         if (!(Number(component.download_file_count) > 0)) throw new Error('该内容尚未登记直接下载源');
       }
       if (activeDownload && activeDownload.id === jobId) throw new Error('该下载任务仍在运行');
-      if (hasActiveDownloadFor(String(job.dataset_id || ''), job.component_ids || [])) throw new Error('所选内容已有其他下载任务');
+      if (hasActiveDownloadFor(String(job.dataset_id || ''), job.component_ids || [], jobId)) throw new Error('所选内容已有其他下载任务');
       const stamp = nowIso();
       writeDownloadJob({ ...job, status: 'queued', error: null, resumable: true, finished_at: null, updated_at: stamp });
       enqueueDownload(jobId);
@@ -978,6 +1114,38 @@ export function apply(ctx, config = {}) {
         job: publicDownloadJob(readDownloadJob(jobId)),
         download_jobs: downloadJobSnapshots(),
       });
+    });
+
+    route('POST', `${API}/download/pause`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const jobId = String(body.job_id || '').trim();
+      if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
+      const job = readDownloadJob(jobId);
+      if (!job) throw new Error('找不到下载任务');
+      if (!['queued', 'running', 'paused'].includes(job.status)) throw new Error('当前下载任务无法暂停');
+      if (job.status === 'paused') {
+        sendJson(res, 200, { ok: true, accepted: true, job: publicDownloadJob(job), download_jobs: downloadJobSnapshots() });
+        return;
+      }
+      await stopDownload(job, 'pause');
+      sendJson(res, 200, {
+        ok: true, accepted: true,
+        job: publicDownloadJob(readDownloadJob(jobId)),
+        download_jobs: downloadJobSnapshots(),
+      });
+    });
+
+    route('POST', `${API}/download/cancel`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const jobId = String(body.job_id || '').trim();
+      if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
+      const job = readDownloadJob(jobId);
+      if (!job) throw new Error('找不到下载任务');
+      if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
+        throw new Error(job.status === 'done' ? '已完成的下载任务不能取消' : '当前下载任务无法取消');
+      }
+      await stopDownload(job, 'cancel');
+      sendJson(res, 200, { ok: true, accepted: true, job: null, download_jobs: downloadJobSnapshots() });
     });
 
     route('POST', `${API}/dataset/delete/preview`, async (req, res) => {
@@ -1001,7 +1169,7 @@ export function apply(ctx, config = {}) {
       catalogDataset(catalog, libraryId, datasetId);
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法删除数据集');
-      if (hasActiveDownloadFor(datasetId)) throw new Error('该数据集正在下载中；请等待下载完成后再删除');
+      if (hasActiveDownloadFor(datasetId)) throw new Error('该数据集有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
       const args = ['delete', 'dataset', datasetId, '--library', lib.path, '--yes', '--json'];
       const job = requestWrite('delete-dataset', args, {
         library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
@@ -1036,7 +1204,7 @@ export function apply(ctx, config = {}) {
       if (!component) throw new Error('找不到要删除的内容，请先刷新目录');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法删除本地内容');
-      if (hasActiveDownloadFor(datasetId, [componentId])) throw new Error('该内容正在下载中；请等待下载完成后再删除');
+      if (hasActiveDownloadFor(datasetId, [componentId])) throw new Error('该内容有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
       const args = [
         'delete', 'content', datasetId, '--library', lib.path, '--component', componentId, '--yes', '--json',
       ];
@@ -1061,6 +1229,31 @@ export function apply(ctx, config = {}) {
       });
       sendJson(res, 200, { ok: true, accepted: true, background: job, job });
     });
+
+    route('POST', `${API}/trash/purge`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryIds = Array.isArray(body.library_ids)
+        ? [...new Set(body.library_ids.map((id) => String(id || '').trim()).filter(Boolean))]
+        : [];
+      if (!libraryIds.length) throw new Error('请选择要清空回收站的在线库');
+      const catalog = readCache(home);
+      if (!catalog) throw new Error('目录缓存不可用，请先刷新');
+      const roots = [];
+      for (const libraryId of libraryIds) {
+        const lib = (catalog.libraries || []).find((item) => item.id === libraryId);
+        if (!lib) throw new Error('找不到要清空的库，请先刷新目录');
+        if (!lib.online) throw new Error('库当前离线，无法清空其回收站');
+        roots.push(String(lib.path || ''));
+      }
+      if (roots.some((root) => !root)) throw new Error('库路径缺失，无法清空回收站');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法清空回收站');
+      const args = ['trash', 'purge'];
+      for (const root of roots) args.push('--library', root);
+      args.push('--yes', '--json');
+      const job = requestWrite('trash-purge', args, { timeout: 30 * 60 * 1000 });
+      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+    });
     return disposers;
   }
 
@@ -1070,14 +1263,8 @@ export function apply(ctx, config = {}) {
       throw new Error('[omicsds] webServer service is unavailable');
     }
     const disposers = collect(webServer);
-    resumeTimer = setTimeout(() => {
-      resumeTimer = null;
-      try { resumeInterruptedDownloads(); } catch { /* queue errors are surfaced per job */ }
-    }, 350);
-    if (typeof resumeTimer.unref === 'function') resumeTimer.unref();
     return () => {
       downloadDisposed = true;
-      if (resumeTimer) clearTimeout(resumeTimer);
       if (activeDownload?.external && activeDownload.timer) clearInterval(activeDownload.timer);
       for (const dispose of disposers) {
         try { dispose(); } catch { /* ignore single disposer errors */ }

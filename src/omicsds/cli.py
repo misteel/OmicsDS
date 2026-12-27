@@ -34,6 +34,7 @@ from .removal import (
     list_trash,
     preview_content_delete,
     preview_dataset_delete,
+    purge_trash,
     restore_dataset,
 )
 from .transfer import TransferError, apply_migration, verify_library
@@ -455,6 +456,35 @@ def _cmd_trash(args: argparse.Namespace) -> int:
             print("  内容仍为未下载状态；可在插件或 CLI 使用已保留的下载清单重新下载。")
         _warn(warnings)
         return 0
+    if sub == "purge":
+        if not getattr(args, "yes", False):
+            raise RemovalError("清空回收站需要 --yes 明确确认；这会永久删除保留的数据集壳子，无法恢复")
+        roots = args.library if isinstance(args.library, list) else [args.library]
+        results: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for raw_root in roots:
+            root = resolve_path(raw_root)
+            try:
+                results.append(purge_trash(root, trash_id=getattr(args, "trash_id", None), yes=True))
+            except (RemovalError, OSError, ValueError) as exc:
+                errors.append(f"{root}: {exc}")
+        _refresh_after_action(args.home, warnings)
+        if errors:
+            raise RemovalError("部分回收站条目未能清空：" + "；".join(errors) + "；目录缓存已刷新")
+        payload = {
+            "purged": True,
+            "libraries": results,
+            "removed_count": sum(int(item.get("removed_count", 0)) for item in results),
+            "freed_files": sum(int(item.get("freed_files", 0)) for item in results),
+            "freed_bytes": sum(int(item.get("freed_bytes", 0)) for item in results),
+            "warnings": warnings,
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"已永久清空回收站：{payload['removed_count']} 项、{payload['freed_files']} 个文件、{payload['freed_bytes']} 字节")
+        _warn(warnings)
+        return 0
     raise RemovalError(f"unknown trash subcommand: {sub}")
 
 
@@ -680,6 +710,12 @@ def build_parser() -> argparse.ArgumentParser:
     trr.add_argument("--library", required=True, help="原数据集所在库根目录")
     trr.add_argument("--json", action="store_true")
     trr.set_defaults(func=_cmd_trash)
+    trp = trsub.add_parser("purge", help="永久清空回收站中保留的壳子（仅清空壳子，内容文件早已删除；需要 --yes）")
+    trp.add_argument("--library", action="append", required=True, help="要清空的库根目录，可重复指定多个库")
+    trp.add_argument("--trash-id", dest="trash_id", default=None, help="只清空指定回收站条目（配合单个库使用）")
+    trp.add_argument("--yes", action="store_true", help="明确确认永久清空，无法恢复")
+    trp.add_argument("--json", action="store_true")
+    trp.set_defaults(func=_cmd_trash)
 
     rf = sub.add_parser("refresh", help="刷新本地目录缓存并重新生成在线库的 INDEX.xlsx")
     rf.add_argument("--index-only", dest="index_only", action="store_true", help="不扫描数据，只用现有目录缓存重建 INDEX.xlsx")

@@ -329,11 +329,29 @@ try {
     if (!alive) break;
     await sleep(50);
   }
-  // A fresh Host instance scans persisted jobs and resumes the running job.
+  // A fresh Host instance must not start anything until the plugin is opened,
+  // and must keep waiting while the job's library is offline.
+  const markerFile = path.join(libraryRoot, '.omics-library', 'library.yaml');
+  const offlineMarker = `${markerFile}.offline`;
+  fs.renameSync(markerFile, offlineMarker);
+  const cachedOffline = JSON.parse(fs.readFileSync(path.join(home, 'catalog.json'), 'utf8'));
+  cachedOffline.libraries = (cachedOffline.libraries || []).map((lib) => ({ ...lib, online: false }));
+  fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify(cachedOffline), 'utf8');
   plugin.apply(ctx, { home, cli });
   catalogRoute = route('catalog');
   pollRoute = route('catalog/poll');
   downloadRoute = route('download');
+  await sleep(700);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'download-jobs', `${resumeJobId}.json`), 'utf8')).status, 'running');
+  assert.equal(fs.existsSync(pidFile), false, 'applying the Host alone must not restart a worker');
+  await invokeJson(pollRoute, 'GET');
+  await sleep(500);
+  assert.notEqual(JSON.parse(fs.readFileSync(path.join(home, 'download-jobs', `${resumeJobId}.json`), 'utf8')).status, 'done');
+  const offlineStaging = findParts(path.join(libraryRoot, 'staging', 'downloads', resumeJobId)).reduce((sum, file) => sum + fs.statSync(file).size, 0);
+  assert.ok(offlineStaging >= 1024 * 1024, 'offline library keeps its partial download intact');
+  // Bring the library back online. The still-open plugin's next poll resumes it.
+  fs.renameSync(offlineMarker, markerFile);
+  execFileSync(cli, ['--home', home, 'refresh', '--json'], { env, encoding: 'utf8' });
   const resumedJob = await waitDownloadJob(resumeJobId);
   assert.equal(resumedJob.status, 'done');
   await waitCatalogRevision(revision);
@@ -349,7 +367,114 @@ try {
   const slowRequests = requests.filter((item) => item.url === '/slow.bin');
   assert.ok(slowRequests.some((item) => item.range && item.range !== 'bytes=0-'), 'resume used an HTTP Range request');
   assert.equal(fs.existsSync(pidFile), false);
-  console.log('omicsds DSH host workflow ok: download, delete content, recycle dataset, restore, resume after host restart');
+
+  function writeFixture(prefix, title, componentId, downloadable) {
+    const dir = path.join(libraryRoot, 'datasets', 'public', prefix);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'dataset.yaml'), [
+      'schema: omics-dataset/v1', `id: ${prefix}`, `title: ${title}`, 'origin: public',
+      'source: Local test', 'data_type: bulk RNA-seq', 'assay: RNA-seq', 'species: Homo sapiens',
+      `summary: Synthetic ${prefix} fixture.`, 'local_state: not_downloaded', 'size_gib: 0.0', '',
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(path.join(dir, 'components.tsv'), [
+      'component_id\tname\ttype\tpurpose\tpurpose_short\tscope\tlocal_status\tbundle_id\tlocal_dir\tlocal_size_gib\tsource_url\tnotes',
+      `${componentId}\tSynthetic content ${componentId}\tauthor_processed\t用于下载控制测试。\t控制测试\t\tnot_downloaded\t\t\t\t${baseUrl}/slow.bin\t`,
+      '',
+    ].join('\n'), 'utf8');
+    if (downloadable) {
+      fs.writeFileSync(path.join(dir, 'downloads.tsv'), [
+        'component_id\tpath\turl\tsize_bytes\tsha256',
+        `${componentId}\traw/slow.bin\t${baseUrl}/slow.bin\t${slowData.length}\t${slowSha}`,
+        '',
+      ].join('\n'), 'utf8');
+    }
+    fs.writeFileSync(path.join(dir, 'README.md'), `# ${prefix}\n`, 'utf8');
+    return dir;
+  }
+  const readJobFile = (jobId) => JSON.parse(fs.readFileSync(path.join(home, 'download-jobs', `${jobId}.json`), 'utf8'));
+  const stagingDirFor = (jobId) => path.join(libraryRoot, 'staging', 'downloads', jobId);
+  async function waitPartial(jobId) {
+    for (let i = 0; i < 300; i += 1) {
+      const total = findParts(stagingDirFor(jobId)).reduce((sum, file) => sum + fs.statSync(file).size, 0);
+      if (total >= 1024 * 1024) return total;
+      await sleep(50);
+    }
+    throw new Error(`download job ${jobId} did not write a partial file`);
+  }
+
+  const pauseDir = writeFixture('SYN-PAUSE', 'Synthetic pause fixture', 'comp-pause', true);
+  writeFixture('SYN-CANCEL', 'Synthetic cancel fixture', 'comp-cancel', true);
+  writeFixture('SYN-PURGE', 'Synthetic purge fixture', 'comp-purge', false);
+  execFileSync(cli, ['--home', home, 'refresh', '--json'], { env, encoding: 'utf8' });
+  catalog = await refreshCatalog();
+
+  // 6) Pause keeps the partial file and pauses the job; retry resumes it.
+  const pauseStart = await invokeJson(downloadRoute, 'POST', {
+    library_id: libraryId, dataset_id: 'SYN-PAUSE', component_ids: ['comp-pause'],
+  });
+  assert.equal(pauseStart.status, 200, JSON.stringify(pauseStart.payload));
+  const pauseJobId = pauseStart.payload.job.id;
+  await waitPartial(pauseJobId);
+  const paused = await invokeJson(route('download/pause'), 'POST', { job_id: pauseJobId });
+  assert.equal(paused.status, 200, JSON.stringify(paused.payload));
+  const pausedJob = (paused.payload.download_jobs || []).find((job) => job.id === pauseJobId);
+  assert.equal(pausedJob?.status, 'paused');
+  assert.equal(readJobFile(pauseJobId).status, 'paused');
+  assert.ok(findParts(stagingDirFor(pauseJobId)).reduce((sum, file) => sum + fs.statSync(file).size, 0) >= 1024 * 1024);
+  assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${pauseJobId}.json.pid`)), false);
+  const pausedAgain = await invokeJson(pollRoute, 'GET');
+  assert.equal((pausedAgain.payload.download_jobs || []).find((job) => job.id === pauseJobId)?.status, 'paused');
+  const continueStart = await invokeJson(route('download/retry'), 'POST', { job_id: pauseJobId });
+  assert.equal(continueStart.status, 200, JSON.stringify(continueStart.payload));
+  assert.equal(continueStart.payload.job.status, 'queued');
+  const continued = await waitDownloadJob(pauseJobId);
+  assert.equal(continued.status, 'done');
+  await waitCatalogRevision(revision);
+  catalog = await refreshCatalog();
+  const pausedDataset = catalog.datasets.find((item) => item.dataset_id === 'SYN-PAUSE');
+  assert.equal(pausedDataset.components[0].local_status, 'downloaded');
+  assert.deepEqual(
+    fs.readFileSync(path.join(pauseDir, 'bundles', pausedDataset.components[0].bundle_id, 'files', 'raw', 'slow.bin')),
+    slowData,
+  );
+
+  // 7) Cancel terminates an active worker, removes its staging and job record.
+  const cancelStart = await invokeJson(downloadRoute, 'POST', {
+    library_id: libraryId, dataset_id: 'SYN-CANCEL', component_ids: ['comp-cancel'],
+  });
+  assert.equal(cancelStart.status, 200, JSON.stringify(cancelStart.payload));
+  const cancelJobId = cancelStart.payload.job.id;
+  await waitPartial(cancelJobId);
+  const cancelled = await invokeJson(route('download/cancel'), 'POST', { job_id: cancelJobId });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.payload));
+  assert.equal((cancelled.payload.download_jobs || []).some((job) => job.id === cancelJobId), false);
+  assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${cancelJobId}.json`)), false);
+  assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${cancelJobId}.json.pid`)), false);
+  assert.equal(fs.existsSync(stagingDirFor(cancelJobId)), false);
+  const afterCancelCatalog = await refreshCatalog();
+  const cancelDataset = afterCancelCatalog.datasets.find((item) => item.dataset_id === 'SYN-CANCEL');
+  assert.equal(cancelDataset.components[0].local_status, 'not_downloaded');
+
+  // 8) Permanently empty the recycle bin through the explicit confirmation route.
+  catalog = await refreshCatalog();
+  const acceptedPurgeDelete = await invokeJson(route('dataset/delete'), 'POST', {
+    library_id: libraryId, dataset_id: 'SYN-PURGE',
+  });
+  assert.equal(acceptedPurgeDelete.status, 200, JSON.stringify(acceptedPurgeDelete.payload));
+  await waitBackground('delete-dataset');
+  await waitCatalogRevision(revision);
+  catalog = await refreshCatalog();
+  assert.ok(catalog.recycle_bin.some((entry) => entry.dataset_id === 'SYN-PURGE'));
+  const acceptedPurge = await invokeJson(route('trash/purge'), 'POST', { library_ids: [libraryId] });
+  assert.equal(acceptedPurge.status, 200, JSON.stringify(acceptedPurge.payload));
+  assert.equal(acceptedPurge.payload.background.kind, 'trash-purge');
+  await waitBackground('trash-purge');
+  await waitCatalogRevision(revision);
+  catalog = await refreshCatalog();
+  assert.equal(catalog.recycle_bin.length, 0);
+  const trashRoot = path.join(libraryRoot, '.omics-library', 'trash');
+  assert.equal(fs.existsSync(trashRoot) ? fs.readdirSync(trashRoot).length : 0, 0);
+  console.log('omicsds DSH host workflow ok: download controls, recycle/purge, offline-gated resume');
 } finally {
   if (typeof cleanup === 'function') cleanup();
   for (const response of slowResponses) {
