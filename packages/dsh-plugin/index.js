@@ -47,16 +47,34 @@ function resolveCli(config = {}) {
   return null;
 }
 
-async function callCli(cli, args, home, timeout = 120000) {
-  const { stdout } = await execFileAsync(cli, args, {
-    cwd: here,
-    env: { ...process.env, OMICSDS_HOME: home, PYTHONUTF8: '1' },
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-    timeout,
-    windowsHide: true,
+function callCli(cli, args, home, timeout = 120000, onStart = null) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = execFile(cli, args, {
+        cwd: here,
+        env: { ...process.env, OMICSDS_HOME: home, PYTHONUTF8: '1' },
+        encoding: 'utf8',
+        maxBuffer: 32 * 1024 * 1024,
+        timeout,
+        windowsHide: true,
+      }, (err, stdout, stderr) => {
+        if (err) {
+          if (stderr && !err.stderr) err.stderr = stderr;
+          if (stdout && !err.stdout) err.stdout = stdout;
+          reject(err);
+          return;
+        }
+        resolve(stdout);
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (typeof onStart === 'function') {
+      try { onStart(child); } catch { /* pid recording is best-effort */ }
+    }
   });
-  return stdout;
 }
 
 function readCache(home) {
@@ -278,6 +296,10 @@ export function apply(ctx, config = {}) {
   let activeDownload = null;
   let downloadDisposed = false;
   const WRITE_KINDS = new Set(['edit', 'rename', 'create', 'register', 'restore', 'delete-dataset', 'delete-content', 'trash-purge']);
+  const WRITE_SCHEMA = 'omics-write-job/v1';
+  const DESTRUCTIVE_WRITE_KINDS = new Set(['delete-dataset', 'delete-content', 'trash-purge']);
+  const recoveredWrites = new Map();
+  const autoRefreshScheduled = new Set();
 
   function nowIso() {
     return new Date().toISOString();
@@ -363,6 +385,197 @@ export function apply(ctx, config = {}) {
     fs.renameSync(tmp, file);
   }
 
+  function writeJobsDir() {
+    return path.join(home, 'write-jobs');
+  }
+
+  function safeWriteJobId(value) {
+    return /^job-[1-9]\d*$/.test(String(value || ''));
+  }
+
+  function writeRecordFile(jobId) {
+    if (!safeWriteJobId(jobId)) return null;
+    return path.join(writeJobsDir(), `${jobId}.json`);
+  }
+
+  function validWriteRecord(record, expectedId = null) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+    if (record.schema !== WRITE_SCHEMA) return false;
+    if (!safeWriteJobId(record.id)) return false;
+    if (expectedId && record.id !== expectedId) return false;
+    if (!WRITE_KINDS.has(record.kind)) return false;
+    if (!Array.isArray(record.args) || !record.args.every((item) => typeof item === 'string')) return false;
+    return true;
+  }
+
+  function normalizeLibraryIds(value) {
+    if (!Array.isArray(value)) return null;
+    const ids = [...new Set(value.map((item) => String(item || '').trim()).filter(Boolean))];
+    return ids.length ? ids : null;
+  }
+
+  function persistWriteRecord(record) {
+    const file = writeRecordFile(record?.id);
+    if (!file) throw new Error('写任务 ID 不合法');
+    atomicWriteJsonFile(file, record);
+  }
+
+  function deleteWriteRecordFile(jobId) {
+    const file = writeRecordFile(jobId);
+    if (!file) return;
+    try {
+      fs.unlinkSync(file);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+  }
+
+  function publicPendingWrite(record) {
+    if (!record) return null;
+    const processAlive = record.status === 'running' && Boolean(record.pid) && pidAlive(record.pid);
+    return {
+      id: record.id,
+      kind: record.kind,
+      library_id: record.library_id ?? null,
+      dataset_id: record.dataset_id ?? null,
+      component_id: record.component_id ?? null,
+      trash_id: record.trash_id ?? null,
+      library_ids: Array.isArray(record.library_ids) ? [...record.library_ids] : [],
+      name: record.name ?? null,
+      created_at: record.created_at || null,
+      started_at: record.started_at || null,
+      status: record.status || 'interrupted',
+      process_alive: processAlive,
+      error: record.error ?? null,
+    };
+  }
+
+  function refreshRecoveredWrites() {
+    for (const [id, record] of recoveredWrites) {
+      if (record.status !== 'running') continue;
+      if (record.pid && pidAlive(record.pid)) continue;
+      const next = { ...record, status: 'interrupted' };
+      try { persistWriteRecord(next); } catch { /* keep the in-memory pending record visible */ }
+      recoveredWrites.set(id, next);
+    }
+  }
+
+  function pendingWritesSnapshot() {
+    refreshRecoveredWrites();
+    return [...recoveredWrites.values()]
+      .map(publicPendingWrite)
+      .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+
+  function recoverInterruptedWrites() {
+    let names = [];
+    try {
+      names = fs.readdirSync(writeJobsDir()).filter((name) => name.endsWith('.json'));
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const match = /^(job-([1-9]\d*))\.json$/.exec(name);
+      if (!match) continue;
+      const id = match[1];
+      const numeric = Number(match[2]);
+      // Never reuse a persisted id, even if that file is stale or invalid.
+      if (Number.isSafeInteger(numeric)) jobSeq = Math.max(jobSeq, numeric);
+      const record = readJsonFile(path.join(writeJobsDir(), name));
+      if (!validWriteRecord(record, id)) continue;
+      if (record.status === 'done' || record.status === 'failed') {
+        try { deleteWriteRecordFile(id); } catch { /* ignore stale residue */ }
+        continue;
+      }
+      if (!['queued', 'running', 'interrupted'].includes(record.status)) continue;
+      let next = { ...record };
+      if (record.status === 'queued') {
+        next = { ...next, status: 'interrupted' };
+      } else if (record.status === 'running' && (!record.pid || !pidAlive(record.pid))) {
+        next = { ...next, status: 'interrupted' };
+      }
+      if (next.status !== record.status) {
+        try { persistWriteRecord(next); } catch { /* still expose it in this session */ }
+      }
+      recoveredWrites.set(id, next);
+    }
+  }
+
+  function writeRecordFromRequest(kind, args, meta, jobId, createdAt) {
+    return {
+      schema: WRITE_SCHEMA,
+      id: jobId,
+      kind,
+      reason: 'write',
+      args: [...args],
+      timeout: meta.timeout || 10 * 60 * 1000,
+      library_id: meta.library_id || null,
+      dataset_id: meta.dataset_id || null,
+      component_id: meta.component_id || null,
+      trash_id: meta.trash_id || null,
+      library_ids: normalizeLibraryIds(meta.library_ids),
+      name: meta.name || null,
+      created_at: createdAt,
+      started_at: null,
+      finished_at: null,
+      status: 'queued',
+      error: null,
+      warnings: [],
+      output_library_id: null,
+      pid: null,
+    };
+  }
+
+  function writeRecordForQueueItem(next) {
+    return writeRecordFromRequest(
+      next.kind,
+      Array.isArray(next.args) ? next.args : [],
+      next,
+      `job-${next.id}`,
+      next.created_at || nowIso(),
+    );
+  }
+
+  function markWriteRunning(next) {
+    const jobId = `job-${next.id}`;
+    const existing = readJsonFile(writeRecordFile(jobId));
+    const base = validWriteRecord(existing, jobId) ? existing : writeRecordForQueueItem(next);
+    const stamp = nowIso();
+    persistWriteRecord({
+      ...base,
+      schema: WRITE_SCHEMA,
+      id: jobId,
+      kind: next.kind,
+      reason: 'write',
+      args: Array.isArray(next.args) ? [...next.args] : [...base.args],
+      timeout: next.timeout || base.timeout || 10 * 60 * 1000,
+      library_id: next.library_id ?? base.library_id ?? null,
+      dataset_id: next.dataset_id ?? base.dataset_id ?? null,
+      component_id: next.component_id ?? base.component_id ?? null,
+      trash_id: next.trash_id ?? base.trash_id ?? null,
+      library_ids: normalizeLibraryIds(next.library_ids ?? base.library_ids),
+      name: next.name ?? base.name ?? null,
+      created_at: base.created_at || next.created_at || stamp,
+      started_at: stamp,
+      finished_at: null,
+      status: 'running',
+      error: null,
+      warnings: [],
+      output_library_id: null,
+      pid: null,
+    });
+  }
+
+  function recordWritePid(next, pid) {
+    const jobId = `job-${next.id}`;
+    const record = readJsonFile(writeRecordFile(jobId));
+    if (!validWriteRecord(record, jobId) || record.status !== 'running') return;
+    if (!Number.isInteger(Number(pid)) || Number(pid) <= 0) return;
+    try {
+      persistWriteRecord({ ...record, pid: Number(pid) });
+    } catch { /* best-effort pid recording */ }
+  }
+
   function readDownloadJobs() {
     let names = [];
     try {
@@ -411,6 +624,9 @@ export function apply(ctx, config = {}) {
       error: job.error || null,
       resumable: job.resumable !== false,
       proxy: job.proxy || null,
+      refresh_status: job.refresh_status ?? null,
+      refresh_error: job.refresh_error ?? null,
+      refresh_updated_at: job.refresh_updated_at ?? null,
       progress: {
         files_total: Number(progress.files_total) || 0,
         files_done: Number(progress.files_done) || 0,
@@ -501,6 +717,91 @@ export function apply(ctx, config = {}) {
     try { fs.unlinkSync(pidFileFor(jobId)); } catch { /* already gone */ }
   }
 
+  function stopRequestFileFor(jobId) {
+    const file = jobFileFor(jobId);
+    return file ? `${file}.stop` : null;
+  }
+
+  function removeStopRequest(jobId) {
+    const file = stopRequestFileFor(jobId);
+    if (!file) return;
+    try { fs.unlinkSync(file); } catch { /* already gone */ }
+  }
+
+  function writeStopRequest(jobId, mode) {
+    const file = stopRequestFileFor(jobId);
+    if (!file) throw new Error('下载任务 ID 不合法');
+    fs.mkdirSync(downloadsDir(), { recursive: true });
+    fs.writeFileSync(file, mode === 'pause' ? 'pause' : 'cancel', 'utf8');
+  }
+
+  function isCommittingJob(job) {
+    return job?.progress?.phase === 'committing';
+  }
+
+  async function waitForDownloadCommit(jobId, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const latest = readDownloadJob(jobId);
+      if (latest?.status === 'done') return { done: true, job: latest };
+      const active = activeDownload?.id === jobId;
+      if (!active) {
+        if (!latest || !isCommittingJob(latest)) return { done: false, job: latest };
+      }
+      if (Date.now() >= deadline) break;
+      await sleepMs(100);
+    }
+    const latest = readDownloadJob(jobId);
+    if (latest?.status === 'done') return { done: true, job: latest };
+    if (activeDownload?.id === jobId || isCommittingJob(latest)) {
+      throw new Error('任务正在完成最后写入，请稍后重试');
+    }
+    return { done: false, job: latest };
+  }
+
+  function maybeScheduleDownloadRefresh(job) {
+    if (!job || job.status !== 'done') return false;
+    if (job.refresh_status !== 'failed' && job.refresh_status !== 'pending') return false;
+    if (!safeDownloadId(job.id)) return false;
+    if (autoRefreshScheduled.has(job.id)) return false;
+    // One automatic attempt per job id in this Host process. A failed refresh
+    // leaves refresh_status failed/pending for a manual retry, never a loop.
+    autoRefreshScheduled.add(job.id);
+    requestRefresh('download-refresh', {});
+    return true;
+  }
+
+  function schedulePendingDownloadRefreshes() {
+    const jobs = readDownloadJobs();
+    const present = new Set(jobs.map((job) => job.id));
+    for (const id of [...autoRefreshScheduled]) {
+      if (!present.has(id)) autoRefreshScheduled.delete(id);
+    }
+    for (const job of jobs) maybeScheduleDownloadRefresh(job);
+  }
+
+  function settleDownloadRefreshAfterSuccess(startedAt) {
+    const startedMs = Date.parse(startedAt || '');
+    if (!Number.isFinite(startedMs)) return;
+    for (const listed of readDownloadJobs()) {
+      if (listed.status !== 'done') continue;
+      if (listed.refresh_status !== 'failed' && listed.refresh_status !== 'pending') continue;
+      const finishedMs = Date.parse(listed.finished_at || listed.updated_at || listed.created_at || '');
+      if (!Number.isFinite(finishedMs) || finishedMs > startedMs) continue;
+      const latest = readDownloadJob(listed.id) || listed;
+      if (latest.status !== 'done') continue;
+      if (latest.refresh_status !== 'failed' && latest.refresh_status !== 'pending') continue;
+      try {
+        writeDownloadJob({
+          ...latest,
+          refresh_status: 'done',
+          refresh_error: '',
+          refresh_updated_at: nowIso(),
+        });
+      } catch { /* a later manual refresh can try again */ }
+    }
+  }
+
   function markDownloadFailed(jobId, message) {
     const job = readDownloadJob(jobId);
     if (!job || job.status === 'done' || job.status === 'failed') return;
@@ -558,6 +859,7 @@ export function apply(ctx, config = {}) {
       markDownloadFailed(jobId, '下载任务信息不完整');
       return;
     }
+    removeStopRequest(jobId);
     const args = ['download', String(job.dataset_id), '--library', String(job.library_root), '--job-file', file, '--json'];
     let child;
     try {
@@ -603,33 +905,48 @@ export function apply(ctx, config = {}) {
   }
 
   async function finalizeDownloadStop(jobId, mode, fallbackJob = null) {
-    removeWorkerPid(jobId);
-    const job = readDownloadJob(jobId) || fallbackJob;
-    if (mode === 'pause') {
-      if (job && !['done', 'failed', 'paused', 'cancelled'].includes(job.status)) {
-        const stamp = nowIso();
-        try {
-          writeDownloadJob({
+    try {
+      const job = readDownloadJob(jobId) || fallbackJob;
+      // A worker that reached the commit phase may finish and write status
+      // "done" after a stop was requested. Never delete that completed result.
+      if (job && job.status === 'done') {
+        maybeScheduleDownloadRefresh(job);
+        return job;
+      }
+      if (mode === 'pause') {
+        if (job && !['done', 'failed', 'paused', 'cancelled'].includes(job.status)) {
+          const stamp = nowIso();
+          const paused = {
             ...job, status: 'paused', resumable: true, error: null, finished_at: stamp, updated_at: stamp,
-          });
-        } catch { /* the persisted running job will be offered for recovery next time */ }
-      }
-      return;
-    }
-    if (mode === 'cancel') {
-      const stage = job ? jobStagingDir(job) : null;
-      if (stage) {
-        const cleaned = await removeDirTree(stage);
-        if (!cleaned) throw new Error(markDownloadCleanupFailed(jobId, job));
-      }
-      const file = jobFileFor(jobId);
-      if (file) {
-        try {
-          fs.unlinkSync(file);
-        } catch (err) {
-          if (err?.code !== 'ENOENT') throw new Error(markDownloadCleanupFailed(jobId, job));
+          };
+          try {
+            writeDownloadJob(paused);
+            return paused;
+          } catch { /* the persisted running job will be offered for recovery next time */ }
         }
+        return job;
       }
+      if (mode === 'cancel') {
+        const stage = job ? jobStagingDir(job) : null;
+        if (stage) {
+          const cleaned = await removeDirTree(stage);
+          if (!cleaned) throw new Error(markDownloadCleanupFailed(jobId, job));
+        }
+        const file = jobFileFor(jobId);
+        if (file) {
+          try {
+            fs.unlinkSync(file);
+          } catch (err) {
+            if (err?.code !== 'ENOENT') throw new Error(markDownloadCleanupFailed(jobId, job));
+          }
+        }
+        autoRefreshScheduled.delete(jobId);
+        return null;
+      }
+      return job;
+    } finally {
+      removeWorkerPid(jobId);
+      removeStopRequest(jobId);
     }
   }
 
@@ -655,11 +972,14 @@ export function apply(ctx, config = {}) {
     }
     activeDownload = null;
     removeWorkerPid(jobId);
+    removeStopRequest(jobId);
     if (downloadDisposed) return;
     const job = readDownloadJob(jobId);
     if (!state.external && job && !['done', 'failed', 'paused', 'cancelled'].includes(job.status)) {
       markDownloadFailed(jobId, code === 0 ? '下载进程已结束，但未写入完成状态' : (reason || '下载进程异常退出'));
     }
+    const latest = readDownloadJob(jobId) || job;
+    if (latest?.status === 'done' && (code === 0 || state.external)) maybeScheduleDownloadRefresh(latest);
     pumpDownloads();
   }
 
@@ -688,11 +1008,14 @@ export function apply(ctx, config = {}) {
           } else {
             activeDownload = null;
             removeWorkerPid(jobId);
+            removeStopRequest(jobId);
             const latest = readDownloadJob(jobId);
             if (latest && ['queued', 'running'].includes(latest.status)) {
               const stamp = nowIso();
               writeDownloadJob({ ...latest, status: 'queued', error: null, updated_at: stamp });
               downloadQueue.unshift(jobId);
+            } else if (latest?.status === 'done') {
+              maybeScheduleDownloadRefresh(latest);
             }
             if (!downloadDisposed) pumpDownloads();
           }
@@ -705,6 +1028,8 @@ export function apply(ctx, config = {}) {
         if (activeDownload === state) {
           activeDownload = null;
           removeWorkerPid(jobId);
+          removeStopRequest(jobId);
+          if (current.status === 'done') maybeScheduleDownloadRefresh(current);
           if (!downloadDisposed) pumpDownloads();
         }
         return;
@@ -770,28 +1095,83 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  async function forceKillDownloadState(state) {
+    const pid = state.external ? state.pid : state.child?.pid;
+    if (process.platform === 'win32' && pid) {
+      try {
+        await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+      } catch {
+        try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+      }
+    } else if (pid) {
+      try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+    } else if (state.child) {
+      try { state.child.kill(); } catch { /* already exited */ }
+    }
+  }
+
   async function stopDownload(job, mode) {
     const jobId = job.id;
     if (activeDownload?.id === jobId) {
       const state = activeDownload;
-      state.stopMode = mode;
-      state.job = job;
-      const pid = state.external ? state.pid : state.child?.pid;
-      if (process.platform === 'win32' && pid) {
-        try {
-          await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
-        } catch {
-          try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+      let latest = readDownloadJob(jobId) || job;
+      if (latest.status === 'done') return latest;
+      if (isCommittingJob(latest)) {
+        // Never interrupt the commit critical section: no stop file and no kill.
+        const outcome = await waitForDownloadCommit(jobId);
+        if (outcome.done) return outcome.job;
+        if (activeDownload?.id !== jobId) {
+          if (state.stopError) throw new Error(state.stopError);
+          return outcome.job;
         }
-      } else if (pid) {
-        try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
-      } else if (state.child) {
-        try { state.child.kill(); } catch { /* already exited */ }
+        latest = readDownloadJob(jobId) || latest;
       }
-      const cleared = await waitUntil(() => activeDownload?.id !== jobId, 20000);
-      if (!cleared) throw new Error('下载进程未及时响应，请稍后重试');
-      if (state.stopError) throw new Error(state.stopError);
-      return readDownloadJob(jobId) || null;
+      state.stopMode = mode;
+      state.job = latest;
+      let stopWritten = false;
+      try {
+        try {
+          writeStopRequest(jobId, mode);
+          stopWritten = true;
+        } catch (err) {
+          state.stopMode = undefined;
+          state.job = undefined;
+          throw new Error(`无法写入停止请求：${err?.message || String(err)}`);
+        }
+        const cleared = await waitUntil(() => activeDownload?.id !== jobId, 20000);
+        if (cleared) {
+          if (state.stopError) throw new Error(state.stopError);
+          return readDownloadJob(jobId) || null;
+        }
+        const after = readDownloadJob(jobId) || latest;
+        if (after?.status === 'done') return after;
+        if (isCommittingJob(after)) {
+          // The worker entered the commit critical section before seeing the
+          // stop request. Wait for completion; a timeout must not kill it.
+          let outcome;
+          try {
+            outcome = await waitForDownloadCommit(jobId);
+          } catch (err) {
+            if (activeDownload === state) {
+              state.stopMode = undefined;
+              state.job = undefined;
+            }
+            throw err;
+          }
+          if (outcome.done) return outcome.job;
+          if (activeDownload?.id !== jobId) {
+            if (state.stopError) throw new Error(state.stopError);
+            return outcome.job;
+          }
+        }
+        await forceKillDownloadState(state);
+        const clearedAfterKill = await waitUntil(() => activeDownload?.id !== jobId, 20000);
+        if (!clearedAfterKill) throw new Error('下载进程未及时响应，请稍后重试');
+        if (state.stopError) throw new Error(state.stopError);
+        return readDownloadJob(jobId) || null;
+      } finally {
+        if (stopWritten) removeStopRequest(jobId);
+      }
     }
     downloadQueue = downloadQueue.filter((item) => item !== jobId);
     const pid = readWorkerPid(jobId);
@@ -814,6 +1194,7 @@ export function apply(ctx, config = {}) {
         throw new Error('只有排队中、下载中或已暂停的任务可以暂停');
       }
       removeWorkerPid(jobId);
+      removeStopRequest(jobId);
       const stamp = nowIso();
       const paused = { ...job, status: 'paused', resumable: true, error: null, finished_at: stamp, updated_at: stamp };
       writeDownloadJob(paused);
@@ -822,8 +1203,8 @@ export function apply(ctx, config = {}) {
     if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
       throw new Error(job.status === 'done' ? '已完成的下载任务不能取消' : '当前下载任务无法取消');
     }
-    await finalizeDownloadStop(jobId, 'cancel', job);
-    return null;
+    const finalized = await finalizeDownloadStop(jobId, 'cancel', job);
+    return finalized?.status === 'done' ? finalized : null;
   }
 
   function makeDownloadJob(library, dataset, componentIds) {
@@ -844,6 +1225,8 @@ export function apply(ctx, config = {}) {
       error: null,
       resumable: true,
       proxy: null,
+      refresh_status: 'pending',
+      refresh_error: '',
       progress: {
         files_total: 0, files_done: 0, bytes_total: null, bytes_done: 0,
         current_file: null, current_bytes: 0, current_total: null, percent: null,
@@ -884,6 +1267,7 @@ export function apply(ctx, config = {}) {
       revision: null,
       background: jobSnapshot(),
       download_jobs: downloadJobSnapshots(),
+      pending_writes: pendingWritesSnapshot(),
       cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
   }
@@ -894,6 +1278,7 @@ export function apply(ctx, config = {}) {
     if (!next) return;
     jobRunning = true;
     const startGen = mutationGen;
+    const isWrite = WRITE_KINDS.has(next.kind);
     currentJob = {
       id: `job-${next.id}`,
       kind: next.kind,
@@ -908,8 +1293,15 @@ export function apply(ctx, config = {}) {
       warnings: [],
       output_library_id: next.output_library_id || null,
     };
+    const refreshStartedAt = currentJob.started_at;
+    if (isWrite) {
+      try { markWriteRunning(next); } catch { /* keep processing; accepted work is already durable */ }
+    }
     const cli = getCli();
-    const run = cli ? callCli(cli, next.args, home, next.timeout || 30 * 60 * 1000) : Promise.reject(new Error('未找到 omicsds CLI'));
+    const onChild = isWrite ? (child) => recordWritePid(next, child?.pid) : null;
+    const run = cli
+      ? callCli(cli, next.args, home, next.timeout || 30 * 60 * 1000, onChild)
+      : Promise.reject(new Error('未找到 omicsds CLI'));
     run.then((stdout) => {
       let summary = {};
       try { summary = JSON.parse(stdout || '{}'); } catch { /* summary is optional */ }
@@ -937,6 +1329,7 @@ export function apply(ctx, config = {}) {
       if (next.kind === 'refresh' && mutationGen !== startGen && !jobQueue.some((job) => job.kind === 'refresh')) {
         jobQueue.push({ id: ++jobSeq, kind: 'refresh', reason: 'followup', args: ['refresh', '--json'], timeout: 30 * 60 * 1000 });
       }
+      if (next.kind === 'refresh') settleDownloadRefreshAfterSuccess(refreshStartedAt);
     }).catch((err) => {
       lastFailureAt = Date.now();
       const detail = String(err?.stderr || err?.message || err).trim();
@@ -947,6 +1340,25 @@ export function apply(ctx, config = {}) {
         error: detail.slice(0, 500),
       };
     }).finally(() => {
+      if (isWrite) {
+        // Best-effort cleanup must never rewrite currentJob's completed result.
+        try {
+          deleteWriteRecordFile(`job-${next.id}`);
+        } catch {
+          try {
+            const jobId = `job-${next.id}`;
+            const stale = readJsonFile(writeRecordFile(jobId));
+            if (validWriteRecord(stale, jobId)) {
+              persistWriteRecord({
+                ...stale,
+                status: currentJob?.status === 'done' ? 'done' : 'failed',
+                finished_at: currentJob?.finished_at || nowIso(),
+                error: currentJob?.status === 'failed' ? (currentJob.error || null) : null,
+              });
+            }
+          } catch { /* stale file is ignored or cleaned on the next start */ }
+        }
+      }
       jobRunning = false;
       pumpJobs();
     });
@@ -999,17 +1411,27 @@ export function apply(ctx, config = {}) {
     // FIFO order among writes themselves so rapid edits cannot overtake each
     // other and lose the latest value. They never block the HTTP response; the
     // UI applies optimistic state immediately.
+    const seq = jobSeq + 1;
+    const acceptedId = `job-${seq}`;
+    const createdAt = nowIso();
     const queued = {
-      id: ++jobSeq,
+      id: seq,
       kind,
       reason: 'write',
-      args,
+      args: [...args],
       timeout: meta.timeout || 10 * 60 * 1000,
       library_id: meta.library_id || null,
       dataset_id: meta.dataset_id || null,
+      component_id: meta.component_id || null,
+      trash_id: meta.trash_id || null,
+      library_ids: normalizeLibraryIds(meta.library_ids),
       name: meta.name || null,
+      created_at: createdAt,
     };
-    const acceptedId = `job-${queued.id}`;
+    // Persist the user's accepted write intent synchronously before it can be
+    // observed as accepted. A failed durable write must not enqueue anything.
+    persistWriteRecord(writeRecordFromRequest(kind, queued.args, queued, acceptedId, createdAt));
+    jobSeq = seq;
     const queuedSnapshot = {
       id: acceptedId,
       kind,
@@ -1087,11 +1509,13 @@ export function apply(ctx, config = {}) {
       revision: revisionFor(cached),
       background: jobSnapshot(),
       download_jobs: downloadJobSnapshots(),
+      pending_writes: pendingWritesSnapshot(),
       cli: { found: !!cli, path: cli || '', home, warning: cli ? null : '未找到 omicsds CLI；仅显示本地缓存。' },
     };
   }
 
   function collect(webServer) {
+    recoverInterruptedWrites();
     const disposers = [];
     const guard = (fn) => async (req, res) => {
       try {
@@ -1132,6 +1556,7 @@ export function apply(ctx, config = {}) {
       // Opening the panel is also the signal that may resume interrupted
       // downloads for libraries that are currently online.
       try { await maybeResumeInterruptedDownloads(); } catch { /* per-job failures are persisted in job files */ }
+      try { schedulePendingDownloadRefreshes(); } catch { /* refresh scheduling is best-effort */ }
       const state = cachedState();
       if (state) {
         sendJson(res, 200, state);
@@ -1155,10 +1580,14 @@ export function apply(ctx, config = {}) {
       // Poll requests exist only while the panel is mounted and visible, so
       // resume is tied to an open plugin and re-checked as libraries come online.
       try { await maybeResumeInterruptedDownloads(); } catch { /* per-job failures are persisted in job files */ }
+      try { schedulePendingDownloadRefreshes(); } catch { /* refresh scheduling is best-effort */ }
       const cached = readCache(home);
       if (!cached) {
         if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
-        sendJson(res, 200, { ok: true, changed: false, revision: null, background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
+        sendJson(res, 200, {
+          ok: true, changed: false, revision: null, background: jobSnapshot(),
+          download_jobs: downloadJobSnapshots(), pending_writes: pendingWritesSnapshot(),
+        });
         return;
       }
       // Disk insertion/removal or a new registration changes the cheap live
@@ -1166,12 +1595,18 @@ export function apply(ctx, config = {}) {
       // the background and answer this poll immediately.
       if (await catalogNeedsRefresh(cached)) {
         if (!autoRefreshCoolingDown() && !writeJobActive()) requestRefresh('auto');
-        sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
+        sendJson(res, 200, {
+          ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(),
+          download_jobs: downloadJobSnapshots(), pending_writes: pendingWritesSnapshot(),
+        });
         return;
       }
       // A CLI refresh by the Skill/Agent already updated catalog.json. Report
       // its new lightweight revision; the Client fetches that fresh snapshot.
-      sendJson(res, 200, { ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(), download_jobs: downloadJobSnapshots() });
+      sendJson(res, 200, {
+        ok: true, changed: false, revision: revisionFor(cached), background: jobSnapshot(),
+        download_jobs: downloadJobSnapshots(), pending_writes: pendingWritesSnapshot(),
+      });
     });
 
     route('POST', `${API}/dataset/update`, async (req, res) => {
@@ -1356,6 +1791,230 @@ export function apply(ctx, config = {}) {
       return dataset;
     }
 
+    function writeArgValue(args, flag) {
+      for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === flag && i + 1 < args.length) return String(args[i + 1]);
+      }
+      return null;
+    }
+
+    function writeArgValues(args, flag) {
+      const values = [];
+      for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === flag && i + 1 < args.length) values.push(String(args[i + 1]));
+      }
+      return values;
+    }
+
+    function validateWriteArgsForKind(record) {
+      const args = Array.isArray(record?.args) ? record.args : [];
+      if (!args.every((item) => typeof item === 'string')) return false;
+      const kind = record?.kind;
+      if (kind === 'edit') {
+        if (args[0] !== 'edit' || !isSafePathSegment(String(args[1] || ''))) return false;
+        if (!writeArgValue(args, '--library')) return false;
+        return !record.dataset_id || String(record.dataset_id) === String(args[1]);
+      }
+      if (kind === 'rename') {
+        if (args[0] !== 'library' || args[1] !== 'rename') return false;
+        const libraryId = writeArgValue(args, '--id');
+        if (!libraryId || !writeArgValue(args, '--name')) return false;
+        return !record.library_id || String(record.library_id) === String(libraryId);
+      }
+      if (kind === 'create' || kind === 'register') {
+        return args[0] === 'library' && args[1] === kind
+          && Boolean(writeArgValue(args, '--path')) && Boolean(writeArgValue(args, '--name'));
+      }
+      if (kind === 'delete-dataset') {
+        if (args[0] !== 'delete' || args[1] !== 'dataset') return false;
+        if (!isSafePathSegment(String(args[2] || ''))) return false;
+        if (record.dataset_id && String(record.dataset_id) !== String(args[2])) return false;
+        return Boolean(writeArgValue(args, '--library'));
+      }
+      if (kind === 'delete-content') {
+        if (args[0] !== 'delete' || args[1] !== 'content') return false;
+        if (!isSafePathSegment(String(args[2] || ''))) return false;
+        if (record.dataset_id && String(record.dataset_id) !== String(args[2])) return false;
+        const component = String(writeArgValue(args, '--component') || '');
+        if (!component) return false;
+        if (record.component_id && String(record.component_id) !== component) return false;
+        return Boolean(writeArgValue(args, '--library'));
+      }
+      if (kind === 'restore') {
+        if (args[0] !== 'trash' || args[1] !== 'restore') return false;
+        const trashId = String(args[2] || '');
+        if (!isSafePathSegment(trashId)) return false;
+        if (record.trash_id && String(record.trash_id) !== trashId) return false;
+        return Boolean(writeArgValue(args, '--library'));
+      }
+      if (kind === 'trash-purge') {
+        if (args[0] !== 'trash' || args[1] !== 'purge') return false;
+        return writeArgValues(args, '--library').length > 0;
+      }
+      return false;
+    }
+
+    function verifiedWriteLibraryPath(record, rawPath, catalog) {
+      if (!rawPath) throw new Error('待处理操作缺少库路径');
+      const abs = path.resolve(String(rawPath));
+      const libraries = Array.isArray(catalog?.libraries) ? catalog.libraries : [];
+      const known = record.library_id
+        ? libraries.find((item) => item.id === record.library_id)
+        : libraries.find((item) => item.path && path.resolve(String(item.path)) === abs);
+      if (record.library_id && !known) {
+        throw new Error('找不到待处理操作对应的库，请先刷新目录');
+      }
+      if (known?.path && path.resolve(String(known.path)) !== abs) {
+        throw new Error('待处理操作中的库路径与当前目录不一致，请先刷新目录');
+      }
+      return abs;
+    }
+
+    function accessibleLibraryDir(libraryPath) {
+      let stat = null;
+      try { stat = fs.statSync(libraryPath); } catch { /* unavailable library */ }
+      if (!stat?.isDirectory()) throw new Error('库路径当前不可用，无法核对待处理操作');
+    }
+
+    function datasetOriginDirs(libraryPath, datasetId) {
+      if (!isSafePathSegment(datasetId)) return [];
+      const dirs = [];
+      for (const origin of ['public', 'own']) {
+        const target = path.resolve(libraryPath, 'datasets', origin, datasetId);
+        if (isWithinPath(libraryPath, target)) dirs.push(target);
+      }
+      return dirs;
+    }
+
+    function parseTsvRows(text) {
+      const clean = String(text || '').replace(/^\uFEFF/, '');
+      const rows = [];
+      for (const line of clean.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        rows.push(line.split('\t').map((cell) => cell.trim()));
+      }
+      return rows;
+    }
+
+    function deleteDatasetAlreadyDone(record) {
+      const args = record.args || [];
+      const datasetId = String(args[2] || '');
+      const catalog = readCache(home);
+      const libraryPath = verifiedWriteLibraryPath(record, writeArgValue(args, '--library'), catalog);
+      accessibleLibraryDir(libraryPath);
+      const candidates = datasetOriginDirs(libraryPath, datasetId);
+      return candidates.length > 0 && candidates.every((item) => !fs.existsSync(item));
+    }
+
+    function deleteContentAlreadyDone(record) {
+      const args = record.args || [];
+      const datasetId = String(args[2] || '');
+      const componentId = String(writeArgValue(args, '--component') || record.component_id || '');
+      const catalog = readCache(home);
+      const libraryPath = verifiedWriteLibraryPath(record, writeArgValue(args, '--library'), catalog);
+      if (!componentId) return false;
+      accessibleLibraryDir(libraryPath);
+      const dirs = datasetOriginDirs(libraryPath, datasetId);
+      if (!dirs.length) return false;
+      const existing = dirs.filter((dir) => fs.existsSync(dir));
+      if (!existing.length) return true; // the dataset shell itself is gone
+      // Verify the on-disk component status rather than the possibly stale
+      // catalog cache. Unreadable metadata is never treated as already done.
+      let verifiedAny = false;
+      for (const dir of existing) {
+        let text;
+        try {
+          text = fs.readFileSync(path.join(dir, 'components.tsv'), 'utf8');
+        } catch {
+          return false;
+        }
+        const rows = parseTsvRows(text);
+        if (rows.length < 1) return false;
+        const header = rows[0];
+        const idIndex = header.indexOf('component_id');
+        const statusIndex = header.indexOf('local_status');
+        if (idIndex < 0 || statusIndex < 0) return false;
+        const row = rows.slice(1).find((item) => (item[idIndex] || '') === componentId);
+        if (!row) return false;
+        verifiedAny = true;
+        const status = row[statusIndex] || 'unknown';
+        if (!['not_downloaded', 'unknown'].includes(status)) return false;
+      }
+      return verifiedAny;
+    }
+
+    function restoreAlreadyDone(record) {
+      const args = record.args || [];
+      const trashId = String(record.trash_id || args[2] || '');
+      if (!trashId || !isSafePathSegment(trashId)) return false;
+      const catalog = readCache(home);
+      const libraryPath = verifiedWriteLibraryPath(record, writeArgValue(args, '--library'), catalog);
+      accessibleLibraryDir(libraryPath);
+      if (!fs.existsSync(path.join(libraryPath, '.omics-library', 'library.yaml'))) {
+        throw new Error('库路径不是有效库，无法核对待处理操作');
+      }
+      const entry = path.resolve(libraryPath, '.omics-library', 'trash', trashId);
+      if (!isWithinPath(libraryPath, entry)) return false;
+      return !fs.existsSync(entry);
+    }
+
+    async function trashPurgeSummary(record) {
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法核对待处理操作');
+      const catalog = readCache(home);
+      const libraries = Array.isArray(catalog?.libraries) ? catalog.libraries : [];
+      const roots = [];
+      const seen = new Set();
+      for (const raw of writeArgValues(record.args || [], '--library')) {
+        const abs = path.resolve(String(raw));
+        const key = process.platform === 'win32' ? abs.toLowerCase() : abs;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        accessibleLibraryDir(abs);
+        roots.push(abs);
+      }
+      if (!roots.length) throw new Error('待处理操作缺少库路径');
+      const idByPath = new Map();
+      for (const item of libraries) {
+        if (item?.id && item?.path) idByPath.set(path.resolve(String(item.path)), item.id);
+      }
+      const plans = [];
+      for (const root of roots) {
+        // Count against the real trash on disk (via the CLI's validated trash
+        // reader) so a stale catalog cannot report "nothing to purge".
+        const stdout = await callCli(cli, ['trash', 'list', '--library', root, '--json'], home, 60000);
+        let parsed;
+        try {
+          parsed = JSON.parse(stdout || '{}');
+        } catch {
+          throw new Error('无法解析回收站列表结果');
+        }
+        if (!parsed || !Array.isArray(parsed.entries)) throw new Error('无法解析回收站列表结果');
+        const count = parsed.entries.length;
+        if (count <= 0) continue;
+        const id = idByPath.get(root) || path.basename(root) || 'library';
+        const lib = libraries.find((item) => item.id === id);
+        plans.push({ id, name: lib?.name || id, count });
+      }
+      return { libraries: plans, total: plans.reduce((sum, item) => sum + item.count, 0) };
+    }
+
+    function writePreviewArgs(record) {
+      const args = (record.args || []).filter((arg) => !['--yes', '--dry-run', '--json'].includes(arg));
+      return [...args, '--dry-run', '--json'];
+    }
+
+    async function previewWriteRecord(record) {
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法核对待处理操作');
+      const stdout = await callCli(cli, writePreviewArgs(record), home, 120000);
+      try {
+        return JSON.parse(stdout || '{}');
+      } catch {
+        throw new Error('无法解析操作预览结果');
+      }
+    }
+
     route('POST', `${API}/download`, async (req, res) => {
       const body = await readJsonBody(req);
       const libraryId = String(body.library_id || '').trim();
@@ -1431,7 +2090,18 @@ export function apply(ctx, config = {}) {
       }
       ensureDownloadSpace(lib, selectedComponents);
       const stamp = nowIso();
-      writeDownloadJob({ ...job, status: 'queued', error: null, resumable: true, finished_at: null, updated_at: stamp });
+      removeStopRequest(jobId);
+      writeDownloadJob({
+        ...job,
+        status: 'queued',
+        error: null,
+        resumable: true,
+        finished_at: null,
+        refresh_status: 'pending',
+        refresh_error: '',
+        refresh_updated_at: null,
+        updated_at: stamp,
+      });
       enqueueDownload(jobId);
       sendJson(res, 200, {
         ok: true,
@@ -1447,15 +2117,30 @@ export function apply(ctx, config = {}) {
       if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
       const job = readDownloadJob(jobId);
       if (!job) throw new Error('找不到下载任务');
+      if (job.status === 'done') {
+        sendJson(res, 200, {
+          ok: true, accepted: false, outcome: 'already_done', message: '下载已完成，无法再暂停',
+          job: publicDownloadJob(job), download_jobs: downloadJobSnapshots(),
+        });
+        return;
+      }
       if (!['queued', 'running', 'paused'].includes(job.status)) throw new Error('当前下载任务无法暂停');
       if (job.status === 'paused') {
         sendJson(res, 200, { ok: true, accepted: true, job: publicDownloadJob(job), download_jobs: downloadJobSnapshots() });
         return;
       }
-      await stopDownload(job, 'pause');
+      const stopped = await stopDownload(job, 'pause');
+      const latest = readDownloadJob(jobId) || (stopped?.status === 'done' ? stopped : null);
+      if (latest?.status === 'done') {
+        sendJson(res, 200, {
+          ok: true, accepted: false, outcome: 'already_done', message: '下载已完成，无法再暂停',
+          job: publicDownloadJob(latest), download_jobs: downloadJobSnapshots(),
+        });
+        return;
+      }
       sendJson(res, 200, {
         ok: true, accepted: true,
-        job: publicDownloadJob(readDownloadJob(jobId)),
+        job: publicDownloadJob(latest),
         download_jobs: downloadJobSnapshots(),
       });
     });
@@ -1466,10 +2151,25 @@ export function apply(ctx, config = {}) {
       if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
       const job = readDownloadJob(jobId);
       if (!job) throw new Error('找不到下载任务');
-      if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
-        throw new Error(job.status === 'done' ? '已完成的下载任务不能取消' : '当前下载任务无法取消');
+      if (job.status === 'done') {
+        sendJson(res, 200, {
+          ok: true, accepted: false, outcome: 'already_done', message: '下载已完成，无法取消',
+          job: publicDownloadJob(job), download_jobs: downloadJobSnapshots(),
+        });
+        return;
       }
-      await stopDownload(job, 'cancel');
+      if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
+        throw new Error('当前下载任务无法取消');
+      }
+      const stopped = await stopDownload(job, 'cancel');
+      const latest = readDownloadJob(jobId) || (stopped?.status === 'done' ? stopped : null);
+      if (latest?.status === 'done') {
+        sendJson(res, 200, {
+          ok: true, accepted: false, outcome: 'already_done', message: '下载已完成，无法取消',
+          job: publicDownloadJob(latest), download_jobs: downloadJobSnapshots(),
+        });
+        return;
+      }
       sendJson(res, 200, { ok: true, accepted: true, job: null, download_jobs: downloadJobSnapshots() });
     });
 
@@ -1481,6 +2181,7 @@ export function apply(ctx, config = {}) {
           return;
         }
         removeWorkerPid(job.id);
+        removeStopRequest(job.id);
         const stage = jobStagingDir(job);
         if (stage) {
           const cleaned = await removeDirTree(stage);
@@ -1492,6 +2193,8 @@ export function apply(ctx, config = {}) {
             if (err?.code !== 'ENOENT') throw err;
           }
         }
+        autoRefreshScheduled.delete(job.id);
+        removeStopRequest(job.id);
       };
       if (body.all === true) {
         let removed = 0;
@@ -1586,7 +2289,7 @@ export function apply(ctx, config = {}) {
         'delete', 'content', datasetId, '--library', lib.path, '--component', componentId, '--yes', '--json',
       ];
       const accepted = requestWrite('delete-content', args, {
-        library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
+        library_id: libraryId, dataset_id: datasetId, component_id: componentId, timeout: 60 * 60 * 1000,
       });
       sendJson(res, 200, {
         ok: true, accepted: true, background: accepted.background, job: accepted.job,
@@ -1605,7 +2308,7 @@ export function apply(ctx, config = {}) {
       if (!cli) throw new Error('未找到 omicsds CLI，无法恢复数据集');
       const args = ['trash', 'restore', trashId, '--library', lib.path, '--json'];
       const accepted = requestWrite('restore', args, {
-        library_id: libraryId, timeout: 30 * 60 * 1000,
+        library_id: libraryId, trash_id: trashId, timeout: 30 * 60 * 1000,
       });
       sendJson(res, 200, {
         ok: true, accepted: true, background: accepted.background, job: accepted.job,
@@ -1634,11 +2337,105 @@ export function apply(ctx, config = {}) {
       const args = ['trash', 'purge'];
       for (const root of roots) args.push('--library', root);
       args.push('--yes', '--json');
-      const accepted = requestWrite('trash-purge', args, { timeout: 30 * 60 * 1000 });
+      const accepted = requestWrite('trash-purge', args, { library_ids: libraryIds, timeout: 30 * 60 * 1000 });
       sendJson(res, 200, {
         ok: true, accepted: true, background: accepted.background, job: accepted.job,
         accepted_job_id: accepted.job?.id || null,
       });
+    });
+
+    route('POST', `${API}/write-jobs/resolve`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const id = String(body.id || '').trim();
+      const action = String(body.action || '').trim();
+      if (!safeWriteJobId(id)) throw new Error('待处理操作 ID 不合法');
+      if (action !== 'continue' && action !== 'cancel') throw new Error('待处理操作动作不合法');
+      const numeric = Number(id.slice(4));
+      if (!Number.isSafeInteger(numeric) || numeric <= 0) throw new Error('待处理操作 ID 不合法');
+      refreshRecoveredWrites();
+      const record = recoveredWrites.get(id);
+      if (!record) throw new Error('找不到该待处理操作');
+      if (!validWriteRecord(record, id)) throw new Error('待处理操作记录不合法');
+      if (record.status === 'running' && record.pid && pidAlive(record.pid)) {
+        throw new Error('上次操作仍在运行，请等待其完成后再处理');
+      }
+      if (action === 'cancel') {
+        deleteWriteRecordFile(id);
+        recoveredWrites.delete(id);
+        sendJson(res, 200, { ok: true, cancelled: true, pending_writes: pendingWritesSnapshot() });
+        return;
+      }
+      if (!validateWriteArgsForKind(record)) throw new Error('待处理操作参数不合法');
+      if (DESTRUCTIVE_WRITE_KINDS.has(record.kind) && body.confirm !== true) {
+        let alreadyDone = false;
+        if (record.kind === 'delete-dataset') {
+          alreadyDone = deleteDatasetAlreadyDone(record);
+        } else if (record.kind === 'delete-content') {
+          alreadyDone = deleteContentAlreadyDone(record);
+        } else if (record.kind === 'trash-purge') {
+          const summary = await trashPurgeSummary(record);
+          if (summary.total === 0) {
+            alreadyDone = true;
+          } else {
+            sendJson(res, 200, {
+              ok: true, requires_confirmation: true, pending_write: publicPendingWrite(record),
+              plan: { kind: 'trash-purge', libraries: summary.libraries },
+            });
+            return;
+          }
+        }
+        if (alreadyDone) {
+          deleteWriteRecordFile(id);
+          recoveredWrites.delete(id);
+          sendJson(res, 200, { ok: true, resolved: 'already_done', pending_writes: pendingWritesSnapshot() });
+          return;
+        }
+        const plan = await previewWriteRecord(record);
+        sendJson(res, 200, {
+          ok: true, requires_confirmation: true, pending_write: publicPendingWrite(record), plan,
+        });
+        return;
+      }
+      if (record.kind === 'restore' && restoreAlreadyDone(record)) {
+        deleteWriteRecordFile(id);
+        recoveredWrites.delete(id);
+        sendJson(res, 200, { ok: true, resolved: 'already_done', pending_writes: pendingWritesSnapshot() });
+        return;
+      }
+      const queuedRecord = {
+        ...record,
+        status: 'queued',
+        started_at: null,
+        finished_at: null,
+        pid: null,
+        error: null,
+        warnings: [],
+        output_library_id: null,
+      };
+      // Persist the reset queued state before releasing the recovered record;
+      // another DSH exit leaves it recoverable for the next start.
+      persistWriteRecord(queuedRecord);
+      recoveredWrites.delete(id);
+      jobSeq = Math.max(jobSeq, numeric);
+      const queued = {
+        id: numeric,
+        kind: queuedRecord.kind,
+        reason: 'write',
+        args: [...queuedRecord.args],
+        timeout: queuedRecord.timeout || 10 * 60 * 1000,
+        library_id: queuedRecord.library_id || null,
+        dataset_id: queuedRecord.dataset_id || null,
+        component_id: queuedRecord.component_id || null,
+        trash_id: queuedRecord.trash_id || null,
+        library_ids: normalizeLibraryIds(queuedRecord.library_ids),
+        name: queuedRecord.name || null,
+        created_at: queuedRecord.created_at || nowIso(),
+      };
+      let insertAt = jobQueue.findIndex((item) => !WRITE_KINDS.has(item.kind));
+      if (insertAt < 0) insertAt = jobQueue.length;
+      jobQueue.splice(insertAt, 0, queued);
+      pumpJobs();
+      sendJson(res, 200, { ok: true, accepted: true, pending_writes: pendingWritesSnapshot() });
     });
     return disposers;
   }

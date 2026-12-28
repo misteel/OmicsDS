@@ -9,7 +9,7 @@ from typing import Any
 
 from .excel import write_index_xlsx
 from .registry import add_library_record, find_registered, load_registry, save_registry
-from .util import dump_yaml, load_yaml, new_id, now_iso, resolve_path
+from .util import dump_yaml, library_lock, load_yaml, new_id, now_iso, resolve_path, with_state_lock
 
 LIBRARY_SCHEMA = "omics-library/v1"
 MARKER_DIR = ".omics-library"
@@ -98,6 +98,7 @@ def _overlaps(a: Path, b: Path) -> bool:
         return False
 
 
+@with_state_lock("home")
 def create_library(root: str | os.PathLike[str], name: str, *, library_id: str | None = None, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Create an empty library by initializing directories and a marker. No data is copied."""
     name = (name or "").strip()
@@ -151,6 +152,7 @@ def create_library(root: str | os.PathLike[str], name: str, *, library_id: str |
     return {"library": record, "marker": marker, "created": True}
 
 
+@with_state_lock("home")
 def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Register an existing library (marker already present) without modifying its contents."""
     target = resolve_path(root)
@@ -175,6 +177,7 @@ def register_library(root: str | os.PathLike[str], *, home: str | os.PathLike[st
     return {"library": record, "marker": marker, "created": same_id is None}
 
 
+@with_state_lock("home")
 def rename_library(library_id: str, name: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Rename a library's display name in both the registry and its portable marker.
 
@@ -205,21 +208,22 @@ def rename_library(library_id: str, name: str, *, home: str | os.PathLike[str] |
     if old_name == new_name:
         return {"library": {"id": ident, "name": new_name, "path": rec.get("path", "")}, "previous_name": old_name, "renamed": False}
 
-    marker_updated = False
-    try:
-        marker_new = dict(marker)
-        marker_new["name"] = new_name
-        dump_yaml(marker_path(root), marker_new)
-        marker_updated = True
-        rec["name"] = new_name
-        save_registry(registry, home)
-    except Exception as exc:
-        if marker_updated:
-            try:
-                dump_yaml(marker_path(root), marker)
-            except Exception:
-                pass
-        raise LibraryError(f"failed to rename library: {exc}") from exc
+    with library_lock(root):
+        marker_updated = False
+        try:
+            marker_new = dict(marker)
+            marker_new["name"] = new_name
+            dump_yaml(marker_path(root), marker_new)
+            marker_updated = True
+            rec["name"] = new_name
+            save_registry(registry, home)
+        except Exception as exc:
+            if marker_updated:
+                try:
+                    dump_yaml(marker_path(root), marker)
+                except Exception:
+                    pass
+            raise LibraryError(f"failed to rename library: {exc}") from exc
 
     # Keep the generated library README's name line consistent when present.
     readme = root / "README.md"

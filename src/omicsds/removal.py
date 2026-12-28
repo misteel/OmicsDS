@@ -38,6 +38,7 @@ from .util import (
     new_id,
     now_iso,
     remove_tree,
+    with_library_lock,
 )
 
 TRASH_SCHEMA = "omics-trash/v1"
@@ -711,6 +712,7 @@ def _dataset_plan(root: Path, marker: dict[str, Any], dataset_id: Any) -> dict[s
     }
 
 
+@with_library_lock("library_root")
 def preview_dataset_delete(library_root: str | os.PathLike[str], dataset_id: Any) -> dict[str, Any]:
     """Describe what deleting a dataset would move to trash/delete. Read-only."""
     root, marker = _library_context(library_root)
@@ -883,6 +885,7 @@ def _active_download_conflict(
     )
 
 
+@with_library_lock("library_root")
 def delete_dataset(
     library_root: str | os.PathLike[str],
     dataset_id: Any,
@@ -1150,6 +1153,7 @@ def list_trash(library_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
     return [item[2] for item in collected]
 
 
+@with_library_lock("library_root")
 def purge_trash(
     library_root: str | os.PathLike[str],
     *,
@@ -1218,6 +1222,7 @@ def purge_trash(
     }
 
 
+@with_library_lock("library_root")
 def restore_dataset(library_root: str | os.PathLike[str], trash_id: Any) -> dict[str, Any]:
     """Move a trash shell back to its original datasets/public|own path. Never overwrites."""
     root, marker = _library_context(library_root)
@@ -1813,6 +1818,7 @@ def _content_plan(
     return plan
 
 
+@with_library_lock("library_root")
 def preview_content_delete(
     library_root: str | os.PathLike[str], dataset_id: Any, component_id: Any
 ) -> dict[str, Any]:
@@ -1821,6 +1827,7 @@ def preview_content_delete(
     return _content_plan(root, marker, dataset_id, component_id)["public"]
 
 
+@with_library_lock("library_root")
 def delete_component_content(
     library_root: str | os.PathLike[str],
     dataset_id: Any,

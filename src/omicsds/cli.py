@@ -23,7 +23,14 @@ from .catalog import (
     sync_cached_library_name,
 )
 from .edit import DatasetEditError, update_dataset_metadata
-from .downloads import DownloadError, group_downloads, read_download_manifest, run_download_job
+from .downloads import (
+    DownloadError,
+    DownloadStopped,
+    group_downloads,
+    read_download_manifest,
+    record_download_refresh,
+    run_download_job,
+)
 from .ingest import IngestError, ingest_downloaded_component
 from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
@@ -295,13 +302,14 @@ def _find_dataset_dir(library_root: Path, dataset_id: str) -> Path:
     raise DownloadError(f"在库中找不到数据集：{ident}")
 
 
-def _refresh_after_action(home: str | None, warnings: list[str]) -> None:
+def _refresh_after_action(home: str | None, warnings: list[str]) -> bool:
     try:
         cat = refresh_catalog(home)
     except Exception as exc:  # the destructive action already succeeded; keep its result visible
         warnings.append(f"操作已完成，但刷新目录缓存或索引失败：{exc}")
-        return
+        return False
     warnings.extend(cat.get("warnings", []))
+    return True
 
 
 def _cmd_download(args: argparse.Namespace) -> int:
@@ -361,12 +369,34 @@ def _cmd_download(args: argparse.Namespace) -> int:
         if not component_ids:
             raise DownloadError("没有可下载的内容；请使用 --component 指定内容，或使用 --all 选择所有可下载内容")
 
-    job = run_download_job(
-        library_root, args.dataset, component_ids,
-        home=args.home, job_id=job_id, job_file=job_file if job_meta is not None else None,
-    )
+    try:
+        job = run_download_job(
+            library_root, args.dataset, component_ids,
+            home=args.home, job_id=job_id, job_file=job_file if job_meta is not None else None,
+        )
+    except DownloadStopped:
+        # Pause/cancel are finalized by the Host from the stop request file;
+        # a stopped worker must not run a follow-up catalog refresh.
+        return 0
     refresh_warnings: list[str] = []
-    _refresh_after_action(args.home, refresh_warnings)
+    refresh_ok = _refresh_after_action(args.home, refresh_warnings)
+    job_path = job.get("job_file") if isinstance(job.get("job_file"), str) and job.get("job_file") else None
+    if not job_path and job_file is not None:
+        job_path = str(job_file)
+    if job_path:
+        try:
+            refreshed_job = record_download_refresh(
+                job_path,
+                refresh_ok,
+                refresh_warnings[0] if not refresh_ok and refresh_warnings else "",
+                refresh_warnings,
+            )
+        except Exception as exc:
+            refresh_warnings.append(f"下载已完成，但记录目录刷新状态失败：{exc}")
+        else:
+            if isinstance(refreshed_job, dict):
+                job["refresh_status"] = refreshed_job.get("refresh_status")
+                job["refresh_error"] = refreshed_job.get("refresh_error", "")
     job_warnings = [str(item) for item in (job.get("warnings") or [])] if isinstance(job.get("warnings"), list) else []
     warnings = job_warnings + refresh_warnings
     payload = dict(job)

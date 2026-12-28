@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .util import dump_yaml, load_yaml, local_data_dir, now_iso, resolve_path
+from .util import dump_yaml, load_yaml, local_data_dir, now_iso, resolve_path, state_lock
 
 REGISTRY_SCHEMA = "omics-registry/v1"
 
@@ -42,7 +42,8 @@ def load_registry(home: str | Path | None = None) -> dict[str, Any]:
 
 
 def save_registry(registry: dict[str, Any], home: str | Path | None = None) -> None:
-    dump_yaml(registry_path(home), registry)
+    with state_lock(home):
+        dump_yaml(registry_path(home), registry)
 
 
 def find_registered(registry: dict[str, Any], *, library_id: str | None = None, path: str | Path | None = None) -> dict | None:

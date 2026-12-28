@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .component_files import ComponentFilesError, derive_component_root, write_component_files
 from .migrate import LEGACY, MIGRATION_BUNDLE_ID, OWN, PUBLIC, REF
 from .util import (
     atomic_write_text,
@@ -28,6 +29,8 @@ from .util import (
     now_iso,
     read_json,
     remove_tree,
+    fs_path_key,
+    with_library_lock,
 )
 
 COMPONENT_FIELDS = [
@@ -184,6 +187,56 @@ def _local_state(components: list[dict]) -> str:
     return "not_downloaded"
 
 
+def _migration_ownership_rows(
+    records: list[dict],
+    components: list[dict],
+) -> tuple[list[dict[str, str]], dict[str, list[str]]]:
+    """Infer safe per-file ownership for a migrated dataset when unambiguous.
+
+    A single active component owns all migrated files.  With several active
+    components, each must have a non-empty ``local_dir`` and its file prefix
+    must be disjoint from the others.  Anything ambiguous is left without an
+    ownership table so the existing safe legacy inference/refusal still applies.
+    """
+    paths = [str(record.get("path") or "") for record in records if record.get("path")]
+    active = [
+        component for component in components
+        if component.get("local_status") in ACTIVE_LOCAL_STATUSES
+    ]
+    if not paths or not active:
+        return [], {}
+    component_ids = [str(component.get("component_id") or "").strip() for component in active]
+    if any(not cid for cid in component_ids) or len(set(component_ids)) != len(component_ids):
+        return [], {}
+    assignments: dict[str, list[str]] = {}
+    if len(active) == 1:
+        assignments[component_ids[0]] = list(paths)
+    else:
+        used: set[str] = set()
+        for component, cid in zip(active, component_ids):
+            local_dir = str(component.get("local_dir") or "").strip().replace("\\", "/").strip("/")
+            if not local_dir:
+                return [], {}
+            prefix = fs_path_key(local_dir)
+            selected = [
+                path for path in paths
+                if fs_path_key(path) == prefix or fs_path_key(path).startswith(prefix + "/")
+            ]
+            if not selected:
+                return [], {}
+            selected_keys = {fs_path_key(path) for path in selected}
+            if used & selected_keys:
+                return [], {}
+            used |= selected_keys
+            assignments[cid] = selected
+    rows = [
+        {"component_id": cid, "bundle_id": MIGRATION_BUNDLE_ID, "path": path}
+        for cid, owned_paths in assignments.items()
+        for path in owned_paths
+    ]
+    return rows, assignments
+
+
 def local_size_gib(components: Any) -> float:
     """Sum component local_size_gib for active (downloaded or partial) components.
 
@@ -308,6 +361,7 @@ def render_dataset_readme(dataset: dict, components: list[dict], assets: list[di
     return "\n".join(lines).rstrip() + "\n"
 
 
+@with_library_lock("library_root")
 def apply_migration(
     plan_path: str | os.PathLike[str],
     library_root: str | os.PathLike[str],
@@ -546,6 +600,45 @@ def apply_migration(
                     if cc["local_status"] not in VALID_COMPONENT_STATUS:
                         raise TransferError(f"invalid local_status in {dataset_id}: {cc['local_status']!r}")
                     components.append(cc)
+                ownership_rows, ownership_assignments = _migration_ownership_rows(records, components)
+                ownership_generated = False
+                ownership_note = ""
+                if ownership_rows:
+                    try:
+                        write_component_files(tmp_dir, ownership_rows)
+                    except ComponentFilesError as exc:
+                        ownership_rows = []
+                        ownership_assignments = {}
+                        ownership_note = f"无法自动生成逐文件归属（{exc}）；保留旧独占目录推断"
+                        try:
+                            (tmp_dir / "component_files.tsv").unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    else:
+                        ownership_generated = True
+                        size_by_path = {
+                            fs_path_key(str(record.get("path") or "")): int(record.get("size_bytes") or 0)
+                            for record in records
+                        }
+                        by_cid = {component["component_id"]: component for component in components}
+                        for cid, owned_paths in ownership_assignments.items():
+                            root = derive_component_root(owned_paths)
+                            root_path = str(root.get("path") or "")
+                            if root.get("kind") == "file":
+                                folder = str(PurePosixPath(root_path).parent)
+                                if folder == ".":
+                                    folder = ""
+                            else:
+                                folder = root_path
+                            component = by_cid[cid]
+                            component["bundle_id"] = MIGRATION_BUNDLE_ID
+                            component["local_dir"] = folder
+                            component["local_size_gib"] = str(round(
+                                sum(size_by_path.get(fs_path_key(path), 0) for path in owned_paths) / 1024**3,
+                                6,
+                            ))
+                elif len([c for c in components if c["local_status"] in ACTIVE_LOCAL_STATUSES]) > 1:
+                    ownership_note = "多组件共用迁移目录且无法按 local_dir 唯一归属；保留旧独占目录推断"
                 with open(tmp_dir / "components.tsv", "w", encoding="utf-8", newline="") as fh:
                     w = csv.DictWriter(fh, fieldnames=COMPONENT_FIELDS, delimiter="\t", lineterminator="\n")
                     w.writeheader()
@@ -644,6 +737,9 @@ def apply_migration(
                 "excluded_patterns": excluded_patterns,
                 "excluded_entries": len(skipped),
                 "excluded_bytes_known": sum(int(s.get("size_bytes", 0)) for s in skipped),
+                "ownership_generated": ownership_generated if zone in (PUBLIC, OWN) else False,
+                "ownership_rows": len(ownership_rows) if zone in (PUBLIC, OWN) else 0,
+                **({"ownership_note": ownership_note} if zone in (PUBLIC, OWN) and ownership_note else {}),
                 **({"merged_from": entry["merged_from"]} if entry.get("merged_from") else {}),
             })
         except Exception as exc:

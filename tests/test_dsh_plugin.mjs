@@ -77,6 +77,7 @@ const expected = [
   'exact /omicsds/api/library/register',
   'exact /omicsds/api/trash/purge',
   'exact /omicsds/api/trash/restore',
+  'exact /omicsds/api/write-jobs/resolve',
 ];
 assert.deepEqual([...routes.keys()].sort(), expected.sort());
 for (const route of routes.values()) {
@@ -121,6 +122,7 @@ try {
   assert.equal(payload.cached, true);
   assert.equal(payload.datasets[0].dataset_id, 'SYNTHETIC-DEMO');
   assert.equal(typeof payload.revision, 'string');
+  assert.deepEqual(payload.pending_writes, []);
   const pollCatalog = cacheRoutes.find((route) => route.path === '/omicsds/api/catalog/poll');
   let pollStatus = 0;
   let pollPayload;
@@ -132,6 +134,7 @@ try {
   assert.equal(pollStatus, 200);
   assert.equal(pollPayload.changed, false);
   assert.equal(pollPayload.revision, payload.revision);
+  assert.deepEqual(pollPayload.pending_writes, []);
   // A CLI/Skill refresh rewrites catalog.json. The next lightweight poll must
   // expose a different revision so the Client fetches the new snapshot.
   snapshot.datasets.push({ dataset_id: 'SYNTHETIC-DEMO-2' });

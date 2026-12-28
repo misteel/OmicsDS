@@ -29,14 +29,17 @@ import json
 import math
 import os
 import re
+import signal
 import shutil
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping
@@ -60,6 +63,8 @@ from .util import (
     now_iso,
     read_json,
     remove_tree,
+    library_lock,
+    with_library_lock,
     write_json,
 )
 
@@ -91,6 +96,45 @@ _COMPONENT_REQUIRED_COLUMNS = ("component_id", "local_status", "bundle_id", "loc
 
 class DownloadError(Exception):
     """User-facing error raised by the download backend."""
+
+
+class DownloadStopped(Exception):
+    """Internal cooperative pause/cancel signal from the Host stop request."""
+
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        super().__init__(f"download stopped: {mode}")
+
+
+@contextmanager
+def _defer_termination():
+    """Defer SIGINT/SIGTERM while multi-file metadata commit is in flight.
+
+    A hard process kill (for example ``taskkill /F``) cannot be deferred, but
+    Ctrl+C / graceful termination from a CLI or agent is delayed until the
+    commit critical section ends.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous: list[tuple[int, Any]] = []
+    for sig in (getattr(signal, "SIGINT", None), getattr(signal, "SIGTERM", None)):
+        if sig is None:
+            continue
+        try:
+            handler = signal.getsignal(sig)
+            signal.signal(sig, signal.SIG_IGN)
+            previous.append((sig, handler))
+        except (ValueError, OSError):
+            continue
+    try:
+        yield
+    finally:
+        for sig, handler in previous:
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -884,17 +928,31 @@ def _is_transient_download_exception(exc: BaseException) -> bool:
     return False
 
 
+def _sleep_with_stop(seconds: float, check_stop: Callable[[], None] | None = None) -> None:
+    if check_stop is not None:
+        check_stop()
+    if seconds > 0:
+        time.sleep(seconds)
+    if check_stop is not None:
+        check_stop()
+
+
 def _open_with_transient_retry(
     opener: Any,
     request_factory: Callable[[], urllib.request.Request],
     url: str,
     on_retry: Callable[[int, int], None] | None = None,
+    check_stop: Callable[[], None] | None = None,
 ) -> Any:
     """Retry a small number of connection-closed failures with the same opener/URL."""
     attempts = 5
     for index in range(attempts):
+        if check_stop is not None:
+            check_stop()
         try:
             return opener.open(request_factory(), timeout=DOWNLOAD_TIMEOUT)
+        except DownloadStopped:
+            raise
         except urllib.error.HTTPError:
             raise
         except Exception as exc:
@@ -905,7 +963,7 @@ def _open_with_transient_retry(
                     on_retry(index + 2, attempts)
                 except Exception:
                     pass
-            time.sleep(min(1.0 * (2 ** index), 8.0))
+            _sleep_with_stop(min(1.0 * (2 ** index), 8.0), check_stop)
     raise _network_failure(url, RuntimeError("download retry exhausted"))
 
 
@@ -918,6 +976,7 @@ def _fetch_one(
     expected_sha256: str | None,
     on_progress: Callable[[int, int | None], None] | None = None,
     on_connect_retry: Callable[[int, int], None] | None = None,
+    check_stop: Callable[[], None] | None = None,
 ) -> tuple[int, str]:
     """Download one file into staging with Range resume and verify it.
 
@@ -927,6 +986,11 @@ def _fetch_one(
     ``416`` either promotes an already complete partial (server reports the
     same total) or discards the partial and retries once without Range.
     """
+    def check() -> None:
+        if check_stop is not None:
+            check_stop()
+
+    check()
     part = target.with_name(target.name + ".part")
     os.makedirs(long_path(target.parent), exist_ok=True)
 
@@ -936,6 +1000,7 @@ def _fetch_one(
 
     # Reuse a complete staged file from an earlier interrupted job if still valid.
     if _exists(target):
+        check()
         if not _is_file(target):
             raise _fail(f"暂存目标不是普通文件: {target.name}", resumable=False)
         try:
@@ -953,6 +1018,7 @@ def _fetch_one(
         _unlink(part)
 
     for attempt in (1, 2):
+        check()
         use_range = False
         part_size = 0
         if _is_file(part):
@@ -971,7 +1037,10 @@ def _fetch_one(
                 lambda headers=headers: urllib.request.Request(url, headers=headers, method="GET"),
                 url,
                 on_retry=on_connect_retry,
+                check_stop=check_stop,
             )
+        except DownloadStopped:
+            raise
         except urllib.error.HTTPError as exc:
             code = int(getattr(exc, "code", 0) or 0)
             error_headers = getattr(exc, "headers", None)
@@ -1058,6 +1127,7 @@ def _fetch_one(
                 raise _fail(f"无法写入暂存文件 {part.name}: {exc}", resumable=False) from exc
             with fh:
                 while True:
+                    check()
                     try:
                         buf = resp.read(CHUNK_SIZE)
                     except http.client.IncompleteRead as exc:
@@ -1084,10 +1154,12 @@ def _fetch_one(
                     current += len(buf)
                     report(current, progress_total)
 
+            check()
             if content_length is not None and (current - offset) < content_length:
                 raise _fail(f"下载响应提前结束（连接中断，已保留 {current} 字节用于续传）", resumable=True)
             if status == 206 and total is not None and current != total:
                 raise _fail(f"续传响应不完整（已保留 {current}/{total} 字节用于续传）", resumable=True)
+            check()
             try:
                 os.replace(long_path(part), long_path(target))
             except OSError as exc:
@@ -1101,6 +1173,7 @@ def _fetch_one(
     else:  # pragma: no cover - the loop either returns, raises or breaks above
         raise _fail("下载失败：多次收到 HTTP 416 Range Not Satisfiable", resumable=False)
 
+    check()
     size, digest = _verify_staged(target, url, expected_size, expected_sha256)
     report(size, size)
     return size, digest
@@ -1120,6 +1193,49 @@ class _JobStore:
         self.data["updated_at"] = now_iso()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_json(self.path, self.data)
+
+
+def download_job_stop_file(job_file: str | os.PathLike[str]) -> Path:
+    """Sidecar file used by the Host to request a cooperative pause/cancel."""
+    return Path(str(job_file) + ".stop")
+
+
+def read_stop_request(stop_path: str | os.PathLike[str]) -> str:
+    try:
+        mode = Path(stop_path).read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return ""
+    return mode if mode in {"pause", "cancel"} else ""
+
+
+def record_download_refresh(
+    job_file: str | os.PathLike[str],
+    refresh_ok: bool,
+    refresh_error: str = "",
+    warnings: Iterable[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Persist the post-commit catalog refresh outcome on the job document.
+
+    The Host starts its follow-up refresh when this is ``failed`` (or still
+    ``pending`` after a crash); successful targeted refreshes mark it ``done``.
+    """
+    path = Path(job_file)
+    data = read_json(path, default=None)
+    if not isinstance(data, dict):
+        return None
+    data["refresh_status"] = "done" if refresh_ok else "failed"
+    data["refresh_error"] = "" if refresh_ok else _safe_text(refresh_error or "目录缓存或索引刷新失败", 1000)
+    data["refresh_updated_at"] = now_iso()
+    existing = data.get("warnings") if isinstance(data.get("warnings"), list) else []
+    merged = [str(item) for item in existing]
+    for item in warnings or []:
+        text = _safe_text(item, 1000)
+        if text and text not in merged:
+            merged.append(text)
+    data["warnings"] = merged[:20]
+    data["updated_at"] = now_iso()
+    write_json(path, data)
+    return data
 
 
 @dataclass
@@ -1230,7 +1346,49 @@ def _make_opener(proxy_info: Mapping[str, Any], opener_factory: Callable[[dict[s
     if opener_factory is not None:
         return opener_factory(proxy_copy)
     handler = urllib.request.ProxyHandler(dict(proxy_info.get("proxies") or {}))
-    return urllib.request.build_opener(handler)
+    return urllib.request.build_opener(handler, _SafeRedirectHandler())
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only through safe HTTP(S) hops.
+
+    Legitimate download sources frequently redirect to a CDN or mirror, so
+    cross-host redirects over http/https remain allowed.  Scheme downgrades,
+    non-HTTP schemes (file/ftp/data/...) and URL userinfo are never followed.
+    """
+
+    max_redirections = 5
+    max_repeats = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        candidate = str(newurl or "").replace(" ", "%20")
+        try:
+            parts = urllib.parse.urlsplit(candidate)
+            scheme = parts.scheme.lower()
+            host = parts.hostname
+            port = parts.port
+            username = parts.username
+            password = parts.password
+            previous_scheme = urllib.parse.urlsplit(req.full_url).scheme.lower()
+        except ValueError as exc:
+            raise _fail(f"下载重定向地址不合法: {_display_url(str(newurl or ''))}", resumable=False) from exc
+        if scheme not in {"http", "https"}:
+            raise _fail(
+                f"拒绝不安全的下载重定向：仅允许 http/https，实际为 {scheme or '（空）'}（{_display_url(candidate)}）",
+                resumable=False,
+            )
+        if not host:
+            raise _fail(f"下载重定向缺少主机名: {_display_url(candidate)}", resumable=False)
+        if port is not None and not (1 <= port <= 65535):
+            raise _fail(f"下载重定向端口不合法: {_display_url(candidate)}", resumable=False)
+        if username is not None or password is not None:
+            raise _fail(f"拒绝包含用户名或密码的重定向地址: {_display_url(candidate)}", resumable=False)
+        if previous_scheme == "https" and scheme == "http":
+            raise _fail(
+                f"拒绝从 HTTPS 降级到 HTTP 的下载重定向: {_display_url(candidate)}",
+                resumable=False,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, candidate)
 
 
 def _allocate_bundle_id(bundles_dir: Path, used: set[str], build_root: Path, prefix: str = "dl-") -> str:
@@ -1252,6 +1410,7 @@ def _restore_bytes(path: Path, data: bytes) -> None:
     os.replace(long_path(tmp), long_path(path))
 
 
+@with_library_lock("lib_root")
 def _commit_bundles(
     *,
     lib_root: Path,
@@ -1686,15 +1845,44 @@ def run_download_job(
         "preflight": None,
         "warnings": [],
         "result": None,
+        "refresh_status": "pending",
+        "refresh_error": "",
+        "refresh_updated_at": None,
     }
     store = _JobStore(job_path, job)
+    stop_path = download_job_stop_file(job_path)
 
-    try:
+    def check_stop() -> None:
+        mode = read_stop_request(stop_path)
+        if mode:
+            raise DownloadStopped(mode)
+
+    # Check the active-job conflict and persist the first job record atomically
+    # under the library lock, so two external CLIs cannot both pass the check
+    # before either task file exists.
+    with library_lock(lib_root):
+        conflict_now = find_active_download_job(
+            home,
+            lib_root,
+            did,
+            component_ids=cids,
+            exclude_job_id=job_id,
+        )
+        if conflict_now is not None:
+            other_components = {str(item).strip() for item in (conflict_now.get("component_ids") or [])}
+            overlapping = [cid for cid in cids if cid in other_components]
+            raise DownloadError(
+                f"组件 {', '.join(overlapping) or ', '.join(cids)} 已有进行中或已暂停的下载任务"
+                f"（{conflict_now.get('id') or '未知任务'}，状态 {conflict_now.get('status') or '未知'}）；"
+                "请先等待该任务完成，或暂停/取消后再继续"
+            )
         try:
             store.save()
         except Exception as exc:
             raise DownloadError(f"无法写入任务状态文件 {job_path}: {exc}") from exc
 
+    try:
+        check_stop()
         ds_dir = _locate_dataset(lib_root, did)
         job["library_id"] = _read_library_id(lib_root)
 
@@ -1706,6 +1894,7 @@ def run_download_job(
             "label": proxy_info["label"],
         }
         store.save()
+        check_stop()
 
         dataset_doc = _read_dataset_yaml(ds_dir / "dataset.yaml", did)
         header, component_records = _read_components_tsv(ds_dir / "components.tsv")
@@ -1770,6 +1959,7 @@ def run_download_job(
             static_entries = list(static_groups.get(cid) or [])
             desc = bulk_descs.get(cid)
             if desc is not None:
+                check_stop()
                 job["progress"] = {
                     **_initial_progress(),
                     "phase": "resolving",
@@ -1819,6 +2009,7 @@ def run_download_job(
                     "summary": "downloads.tsv",
                 }
 
+        check_stop()
         tasks: list[_FileTask] = []
         for index, cid in enumerate(cids):
             comp_dir = files_dir / _staging_component_key(index, cid)
@@ -1886,6 +2077,7 @@ def run_download_job(
                 last_save = time.monotonic()
 
         for task in tasks:
+            check_stop()
             job["progress"]["current_file"] = f"{task.component_id}/{task.path}"
             job["progress"]["current_bytes"] = 0
             job["progress"]["current_total"] = task.expected_size
@@ -1923,6 +2115,7 @@ def run_download_job(
             # forward receives a fresh budget after every successful resume.
             no_progress_failures = 0
             while True:
+                check_stop()
                 attempt_start_bytes = int(job["progress"].get("current_bytes") or 0)
                 try:
                     size, digest = _fetch_one(
@@ -1933,6 +2126,7 @@ def run_download_job(
                         expected_sha256=task.expected_sha256,
                         on_progress=on_file_progress,
                         on_connect_retry=on_connect_retry,
+                        check_stop=check_stop,
                     )
                     break
                 except DownloadError as exc:
@@ -1962,7 +2156,7 @@ def run_download_job(
                     except Exception:
                         pass
                     if delay > 0:
-                        time.sleep(delay)
+                        _sleep_with_stop(delay, check_stop)
             task.actual_size = size
             task.actual_sha256 = digest
             job["progress"]["phase_detail"] = ""
@@ -1977,18 +2171,23 @@ def run_download_job(
             )
             save_progress(force=True)
 
-        result = _commit_bundles(
-            lib_root=lib_root,
-            ds_dir=ds_dir,
-            dataset_id=did,
-            component_ids=cids,
-            tasks=tasks,
-            header=header,
-            component_records=component_records,
-            dataset_doc=dataset_doc,
-            job_id=job_id,
-            acquisition_sources=acquisition_sources,
-        )
+        check_stop()
+        job["progress"]["phase"] = "committing"
+        job["progress"]["phase_detail"] = "正在写入数据集元数据（最后一步，请稍候）…"
+        store.save()
+        with _defer_termination():
+            result = _commit_bundles(
+                lib_root=lib_root,
+                ds_dir=ds_dir,
+                dataset_id=did,
+                component_ids=cids,
+                tasks=tasks,
+                header=header,
+                component_records=component_records,
+                dataset_doc=dataset_doc,
+                job_id=job_id,
+                acquisition_sources=acquisition_sources,
+            )
         result["sources"] = acquisition_sources
         cleanup_warning: str | None = None
         try:
@@ -2017,6 +2216,22 @@ def run_download_job(
         job["result"] = result
         store.save()
         return job
+    except DownloadStopped as stopped:
+        if stopped.mode == "pause":
+            job["status"] = "paused"
+            job["resumable"] = True
+            job["error"] = None
+            job["finished_at"] = now_iso()
+            job["refresh_status"] = "pending"
+            job["refresh_error"] = ""
+            job["progress"]["phase_detail"] = "已暂停，可稍后继续"
+            try:
+                store.save()
+            except Exception:
+                pass
+        # For cancel the job stays non-terminal; the Host finalizes cleanup and
+        # removes the task record after the worker exits.
+        raise
     except Exception as exc:
         err = exc if isinstance(exc, DownloadError) else _fail(
             f"下载任务失败: {_safe_text(str(exc), 500) or exc.__class__.__name__}", resumable=False

@@ -16,7 +16,7 @@ from .transfer import (
     read_readme_assets,
     render_dataset_readme,
 )
-from .util import atomic_write_text, dump_yaml, load_yaml, now_iso, resolve_path
+from .util import atomic_write_text, dump_yaml, load_yaml, now_iso, resolve_path, with_library_lock
 
 EDITABLE_FIELDS = ("title", "data_type", "assay", "species", "tags", "summary_short", "summary")
 
@@ -48,6 +48,7 @@ def _normalize_tags(value: Any) -> list[str]:
     return out
 
 
+@with_library_lock("library_root")
 def update_dataset_metadata(
     library_root: str | os.PathLike[str],
     dataset_id: str,

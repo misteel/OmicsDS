@@ -10,9 +10,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .transfer import TransferError, _copy_source, _write_manifest, refresh_dataset_readme
-from .util import dump_yaml, is_link_like, long_path, new_id, now_iso, remove_tree
+from .util import dump_yaml, is_link_like, long_path, new_id, now_iso, remove_tree, with_library_lock
 
 
+@with_library_lock("library_root")
 def add_derived_asset(
     library_root: str | os.PathLike[str],
     source_path: str | os.PathLike[str],

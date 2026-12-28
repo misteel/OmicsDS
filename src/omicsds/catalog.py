@@ -12,13 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from .excel import build_index_rows, write_index_xlsx
-from .component_files import ComponentFilesError, read_component_files
+from .component_files import ComponentFilesError, derive_component_root, read_component_files
 from .bulk import BulkError, validate_bulk_descriptor
 from .downloads import DownloadError, group_downloads, read_download_manifest
 from .library import LibraryError, probe_library, read_marker
 from .registry import catalog_cache_path, load_registry, save_registry
 from .removal import list_trash
-from .util import load_yaml, now_iso, read_json, resolve_path, write_json
+from .util import load_yaml, now_iso, read_json, resolve_path, with_state_lock, write_json
 
 
 class CatalogError(Exception):
@@ -88,8 +88,8 @@ def format_paper_short(study: Any) -> str:
 
 
 def _compute_local_state(components: list[dict], declared: Any = None) -> str:
-    if declared:
-        return str(declared)
+    # ``dataset.yaml.local_state`` is derived bookkeeping.  Component records
+    # are the source of truth; a stale explicit value must never mask them.
     statuses = [c.get("local_status", "unknown") for c in components]
     if not statuses:
         return "unknown"
@@ -100,6 +100,69 @@ def _compute_local_state(components: list[dict], declared: Any = None) -> str:
     if all(s == "unknown" for s in statuses):
         return "unknown"
     return "not_downloaded"
+
+
+def _verify_component_local(
+    ds_dir: Path,
+    component: dict,
+    ownership_rows: list[dict],
+    checked_at: str,
+) -> None:
+    """Lightweight verification of an active component's content root on disk.
+
+    This checks only the component's declared content root (file/folder), not
+    every manifest hash; ``omicsds verify`` remains the full integrity check.
+    Read-only and metadata-only declarations without a bundle/local_dir are
+    reported as unverified rather than failed.
+    """
+    component["local_verified"] = None
+    component["local_verified_at"] = checked_at
+    component["local_verification_error"] = ""
+    if component.get("local_status") not in {"downloaded", "partial"}:
+        return
+    bundle_id = str(component.get("bundle_id") or "").strip()
+    if not bundle_id or bundle_id in {".", ".."} or any(ch in bundle_id for ch in ("/", "\\")):
+        component["local_verification_error"] = "缺少安全的 bundle 信息，无法核实本地内容根"
+        return
+    files_root = ds_dir / "bundles" / bundle_id / "files"
+    cid = component.get("component_id")
+    rows = [row for row in ownership_rows if row.get("component_id") == cid]
+    if rows:
+        try:
+            root = derive_component_root([row.get("path", "") for row in rows])
+        except ComponentFilesError as exc:
+            component["local_verification_error"] = f"归属信息无法推导内容根：{exc}"
+            return
+        root_path = str(root.get("path") or "")
+        parts = [part for part in root_path.split("/") if part]
+        target = files_root.joinpath(*parts) if parts else files_root
+        label = f"bundles/{bundle_id}/files/{root_path}".rstrip("/")
+        try:
+            ok = target.is_file() if root.get("kind") == "file" else target.is_dir()
+        except OSError:
+            ok = False
+    else:
+        local_dir = str(component.get("local_dir") or "").strip().replace("\\", "/")
+        if not local_dir:
+            component["local_verification_error"] = "没有文件归属表或 local_dir，无法核实本地内容根"
+            return
+        parts = local_dir.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            component["local_verification_error"] = "local_dir 不合法，无法核实本地内容根"
+            return
+        target = files_root.joinpath(*parts)
+        label = f"bundles/{bundle_id}/files/{local_dir}"
+        try:
+            ok = target.is_dir()
+        except OSError:
+            ok = False
+    if ok:
+        component["local_verified"] = True
+        return
+    component["local_verified"] = False
+    component["local_verification_error"] = (
+        f"登记为 {component.get('local_status')}，但未找到本地内容根 {label}"
+    )
 
 
 def _read_components(path: Path, dataset_id: str, warnings: list[str]) -> list[dict]:
@@ -196,6 +259,7 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
     ownership_by_component: dict[str, list[str]] = defaultdict(list)
     for row in ownership_rows:
         ownership_by_component[row["component_id"]].append(row["path"])
+    checked_at = now_iso()
     for component in components:
         rows = grouped_downloads.get(component["component_id"], [])
         component["download_file_count"] = len(rows)
@@ -212,6 +276,26 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         owned_paths = ownership_by_component.get(component["component_id"], [])
         component["owned_file_count"] = len(owned_paths)
         component["owned_file_paths"] = list(owned_paths)
+        _verify_component_local(ds_dir, component, ownership_rows, checked_at)
+    active_components = [
+        component for component in components
+        if component.get("local_status") in {"downloaded", "partial"}
+    ]
+    active_flags = [component.get("local_verified") for component in active_components]
+    if not active_components:
+        local_state_verified: bool | None = None
+    elif any(flag is False for flag in active_flags):
+        local_state_verified = False
+    elif any(flag is None for flag in active_flags):
+        local_state_verified = None
+    else:
+        local_state_verified = True
+    verification_warnings = [
+        f"组件 {component.get('name') or component.get('component_id') or '?'}："
+        f"{component.get('local_verification_error') or '未找到本地内容根'}"
+        for component in active_components
+        if component.get("local_verified") is False
+    ]
     study = doc.get("study")
     size = _num(doc.get("size_gib"))
     if size == "":
@@ -246,7 +330,10 @@ def _load_dataset_dir(ds_dir: Path, origin: str, lib: dict, online: bool, warnin
         "versions": [v for v in (doc.get("versions") or []) if isinstance(v, dict)] if isinstance(doc.get("versions"), list) else [],
         "paper_short": format_paper_short(study),
         "source_urls": [str(u) for u in _as_list(doc.get("source_urls"))],
-        "local_state": _compute_local_state(components, doc.get("local_state")),
+        "local_state": _compute_local_state(components),
+        "local_state_verified": local_state_verified,
+        "last_verified_at": checked_at,
+        "verification_warnings": verification_warnings,
         "size_gib": size,
         "updated_at": _str_or_blank(updated_at),
         "library_id": lib.get("id"),
@@ -363,6 +450,7 @@ def _duplicate_groups(datasets: list[dict]) -> list[dict]:
     return out
 
 
+@with_state_lock("home")
 def refresh_catalog(home: str | os.PathLike[str] | None = None, *, write_indexes: bool = True, update_registry: bool = True) -> dict[str, Any]:
     """Scan online libraries, keep cached records for offline libraries, save cache, regenerate INDEX.xlsx for online libraries."""
     registry = load_registry(home)
@@ -531,6 +619,7 @@ def _rename_catalog_library_refs(catalog: dict[str, Any], library_id: str, new_n
     return changed
 
 
+@with_state_lock("home")
 def sync_cached_library_name(library_id: str, name: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
     """Update a library display name in the cached catalog without scanning any library.
 
@@ -551,6 +640,7 @@ def sync_cached_library_name(library_id: str, name: str, *, home: str | os.PathL
     return catalog
 
 
+@with_state_lock("home")
 def sync_cached_library_entry(record: dict[str, Any], *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Insert/update one library in the cached catalog without scanning its data.
 
@@ -599,6 +689,7 @@ def sync_cached_library_entry(record: dict[str, Any], *, home: str | os.PathLike
     return catalog
 
 
+@with_state_lock("home")
 def sync_cached_dataset_edit(
     library_root: str | os.PathLike[str],
     dataset_id: str,
@@ -648,6 +739,7 @@ def sync_cached_dataset_edit(
     return catalog
 
 
+@with_state_lock("home")
 def rebuild_indexes_from_cache(
     home: str | os.PathLike[str] | None = None,
     *,

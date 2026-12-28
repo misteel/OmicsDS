@@ -63,6 +63,17 @@ window.__ModuleLoader__.load({
       bulk_runtime: { label: '运行时批量获取', hint: '组件记录来源类型、编号与筛选条件；点击下载时由插件向官方来源解析当前文件清单并顺序下载，无需预存逐文件链接。' },
       unclassified: { label: '未登记直接下载源', hint: 'downloads.tsv 中没有该组件的直接下载地址；可能尚未补全核对，或来源仅提供页面、受控访问或为私有数据。' },
     };
+    const WRITE_KIND_LABEL = {
+      edit: '编辑信息',
+      rename: '重命名库',
+      create: '创建库',
+      register: '登记库',
+      'delete-dataset': '删除数据集',
+      'delete-content': '删除本地内容',
+      restore: '恢复回收站条目',
+      'trash-purge': '清空回收站',
+    };
+    const DESTRUCTIVE_WRITE_KINDS = new Set(['delete-dataset', 'delete-content', 'trash-purge']);
     const ASSET_STATUS = {
       validated: { label: '已验证', tone: 'ok' },
       reusable: { label: '可复用', tone: 'ok' },
@@ -181,6 +192,23 @@ window.__ModuleLoader__.load({
       return matches.slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
     }
 
+    function jobForComponentAt(jobs, libraryId, datasetId, componentId, catalogGeneratedAt, nowMs = Date.now()) {
+      const job = jobForComponent(jobs, libraryId, datasetId, componentId);
+      if (!job || job.status !== 'done') return job;
+      const finishedMs = Date.parse(job.finished_at || job.updated_at || job.created_at || '');
+      if (!Number.isFinite(finishedMs)) return null;
+      const catalogStamp = Date.parse(catalogGeneratedAt || '');
+      // Once the catalog was generated at/after the finished job, normal
+      // component state owns the UI. This also keeps deletion of local content
+      // from being hidden by an old completed download record.
+      if (Number.isFinite(catalogStamp) && catalogStamp >= finishedMs) return null;
+      if (job.refresh_status === 'failed' || job.refresh_status === 'pending') return job;
+      // refresh_status "done" and legacy records without it keep the original
+      // 60-second compatibility window so a stuck cache cannot spin forever.
+      if (nowMs - finishedMs > 60000) return null;
+      return job;
+    }
+
     function downloadJobView(job) {
       if (!job) return null;
       const p = job.progress || {};
@@ -196,6 +224,12 @@ window.__ModuleLoader__.load({
       const warning = Array.isArray(job.warnings) && job.warnings.length ? `注意：${job.warnings[0]}` : '';
       if (job.status === 'queued') return { tone: 'warn', label: '排队中', active: true, detail: '等待下载', error: '', progressText: '' };
       if (job.status === 'running') {
+        if (phase === 'committing') {
+          return {
+            tone: 'warn', label: '正在完成最后写入', active: true,
+            detail: phaseDetail || '正在写入数据文件与元数据，请稍候…', error: '', progressText: amount,
+          };
+        }
         if (phase === 'resolving') {
           return {
             tone: 'warn', label: '解析来源清单中', active: true,
@@ -233,6 +267,18 @@ window.__ModuleLoader__.load({
           detail: amount, error: `未知的下载任务状态：${job.status || '缺失'}`, progressText: amount,
         };
       }
+      if (job.refresh_status === 'failed') {
+        return {
+          tone: 'ok', label: '下载完成，目录待刷新', active: false,
+          detail: warning, error: job.refresh_error || '目录刷新失败，请点击右上角“刷新”重试', progressText: amount,
+        };
+      }
+      if (job.refresh_status === 'pending') {
+        return {
+          tone: 'ok', label: '下载完成，正在更新目录', active: false,
+          detail: warning, error: '', progressText: amount,
+        };
+      }
       return {
         tone: 'ok', label: '下载完成', active: false,
         detail: warning, error: '', progressText: amount,
@@ -258,10 +304,22 @@ window.__ModuleLoader__.load({
       if (!job) {
         return { mode: 'idle', label: '下载', title: expectedSizeText ? `下载（预计 ${expectedSizeText}）` : '下载' };
       }
-      if (job.status === 'done') return { mode: 'loading', title: '下载完成，正在更新目录…' };
+      if (job.status === 'done') {
+        if (job.refresh_status === 'failed') {
+          const detail = job.refresh_error ? `：${job.refresh_error}` : '';
+          return {
+            mode: 'idle', label: '刷新重试', tone: 'error', disabled: true,
+            title: `下载已完成，但目录刷新失败${detail}，请点击右上角“刷新”重试`,
+          };
+        }
+        return { mode: 'loading', title: '下载完成，正在更新目录…' };
+      }
       if (job.status === 'queued') return { mode: 'loading', title: '排队中…' };
       if (job.status === 'running') {
         const phase = job.progress?.phase || '';
+        if (phase === 'committing') {
+          return { mode: 'loading', title: (job.progress?.phase_detail || '').trim() || '正在完成最后写入…' };
+        }
         const detail = (job.progress?.phase_detail || '').trim();
         const pct = downloadJobPercent(job);
         const bytesDone = Number(job.progress?.bytes_done) || 0;
@@ -353,9 +411,18 @@ window.__ModuleLoader__.load({
       }, loading ? h(React.Fragment, null, h(SpinnerIcon, { className: 'od-btn-spinner' }), busyLabel) : label);
       };
       if (job.status === 'queued' || job.status === 'running') {
+        const committing = job.status === 'running' && job.progress?.phase === 'committing';
         return [
-          btn('pause', '暂停', '暂停中…', '暂停下载并保留已下载分片，稍后可从断点继续', () => handlers.onPause?.(job.id)),
-          btn('cancel', '取消下载', '取消中…', '终止并清理未完成的下载分片，不保留任务', () => handlers.onCancel?.(job.id), true),
+          btn(
+            'pause', '暂停', '暂停中…',
+            committing ? '任务正在完成最后写入，完成后才能暂停' : '暂停下载并保留已下载分片，稍后可从断点继续',
+            () => handlers.onPause?.(job.id), false, committing,
+          ),
+          btn(
+            'cancel', '取消下载', '取消中…',
+            committing ? '任务正在完成最后写入，完成后才能取消' : '终止并清理未完成的下载分片，不保留任务',
+            () => handlers.onCancel?.(job.id), true, committing,
+          ),
         ];
       }
       if (job.status === 'paused') {
@@ -369,6 +436,34 @@ window.__ModuleLoader__.load({
         ];
       }
       return [];
+    }
+
+    function downloadJobsChangeToast(previousJobs, nextJobs) {
+      const previous = Array.isArray(previousJobs) ? previousJobs : [];
+      const next = Array.isArray(nextJobs) ? nextJobs : [];
+      const prevMap = new Map(previous.map((job) => [job.id, job]));
+      const nextIds = new Set(next.map((job) => job.id));
+      const pausedNow = next.filter((job) => {
+        const prev = prevMap.get(job.id);
+        return job.status === 'paused' && prev && ['queued', 'running'].includes(prev.status);
+      });
+      const cancelledNow = previous.filter((job) => ['queued', 'running'].includes(job.status) && !nextIds.has(job.id));
+      const finishedNow = next.filter((job) => {
+        const prev = prevMap.get(job.id);
+        return prev && (prev.status === 'queued' || prev.status === 'running')
+          && (job.status === 'done' || job.status === 'failed');
+      });
+      const failed = finishedNow.filter((job) => job.status === 'failed').slice(-1)[0];
+      if (failed) return `下载失败：${failed.error || '未知错误'}`;
+      const done = finishedNow.filter((job) => job.status === 'done');
+      if (done.some((job) => job.refresh_status === 'failed')) {
+        return '下载完成，但目录刷新失败，请点击右上角“刷新”重试';
+      }
+      if (done.some((job) => job.refresh_status === 'pending')) return '下载完成，正在更新目录';
+      if (finishedNow.length) return '内容下载完成';
+      if (pausedNow.length) return '下载已暂停，可稍后继续';
+      if (cancelledNow.length) return '下载已取消，未完成的分片已清理';
+      return null;
     }
 
     function escapeRegExp(s) {
@@ -589,7 +684,31 @@ window.__ModuleLoader__.load({
       return clause.replace(/[，,、和及\s]+$/g, '').trim();
     }
 
+    function datasetVerificationNote(d) {
+      if (d?.local_state_verified !== false) return '';
+      const warnings = Array.isArray(d?.verification_warnings)
+        ? d.verification_warnings.map((item) => compact(item)).filter(Boolean) : [];
+      return warnings.length ? warnings.join('；') : '登记状态与本地内容不一致，请刷新目录后核对。';
+    }
+
+    function componentStatusOf(c) {
+      if (c?.local_verified === false) {
+        return {
+          label: '待核实（缺文件）',
+          tone: 'warn',
+          hint: compact(c.local_verification_error) || '登记为已下载或部分下载，但未找到本地内容根；请刷新目录后核对。',
+        };
+      }
+      return COMPONENT_STATUS[c?.local_status] || { label: c?.local_status || '未知', tone: 'idle' };
+    }
+
     function readinessOf(d) {
+      if (d?.local_state_verified === false) {
+        const warnings = Array.isArray(d?.verification_warnings)
+          ? d.verification_warnings.map((item) => compact(item)).filter(Boolean) : [];
+        const note = warnings[0] || '登记状态与本地内容不一致，请刷新目录后核对。';
+        return { key: 'unverified', label: '登记状态待核实', tone: 'warn', detail: note, title: note };
+      }
       const comps = d.components || [];
       const downloaded = comps.filter((c) => c.local_status === 'downloaded');
       const data = downloaded.filter((c) => c.type !== 'metadata');
@@ -1131,22 +1250,13 @@ window.__ModuleLoader__.load({
       const tags = d.tags || [];
       const visibleTags = tags.slice(0, 8);
       const hiddenTags = tags.slice(8);
-      const catalogStamp = Date.parse(catalogGeneratedAt || '');
       const nowMs = Date.now();
-      const jobOf = (c) => {
-        const job = jobForComponent(downloadJobs || [], d.library_id, d.dataset_id, c.component_id);
-        if (!job || job.status !== 'done') return job;
-        const finishedMs = Date.parse(job.finished_at || job.updated_at || job.created_at || '');
-        if (!Number.isFinite(finishedMs)) return null;
-        // A done job only means "waiting for the catalog refresh" for a short
-        // window. Once the catalog has been regenerated after the job (for
-        // example after deleting the local content), an old done job must not
-        // leave the download button spinning forever or hide the component
-        // from the batch count.
-        if (Number.isFinite(catalogStamp) && catalogStamp >= finishedMs) return null;
-        if (nowMs - finishedMs > 60000) return null;
-        return job;
-      };
+      // A done job means "waiting for the catalog refresh". Failed/pending
+      // refreshes stay visible until the catalog catches up (or the job is
+      // removed); legacy records keep the short compatibility window.
+      const jobOf = (c) => jobForComponentAt(
+        downloadJobs || [], d.library_id, d.dataset_id, c.component_id, catalogGeneratedAt, nowMs,
+      );
       const downloadable = comps.filter((c) => ['not_downloaded', 'unknown'].includes(c.local_status || 'unknown')
         && isDownloadableComponent(c));
       const idleDownloadable = downloadable.filter((c) => !jobOf(c));
@@ -1283,7 +1393,7 @@ window.__ModuleLoader__.load({
                   const order = { downloaded: 0, partial: 1, unknown: 2, not_downloaded: 3 };
                   return (order[a.local_status] ?? 9) - (order[b.local_status] ?? 9);
                 }).map((c) => {
-                  const st = COMPONENT_STATUS[c.local_status] || { label: c.local_status || '未知', tone: 'idle' };
+                  const st = componentStatusOf(c);
                   const briefPurpose = shortPurpose(c);
                   const fullPurpose = compact(c.purpose);
                   const shownPurpose = compact(c.purpose_short) || briefPurpose;
@@ -1534,10 +1644,13 @@ window.__ModuleLoader__.load({
             ),
             h('h2', { className: 'od-detail-title', title: d.title || '' }, titleInfo.title || d.dataset_id || ''),
             h('div', { className: 'od-detail-status' },
-              h(StatusLine, { tone: readiness.tone }, readiness.label),
+              h(StatusLine, { tone: readiness.tone, title: readiness.title || null }, readiness.label),
               h('span', { className: 'od-muted' }, readiness.detail),
+              d.last_verified_at ? h('span', { className: 'od-muted' }, `最近核实：${formatWhen(d.last_verified_at)}`) : null,
               size ? h('span', { className: 'od-muted' }, `· ${size}`) : null,
             ),
+            d.local_state_verified === false
+              ? h('div', { className: 'od-inline-note od-verify-note' }, datasetVerificationNote(d)) : null,
             !online ? h('div', { className: 'od-inline-note' }, `库「${lib.name}」当前离线，仅显示缓存元数据。`) : null,
             dups.length ? h('div', { className: 'od-inline-note' }, '此数据集在多个库中存在；不会自动合并或删除。') : null,
           ),
@@ -1617,7 +1730,7 @@ window.__ModuleLoader__.load({
               const files = componentExpectedFiles(c);
               const bytes = componentExpectedBytes(c);
               const large = triggersLargeConfirm(c);
-              const statusLabel = (COMPONENT_STATUS[c.local_status] || {}).label || c.local_status || '';
+              const statusLabel = componentStatusOf(c).label || c.local_status || '';
               return h('label', { key: c.component_id, className: 'od-batch-item' },
                 h('input', { type: 'checkbox', checked: selected.has(c.component_id), onChange: () => toggleItem(c.component_id) }),
                 h('span', { className: 'od-batch-main' },
@@ -1925,7 +2038,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'od-cell od-cell-type', title: compact(d.assay) || typeName }, h('span', { className: 'od-type-name' }, typeName)),
               h('span', { className: 'od-cell od-cell-species', title: speciesFull }, speciesText(d.species)),
               h('span', { className: 'od-cell od-row-ready' },
-                h(StatusLine, { tone: ready.tone }, ready.label),
+                h(StatusLine, { tone: ready.tone, title: ready.title || null }, ready.label),
                 h('span', { className: 'od-ready-detail' }, ready.detail),
                 assetsCount ? h('span', { className: 'od-row-assets' }, `${assetsCount} 项可复用资产`) : null,
               ),
@@ -1983,6 +2096,99 @@ window.__ModuleLoader__.load({
         'trash-purge': '清空回收站失败',
       };
       return labels[background.kind] || '后台任务失败';
+    }
+
+    function pendingWriteKindLabel(kind) {
+      return WRITE_KIND_LABEL[kind] || kind || '后台操作';
+    }
+
+    function pendingWriteLibraryText(pending, libraries) {
+      const list = Array.isArray(libraries) ? libraries : [];
+      const nameOf = (id) => (list.find((lib) => lib.id === id) || {}).name || id || '';
+      if (Array.isArray(pending?.library_ids) && pending.library_ids.length) {
+        return pending.library_ids.map(nameOf).filter(Boolean).join('、');
+      }
+      if (pending?.library_id) return nameOf(pending.library_id);
+      return '';
+    }
+
+    function pendingWriteTarget(pending, libraries) {
+      if (!pending) return '';
+      const libraryText = pendingWriteLibraryText(pending, libraries);
+      if (pending.kind === 'rename') return [libraryText, pending.name].filter(Boolean).join(' · ');
+      if (pending.kind === 'create' || pending.kind === 'register') return pending.name || libraryText;
+      if (pending.kind === 'edit' || pending.kind === 'delete-dataset') {
+        return [libraryText, pending.dataset_id].filter(Boolean).join(' · ');
+      }
+      if (pending.kind === 'delete-content') {
+        return [libraryText, pending.dataset_id, pending.component_id].filter(Boolean).join(' · ');
+      }
+      if (pending.kind === 'restore') return [libraryText, pending.trash_id].filter(Boolean).join(' · ');
+      if (pending.kind === 'trash-purge') return libraryText;
+      return [libraryText, pending.dataset_id, pending.name].filter(Boolean).join(' · ') || pending.id || '';
+    }
+
+    function pendingWriteStatusText(pending) {
+      if (pending?.process_alive) return '上次进程仍在运行，请稍候';
+      if (pending?.status === 'queued') return '尚未执行';
+      return '执行中断，待核对';
+    }
+
+    function pendingWriteConfirmation(plan, pending) {
+      const p = plan && typeof plan === 'object' ? plan : {};
+      const kind = pending?.kind || '';
+      if (kind === 'trash-purge' || p.kind === 'trash-purge') {
+        const libraries = (Array.isArray(p.libraries) ? p.libraries : []).map((item) => ({
+          id: String(item?.id || ''),
+          name: String(item?.name || item?.id || ''),
+          count: Number(item?.count) || 0,
+        }));
+        return {
+          type: 'trash-purge', libraries,
+          total: libraries.reduce((sum, item) => sum + item.count, 0),
+          canProceed: libraries.some((item) => item.count > 0),
+        };
+      }
+      if (kind === 'delete-dataset' || p.kind === 'dataset') {
+        const assets = (Array.isArray(p.derived_assets) ? p.derived_assets : [])
+          .map((asset) => String(asset?.title || asset?.asset_id || '')).filter(Boolean);
+        const components = (Array.isArray(p.components) ? p.components : []).map((component) => ({
+          component_id: String(component?.component_id || ''),
+          name: String(component?.name || component?.component_id || ''),
+          local_status: String(component?.local_status || ''),
+        }));
+        return {
+          type: 'delete-dataset',
+          title: String(p.title || ''),
+          dataset_id: String(p.dataset_id || pending?.dataset_id || ''),
+          bundle_count: Number(p.bundle_count) || 0,
+          content_files: Number(p.content_files) || 0,
+          content_bytes: Number(p.content_bytes) || 0,
+          assets,
+          components,
+          warnings: (Array.isArray(p.warnings) ? p.warnings : []).map(String),
+          canProceed: p.can_delete !== false,
+          files_to_delete: [],
+        };
+      }
+      const target = p.target && typeof p.target === 'object' ? p.target : {};
+      const files = (Array.isArray(p.files_to_delete) ? p.files_to_delete : []).map((item) => ({
+        path: String(item?.path || ''),
+        size_bytes: item?.size_bytes ?? null,
+      }));
+      return {
+        type: 'delete-content',
+        title: String(p.title || ''),
+        dataset_id: String(p.dataset_id || pending?.dataset_id || ''),
+        component_name: String(target.name || p.component_name || pending?.component_id || target.component_id || ''),
+        component_id: String(target.component_id || pending?.component_id || ''),
+        estimated_files: Number(p.estimated_files) || files.length,
+        estimated_bytes: Number(p.estimated_bytes) || 0,
+        files_to_delete: files,
+        ownership_source: String(p.ownership_source || ''),
+        warnings: (Array.isArray(p.warnings) ? p.warnings : []).map(String),
+        canProceed: p.can_delete !== false,
+      };
     }
 
     function LibraryTabs({
@@ -2104,6 +2310,17 @@ window.__ModuleLoader__.load({
       const initialJobs = Array.isArray(catalogMemory?.download_jobs) ? catalogMemory.download_jobs : [];
       const [downloadJobs, setDownloadJobs] = React.useState(() => initialJobs);
       const downloadJobsRef = React.useRef(initialJobs);
+      const initialPendingWrites = Array.isArray(catalogMemory?.pending_writes) ? catalogMemory.pending_writes : [];
+      const [pendingWriteJobs, setPendingWriteJobs] = React.useState(() => initialPendingWrites);
+      const pendingWriteJobsRef = React.useRef(initialPendingWrites);
+      const [writeModalOpen, setWriteModalOpen] = React.useState(false);
+      const [writeAction, setWriteAction] = React.useState(null);
+      const [writeError, setWriteError] = React.useState('');
+      const [writeConfirm, setWriteConfirm] = React.useState(null);
+      const writeDialogRef = React.useRef(null);
+      const pendingWritesButtonRef = React.useRef(null);
+      const writeAutoOpenCheckedRef = React.useRef(false);
+      const writeWasOpenRef = React.useRef(false);
       const downloadStartingRef = React.useRef(false);
       const [downloadAction, setDownloadAction] = React.useState(null);
       const [downloadPanelOpen, setDownloadPanelOpen] = React.useState(false);
@@ -2114,6 +2331,7 @@ window.__ModuleLoader__.load({
       const actionDialogRef = React.useRef(null);
       useDialogFocus(Boolean(dialog), addDialogRef);
       useDialogFocus(Boolean(actionDialog), actionDialogRef);
+      useDialogFocus(Boolean(writeModalOpen), writeDialogRef);
       const mainRef = React.useRef(null);
       const editWasOpenRef = React.useRef(false);
       const listScrollRef = React.useRef(Number(savedView?.listScrollTop) || 0);
@@ -2151,29 +2369,75 @@ window.__ModuleLoader__.load({
         };
       }, [downloadPanelOpen]);
 
+      React.useEffect(() => {
+        // Open once per mount when the first loaded catalog already has pending
+        // write operations. Cached memory may be one poll behind the Host, so
+        // wait for the first non-empty pending list, then never auto-open again.
+        if (writeAutoOpenCheckedRef.current || !state.catalog || pendingWriteJobs.length === 0) return;
+        writeAutoOpenCheckedRef.current = true;
+        setWriteModalOpen(true);
+      }, [state.catalog, pendingWriteJobs.length]);
+
+      React.useEffect(() => {
+        if (!writeModalOpen) return undefined;
+        const onKey = (e) => {
+          if (e.key !== 'Escape' || writeAction) return;
+          if (writeConfirm) {
+            setWriteConfirm(null);
+            setWriteError('');
+            return;
+          }
+          setWriteError('');
+          setWriteModalOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [writeModalOpen, writeAction, writeConfirm]);
+
+      React.useEffect(() => {
+        if (!writeModalOpen || !writeConfirm) return undefined;
+        // Destructive confirmation always starts on the safe "返回" button.
+        const timer = setTimeout(() => {
+          const safe = writeDialogRef.current?.querySelector('[data-write-safe="true"]');
+          if (safe && typeof safe.focus === 'function') safe.focus({ preventScroll: true });
+        }, 0);
+        return () => clearTimeout(timer);
+      }, [writeModalOpen, writeConfirm]);
+
+      React.useEffect(() => {
+        if (writeModalOpen && !writeAction && !writeConfirm && pendingWriteJobs.length === 0) {
+          setWriteModalOpen(false);
+        }
+      }, [writeModalOpen, pendingWriteJobs.length, writeAction, writeConfirm]);
+
+      React.useEffect(() => {
+        const wasOpen = writeWasOpenRef.current;
+        writeWasOpenRef.current = writeModalOpen;
+        if (!wasOpen || writeModalOpen) return undefined;
+        const raf = requestAnimationFrame(() => {
+          const trigger = pendingWritesButtonRef.current;
+          if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+            try { trigger.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        });
+        return () => cancelAnimationFrame(raf);
+      }, [writeModalOpen]);
+
+      const applyPendingWrites = React.useCallback((items) => {
+        const next = Array.isArray(items) ? items : [];
+        pendingWriteJobsRef.current = next;
+        setPendingWriteJobs(next);
+        if (catalogMemory) catalogMemory = { ...catalogMemory, pending_writes: next };
+      }, []);
+
       const applyDownloadJobs = React.useCallback((jobs) => {
         const next = Array.isArray(jobs) ? jobs : [];
         const previousJobs = downloadJobsRef.current || [];
-        const prevMap = new Map(previousJobs.map((job) => [job.id, job]));
         downloadJobsRef.current = next;
         setDownloadJobs(next);
         if (catalogMemory) catalogMemory = { ...catalogMemory, download_jobs: next };
-        const nextIds = new Set(next.map((job) => job.id));
-        const pausedNow = next.filter((job) => {
-          const previous = prevMap.get(job.id);
-          return job.status === 'paused' && previous && ['queued', 'running'].includes(previous.status);
-        });
-        const cancelledNow = previousJobs.filter((job) => ['queued', 'running'].includes(job.status) && !nextIds.has(job.id));
-        const finishedNow = next.filter((job) => {
-          const previous = prevMap.get(job.id);
-          return previous && (previous.status === 'queued' || previous.status === 'running')
-            && (job.status === 'done' || job.status === 'failed');
-        });
-        const failed = finishedNow.filter((job) => job.status === 'failed').slice(-1)[0];
-        if (failed) setToast(`下载失败：${failed.error || '未知错误'}`);
-        else if (finishedNow.length) setToast('内容下载完成');
-        else if (pausedNow.length) setToast('下载已暂停，可稍后继续');
-        else if (cancelledNow.length) setToast('下载已取消，未完成的分片已清理');
+        const message = downloadJobsChangeToast(previousJobs, next);
+        if (message) setToast(message);
       }, []);
 
       const applyBackground = React.useCallback((job) => {
@@ -2230,6 +2494,7 @@ window.__ModuleLoader__.load({
         catalogRevision = catalog.revision || null;
         if (catalog && Object.prototype.hasOwnProperty.call(catalog, 'background')) applyBackground(catalog.background);
         if (catalog && Array.isArray(catalog.download_jobs)) applyDownloadJobs(catalog.download_jobs);
+        if (catalog) applyPendingWrites(Array.isArray(catalog.pending_writes) ? catalog.pending_writes : []);
         setState({ loading: false, error: null, catalog });
         const pending = pendingScopeRef.current;
         if (pending && Array.isArray(catalog?.libraries) && catalog.libraries.some((lib) => lib.id === pending)) {
@@ -2237,7 +2502,7 @@ window.__ModuleLoader__.load({
           setLibraryScope(pending);
           setSelectedKey(null);
         }
-      }, [applyBackground, applyDownloadJobs]);
+      }, [applyBackground, applyDownloadJobs, applyPendingWrites]);
 
       const load = React.useCallback(async (refresh = false) => {
         if (!refresh && catalogMemory) {
@@ -2283,6 +2548,7 @@ window.__ModuleLoader__.load({
             if (stopped) return;
             if (Object.prototype.hasOwnProperty.call(status, 'background')) applyBackground(status.background);
             if (Array.isArray(status.download_jobs)) applyDownloadJobs(status.download_jobs);
+            applyPendingWrites(Array.isArray(status.pending_writes) ? status.pending_writes : []);
             if (status.changed && status.datasets) rememberCatalog(status);
             else if (status.revision && status.revision !== catalogRevision) {
               const fresh = await api('/catalog');
@@ -2306,7 +2572,7 @@ window.__ModuleLoader__.load({
           clearTimeout(timer);
           document.removeEventListener('visibilitychange', onVisibility);
         };
-      }, [rememberCatalog, applyBackground, applyDownloadJobs]);
+      }, [rememberCatalog, applyBackground, applyDownloadJobs, applyPendingWrites]);
       React.useEffect(() => {
         savedView = {
           libraryScope, query, filters, category, sort, selectedKey, editOpen, editForm, editNewType,
@@ -2697,7 +2963,8 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ job_id: jobId }),
           });
           if (Array.isArray(result.download_jobs)) applyDownloadJobs(result.download_jobs);
-          setToast('下载已暂停，可稍后继续');
+          if (result.outcome === 'already_done') setToast(result.message || '下载已完成，无法再暂停');
+          else setToast('下载已暂停，可稍后继续');
         } catch (err) {
           setToast(`无法暂停下载：${err?.message || String(err)}`);
         } finally {
@@ -2718,7 +2985,8 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ job_id: jobId }),
           });
           if (Array.isArray(result.download_jobs)) applyDownloadJobs(result.download_jobs);
-          setToast(previous?.status === 'failed' ? '已移除失败任务并清理未完成分片' : '下载任务已取消，未完成分片已清理');
+          if (result.outcome === 'already_done') setToast(result.message || '下载已完成，无法取消');
+          else setToast(previous?.status === 'failed' ? '已移除失败任务并清理未完成分片' : '下载任务已取消，未完成分片已清理');
         } catch (err) {
           setToast(`无法取消下载：${err?.message || String(err)}`);
         } finally {
@@ -2768,6 +3036,42 @@ window.__ModuleLoader__.load({
           downloadStartingRef.current = false;
           setDownloadAction(null);
         }
+      };
+
+      const resolvePendingWrite = async (pending, action, confirm = false) => {
+        if (!pending?.id || writeAction) return;
+        setWriteAction({ id: pending.id, action });
+        setWriteError('');
+        try {
+          const result = await api('/write-jobs/resolve', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: pending.id, action, confirm: confirm === true }),
+          });
+          if (Object.prototype.hasOwnProperty.call(result, 'pending_writes')) {
+            applyPendingWrites(Array.isArray(result.pending_writes) ? result.pending_writes : []);
+          }
+          if (result.requires_confirmation) {
+            setWriteConfirm({ pending: result.pending_write || pending, plan: result.plan || {} });
+            return;
+          }
+          setWriteConfirm(null);
+          if (result.cancelled) setToast('已取消待处理操作');
+          else if (result.resolved === 'already_done') setToast('该操作已完成，已移除待办');
+          else if (result.accepted) setToast('任务已继续');
+          else setToast('已处理待处理操作');
+        } catch (err) {
+          setWriteError(err?.message || String(err));
+        } finally {
+          setWriteAction(null);
+        }
+      };
+
+      const closeWriteModal = () => {
+        if (writeAction) return;
+        setWriteConfirm(null);
+        setWriteError('');
+        setWriteModalOpen(false);
       };
 
       const previewDatasetDelete = async (dataset) => {
@@ -3057,6 +3361,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-sub' }, hud),
         ),
         h('div', { className: 'od-actions' },
+          pendingWriteJobs.length ? h('button', {
+            type: 'button', ref: pendingWritesButtonRef, className: 'od-btn od-pendingwrites-btn',
+            onClick: () => {
+              if (writeAction) return;
+              setWriteError('');
+              setWriteModalOpen(true);
+            },
+            'aria-haspopup': 'dialog', 'aria-expanded': writeModalOpen,
+            title: '上次未完成的写操作不会自动执行；请逐条核对后继续或取消',
+          }, `待处理操作（${pendingWriteJobs.length}）`) : null,
           h('button', {
             type: 'button', 'aria-busy': refreshBusy, className: 'od-btn od-refreshbtn',
             onClick: manualRefresh, disabled: refreshBusy, title: refreshTitle,
@@ -3365,6 +3679,167 @@ window.__ModuleLoader__.load({
         ));
       })() : null;
 
+      const writeModal = writeModalOpen ? (() => {
+        const busy = Boolean(writeAction);
+        let body = null;
+        let modalTitle = '待处理操作';
+        if (writeConfirm) {
+          modalTitle = '确认继续执行';
+          const pending = writeConfirm.pending || {};
+          const conf = pendingWriteConfirmation(writeConfirm.plan, pending);
+          const warnings = conf.warnings || [];
+          const backToPending = () => {
+            if (busy) return;
+            setWriteConfirm(null);
+            setWriteError('');
+          };
+          const confirmActions = h('div', { className: 'od-modal-actions' },
+            h('button', {
+              type: 'button', className: 'od-btn', disabled: busy,
+              'data-write-safe': 'true', 'data-autofocus': 'true', onClick: backToPending,
+            }, '返回'),
+            h('button', {
+              type: 'button', className: 'od-btn od-btn-danger-solid',
+              disabled: busy || !conf.canProceed, 'aria-busy': busy ? 'true' : undefined,
+              onClick: () => resolvePendingWrite(pending, 'continue', true),
+            }, busy
+              ? h(React.Fragment, null, h(SpinnerIcon, { className: 'od-btn-spinner' }), '处理中…')
+              : '确认继续执行'),
+          );
+          if (conf.type === 'trash-purge') {
+            body = h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '此操作将永久清空下列在线库回收站中的数据集壳子，无法恢复。请再次确认后继续。'),
+              h('div', { className: 'od-confirm' },
+                h('dl', { className: 'od-facts od-facts-comp' },
+                  h(Fact, { label: '操作' }, pendingWriteKindLabel(pending.kind)),
+                  h(Fact, { label: '将永久清空' }, `${conf.total} 项数据集壳子`),
+                ),
+                conf.libraries.length ? h('ul', { className: 'od-danger-list' },
+                  conf.libraries.map((item) => h('li', { key: item.id || item.name }, `${item.name}：${item.count} 项`)),
+                ) : null,
+              ),
+              !conf.canProceed ? h('div', { className: 'od-notice od-notice-error' }, '没有可清空的在线库回收站条目，无法继续执行。') : null,
+              confirmActions,
+            );
+          } else if (conf.type === 'delete-dataset') {
+            body = h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '将永久删除内容文件，并把数据集信息移入回收站；恢复后组件为未下载，可重新下载。请再次确认。'),
+              h('div', { className: 'od-confirm' },
+                h('dl', { className: 'od-facts od-facts-comp' },
+                  h(Fact, { label: '数据集' }, [conf.title, conf.dataset_id].filter(Boolean).join(' · ') || pending.dataset_id || ''),
+                  h(Fact, { label: '将删除' }, `${conf.bundle_count} 个 bundle · ${conf.content_files} 个文件 · ${formatAmount(conf.content_bytes)}`),
+                ),
+                conf.components.length ? h('details', { className: 'od-more' },
+                  h('summary', null, `查看受影响内容组件（${conf.components.length}）`),
+                  h('ul', { className: 'od-pathlist' }, conf.components.map((component, idx) => h('li', {
+                    key: `${component.component_id}-${idx}`, className: 'od-pathitem',
+                  },
+                    h('code', { className: 'od-code' }, component.name || component.component_id),
+                    component.component_id && component.name !== component.component_id
+                      ? h('span', { className: 'od-muted' }, component.component_id) : null,
+                  ))),
+                ) : null,
+              ),
+              conf.assets.length ? h('div', { className: 'od-notice od-notice-warn' },
+                `将保留引用该数据集的可复用资产：${conf.assets.join('、')}。`,
+              ) : null,
+              warnings.map((warning, idx) => h('div', { key: idx, className: 'od-notice od-notice-warn' }, warning)),
+              !conf.canProceed ? h('div', { className: 'od-notice od-notice-error' }, '当前状态无法继续删除该数据集。') : null,
+              confirmActions,
+            );
+          } else {
+            body = h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '只删除本地文件，组件信息与下载源保留，之后可重新下载。请再次确认。'),
+              h('div', { className: 'od-confirm' },
+                h('dl', { className: 'od-facts od-facts-comp' },
+                  h(Fact, { label: '数据集' }, [conf.title, conf.dataset_id].filter(Boolean).join(' · ') || pending.dataset_id || ''),
+                  h(Fact, { label: '内容' }, conf.component_name || conf.component_id || ''),
+                  h(Fact, { label: '将删除' }, `${conf.estimated_files} 个文件 · ${formatAmount(conf.estimated_bytes)}`),
+                ),
+                conf.ownership_source === 'exclusive_directory'
+                  ? h('div', { className: 'od-notice od-notice-warn' }, '未登记文件归属，将按独占文件夹删除。') : null,
+                conf.files_to_delete.length ? h('details', { className: 'od-more' },
+                  h('summary', null, `查看将删除的文件（${conf.files_to_delete.length}）`),
+                  h('ul', { className: 'od-pathlist' }, conf.files_to_delete.map((item, idx) => h('li', {
+                    key: `${item.path}-${idx}`, className: 'od-pathitem',
+                  },
+                    h('code', { className: 'od-code' }, item.path),
+                    item.size_bytes !== null && item.size_bytes !== undefined
+                      ? h('span', { className: 'od-muted' }, formatAmount(item.size_bytes)) : null,
+                  ))),
+                ) : null,
+              ),
+              warnings.map((warning, idx) => h('div', { key: idx, className: 'od-notice od-notice-warn' }, warning)),
+              !conf.canProceed ? h('div', { className: 'od-notice od-notice-error' }, '当前状态无法继续删除本地内容。') : null,
+              confirmActions,
+            );
+          }
+        } else {
+          body = h(React.Fragment, null,
+            h('p', { className: 'od-modal-desc' }, '以下写操作已在之前确认，但尚未完成。系统不会自动执行；请先核对目标，再选择继续或取消。破坏性操作继续前会再次确认。'),
+            pendingWriteJobs.length ? h('div', { className: 'od-write-list' }, pendingWriteJobs.map((pending) => {
+              const alive = Boolean(pending.process_alive);
+              const disabled = busy || alive;
+              const busyThis = writeAction?.id === pending.id;
+              const continueBusy = busyThis && writeAction?.action === 'continue';
+              const cancelBusy = busyThis && writeAction?.action === 'cancel';
+              const target = pendingWriteTarget(pending, libraries);
+              const busyTitle = busyThis ? '正在处理，请稍候' : '正在处理其他操作，请稍候';
+              return h('div', { key: pending.id, className: 'od-write-item' },
+                h('div', { className: 'od-write-main' },
+                  h('div', { className: 'od-write-title' },
+                    pendingWriteKindLabel(pending.kind),
+                    target ? h('span', { className: 'od-write-target' }, ` · ${target}`) : null,
+                  ),
+                  h('div', { className: 'od-small od-muted' }, [pending.id, formatWhen(pending.created_at)].filter(Boolean).join(' · ')),
+                  h('div', { className: 'od-small od-write-status' }, pendingWriteStatusText(pending)),
+                  pending.error ? h('div', { className: 'od-joberror' }, pending.error) : null,
+                ),
+                h('div', { className: 'od-write-actions' },
+                  h('button', {
+                    type: 'button', className: 'od-btn od-btn-sm', disabled,
+                    'aria-busy': continueBusy ? 'true' : undefined,
+                    title: alive ? '上次进程仍在运行，请稍候' : (busy ? busyTitle : '重新核对并继续这条写操作'),
+                    onClick: () => resolvePendingWrite(pending, 'continue', false),
+                  }, continueBusy
+                    ? h(React.Fragment, null, h(SpinnerIcon, { className: 'od-btn-spinner' }), '处理中…')
+                    : '继续任务'),
+                  h('button', {
+                    type: 'button', className: 'od-btn od-btn-sm od-btn-danger', disabled,
+                    'aria-busy': cancelBusy ? 'true' : undefined,
+                    title: alive ? '上次进程仍在运行，无法取消' : (busy ? busyTitle : '取消这条待处理操作，不再执行'),
+                    onClick: () => resolvePendingWrite(pending, 'cancel', false),
+                  }, cancelBusy
+                    ? h(React.Fragment, null, h(SpinnerIcon, { className: 'od-btn-spinner' }), '处理中…')
+                    : '取消任务'),
+                ),
+              );
+            })) : h('div', { className: 'od-empty od-empty-inline' }, h('div', { className: 'od-muted' }, '暂无待处理操作。')),
+          );
+        }
+        return h('div', {
+          className: 'od-modal-backdrop', role: 'presentation',
+          onMouseDown: (e) => { if (e.target === e.currentTarget) closeWriteModal(); },
+        }, h('div', {
+          className: 'od-modal od-modal-wide od-write-modal',
+          role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-write-title',
+          ref: writeDialogRef,
+        },
+          h('div', { className: 'od-modal-head' },
+            h('h2', { className: 'od-modal-title', id: 'od-write-title' }, modalTitle),
+            h('button', {
+              type: 'button', className: 'od-closebtn', onClick: closeWriteModal, disabled: busy,
+              'aria-label': '关闭', 'data-autofocus': !writeConfirm ? 'true' : undefined,
+            }, '×'),
+          ),
+          h('div', {
+            key: writeConfirm ? `confirm:${writeConfirm.pending?.id || ''}` : 'list',
+            className: 'od-modal-modebody',
+          }, body),
+          writeError ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, writeError) : null,
+        ));
+      })() : null;
+
       return h('div', { className: 'od-root' },
         head,
         h('div', {
@@ -3425,6 +3900,7 @@ window.__ModuleLoader__.load({
         ),
         dialogs,
         actionModal,
+        writeModal,
         toast ? h('div', { className: 'od-toast', role: 'status', 'aria-live': 'polite' }, toast) : null,
       );
     }
@@ -3809,6 +4285,13 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-trash-title { font-size: 13px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
 .od-danger-list { margin: 6px 0 0; padding-left: 19px; display: flex; flex-direction: column; gap: 2px; }
 .od-danger-list li { overflow-wrap: anywhere; }
+.od-write-list { display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow: auto; padding-right: 2px; }
+.od-write-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+.od-write-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.od-write-title { font-size: 13px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.od-write-target { font-weight: 400; color: var(--od-label-secondary); overflow-wrap: anywhere; }
+.od-write-status { color: var(--od-label-secondary); overflow-wrap: anywhere; }
+.od-write-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex: none; }
 .od-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .od-modal-actions-split { justify-content: space-between; }
 .od-toast { position: fixed; right: 24px; bottom: 24px; z-index: 60; max-width: min(360px, calc(100vw - 48px)); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--od-border-strong); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: var(--od-shadow-sm); font-size: 12.5px; line-height: 1.5; pointer-events: none; }
@@ -3847,6 +4330,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-detail-nav { gap: 8px; padding: 0 16px; }
   .od-edit-grid { grid-template-columns: 1fr; }
   .od-edit-full { grid-column: auto; }
+  .od-write-item { flex-direction: column; }
+  .od-write-actions { justify-content: flex-start; }
 }
 @media (hover: none), (pointer: coarse) {
   .od-libtab-edit { opacity: 1; pointer-events: auto; }
@@ -3901,6 +4386,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
         value: {
           triggersLargeConfirm, componentExpectedBytes, componentExpectedFiles, isDownloadableComponent,
           downloadJobActions,
+          downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
+          pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
+          readinessOf, componentStatusOf, datasetVerificationNote,
         },
         enumerable: false,
       });
