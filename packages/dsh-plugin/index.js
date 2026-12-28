@@ -521,6 +521,10 @@ export function apply(ctx, config = {}) {
       child = spawn(cli, args, {
         cwd: here,
         env: { ...process.env, OMICSDS_HOME: home, PYTHONUTF8: '1' },
+        // The worker owns its persistent job file and does not depend on the
+        // browser panel staying open. Detach it so page switches, panel
+        // reloads, or a normal DSH exit cannot terminate an in-flight download.
+        detached: true,
         stdio: 'ignore',
         windowsHide: true,
       });
@@ -528,6 +532,7 @@ export function apply(ctx, config = {}) {
       markDownloadFailed(jobId, `无法启动下载进程：${err?.message || String(err)}`);
       return;
     }
+    child.unref?.();
     activeDownload = { id: jobId, child, external: false };
     if (child.pid) {
       try {
@@ -1305,6 +1310,50 @@ export function apply(ctx, config = {}) {
       }
       await stopDownload(job, 'cancel');
       sendJson(res, 200, { ok: true, accepted: true, job: null, download_jobs: downloadJobSnapshots() });
+    });
+
+    route('POST', `${API}/download/remove`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const removeRecord = async (job) => {
+        if (job.status === 'paused' || job.status === 'failed') {
+          await stopDownload(job, 'cancel');
+          return;
+        }
+        removeWorkerPid(job.id);
+        const stage = jobStagingDir(job);
+        if (stage) removeDirTree(stage);
+        const file = jobFileFor(job.id);
+        if (file) {
+          try { fs.unlinkSync(file); } catch (err) {
+            if (err?.code !== 'ENOENT') throw err;
+          }
+        }
+      };
+      if (body.all === true) {
+        let removed = 0;
+        const skipped = [];
+        for (const job of readDownloadJobs()) {
+          if (job.status === 'queued' || job.status === 'running') {
+            skipped.push(job.id);
+            continue;
+          }
+          await removeRecord(job);
+          removed += 1;
+        }
+        sendJson(res, 200, {
+          ok: true, removed, skipped, download_jobs: downloadJobSnapshots(),
+        });
+        return;
+      }
+      const jobId = String(body.job_id || '').trim();
+      if (!safeDownloadId(jobId)) throw new Error('下载任务 ID 不合法');
+      const job = readDownloadJob(jobId);
+      if (!job) throw new Error('找不到下载任务');
+      if (job.status === 'queued' || job.status === 'running') {
+        throw new Error('进行中的下载任务不能删除记录；请先暂停或取消下载');
+      }
+      await removeRecord(job);
+      sendJson(res, 200, { ok: true, removed: 1, download_jobs: downloadJobSnapshots() });
     });
 
     route('POST', `${API}/dataset/delete/preview`, async (req, res) => {

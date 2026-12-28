@@ -90,9 +90,15 @@ def derive_component_root(paths: Iterable[Any]) -> dict[str, str]:
     unique = sorted(set(normalized))
     if len(unique) != len(normalized):
         raise ComponentFilesError("组件内容根包含重复文件路径")
-    for index, parent in enumerate(unique):
-        for child in unique[index + 1 :]:
-            if child.startswith(parent + "/"):
+    # Check ancestors through a set instead of comparing every pair. Large
+    # components can own tens of thousands of files; the previous quadratic
+    # scan made a routine catalog refresh take about a minute.
+    path_set = set(unique)
+    for child in unique:
+        parts = child.split("/")
+        for cut in range(1, len(parts)):
+            parent = "/".join(parts[:cut])
+            if parent in path_set:
                 raise ComponentFilesError(
                     f"同一组件的文件路径不能互相嵌套：{parent} 是 {child} 的上级路径"
                 )

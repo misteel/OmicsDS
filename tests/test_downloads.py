@@ -23,6 +23,7 @@ from omicsds.downloads import (
     DOWNLOAD_FIELDS,
     DownloadError,
     USER_AGENT,
+    _open_with_transient_retry,
     _staging_component_key,
     group_downloads,
     read_download_manifest,
@@ -43,6 +44,7 @@ class _FileServerState:
         self.routes = dict(routes)
         self.support_range = support_range
         self.interrupt: dict[str, int] = {}
+        self.interrupt_sequence: dict[str, list[int]] = {}
         self.bad_content_range_start = False
         self.requests: list[dict] = []
         self.responses: list[tuple[str, int]] = []
@@ -92,7 +94,11 @@ class _FileHandler(BaseHTTPRequestHandler):
         request_headers = {k.lower(): v for k, v in self.headers.items()}
         with state.lock:
             state.requests.append({"path": path, "headers": request_headers})
-            interrupt = state.interrupt.pop(path, None)
+            queued_interrupts = state.interrupt_sequence.get(path)
+            if queued_interrupts:
+                interrupt = queued_interrupts.pop(0)
+            else:
+                interrupt = state.interrupt.pop(path, None)
             support_range = state.support_range
             bad_range_start = state.bad_content_range_start
         if state.on_request is not None:
@@ -977,7 +983,7 @@ class DownloadJobSuccessTest(_DownloadJobTestBase):
 
 
 class DownloadJobResumeTest(_DownloadJobTestBase):
-    def test_interrupted_download_resumes_with_range_206(self):
+    def test_interrupted_download_resumes_automatically_with_range_206(self):
         payload = bytes((i * 31 + 7) % 256 for i in range(180_000))
         state = _FileServerState({"/big.bin": payload})
         state.interrupt["/big.bin"] = 70_000
@@ -990,61 +996,94 @@ class DownloadJobResumeTest(_DownloadJobTestBase):
                     "raw", "big/data.bin", f"http://127.0.0.1:{srv.port}/big.bin", len(payload), sha(payload)
                 )],
             )
-            components_before = (ds_dir / "components.tsv").read_bytes()
-            with self.assertRaises(DownloadError) as ctx:
-                run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
-            self.assertIn("中断", str(ctx.exception))
-            job1 = read_json(job_file)
-            self.assertEqual(job1["status"], "failed")
-            self.assertTrue(job1["resumable"])
-            self.assertIsNone(job1["result"])
-            self.assertTrue(job1["error"])
-            self.assertEqual(job1["progress"]["files_done"], 0)
-            self.assertGreater(job1["progress"]["bytes_done"], 0)
-            self.assertLess(job1["progress"]["bytes_done"], len(payload))
-            self.assertEqual(job1["progress"]["current_bytes"], job1["progress"]["bytes_done"])
-            # formal metadata is untouched on failure
-            self.assertEqual((ds_dir / "components.tsv").read_bytes(), components_before)
-            self.assertFalse((ds_dir / "bundles").exists() and any((ds_dir / "bundles").iterdir()))
-            job_id = job1["id"]
-            staging = self.lib / "staging" / "downloads" / job_id
-            parts = list(staging.rglob("*.part"))
-            self.assertEqual(len(parts), 1)
-            self.assertEqual(parts[0].name, "data.bin.part")
-            partial_size = parts[0].stat().st_size
-            self.assertEqual(partial_size, job1["progress"]["current_bytes"])
+            with mock.patch("omicsds.downloads.time.sleep"):
+                job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
+            self.assertEqual(job["status"], "done")
+            self.assertIsNone(job["error"])
+            self.assertFalse(job["resumable"])
+            self.assertEqual(job["progress"]["files_done"], 1)
+            self.assertEqual(job["progress"]["bytes_done"], len(payload))
+            self.assertEqual(job["progress"]["percent"], 100.0)
+            self.assertEqual(read_json(job_file), job)
+            self.assertEqual(len(state.requests), 2)
+            self.assertNotIn("range", state.requests[0]["headers"])
+            range_header = state.requests[1]["headers"].get("range")
+            self.assertRegex(range_header or "", r"^bytes=\d+-$")
+            partial_size = int(range_header.split("=")[1].rstrip("-"))
             self.assertGreater(partial_size, 0)
             self.assertLess(partial_size, len(payload))
-            self.assertEqual(len(state.requests), 1)
-            self.assertNotIn("range", state.requests[0]["headers"])
-
-            # Re-running with the same job_file reuses id + staging and sends Range.
-            job2 = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
-            self.assertEqual(job2["id"], job_id)
-            self.assertEqual(job2["created_at"], job1["created_at"])
-            self.assertEqual(job2["status"], "done")
-            self.assertIsNone(job2["error"])
-            self.assertFalse(job2["resumable"])
-            self.assertEqual(job2["progress"]["files_done"], 1)
-            self.assertEqual(job2["progress"]["bytes_done"], len(payload))
-            self.assertEqual(job2["progress"]["percent"], 100.0)
-            self.assertEqual(read_json(job_file), job2)
-            self.assertEqual(len(state.requests), 2)
-            self.assertEqual(state.requests[1]["headers"].get("range"), f"bytes={partial_size}-")
             self.assertEqual([code for _p, code in state.responses], [200, 206])
-            bundle_id = job2["result"]["bundle_ids"]["raw"]
+            bundle_id = job["result"]["bundle_ids"]["raw"]
             stored = ds_dir / "bundles" / bundle_id / "files" / "big" / "data.bin"
             self.assertEqual(stored.read_bytes(), payload)
             with open(ds_dir / "bundles" / bundle_id / "manifest.tsv", "r", encoding="utf-8", newline="") as fh:
                 manifest = list(csv.DictReader(fh, delimiter="\t"))
             self.assertEqual(manifest[0]["size_bytes"], str(len(payload)))
             self.assertEqual(manifest[0]["sha256"], sha(payload))
-            self.assertFalse(staging.exists())
+            self.assertFalse((self.lib / "staging" / "downloads" / job["id"]).exists())
+
+    def test_repeated_drops_that_keep_advancing_do_not_exhaust_retry_budget(self):
+        payload = bytes((i * 17 + 3) % 256 for i in range(200_000))
+        state = _FileServerState({"/flaky.bin": payload})
+        state.interrupt_sequence["/flaky.bin"] = [15_000] * 6
+        job_file = self.root / "jobs" / "flaky-progress-job.json"
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            ds_dir = make_dataset(
+                self.lib,
+                components=[component("raw")],
+                downloads=[download_row(
+                    "raw", "flaky/data.bin", f"http://127.0.0.1:{srv.port}/flaky.bin", len(payload), sha(payload)
+                )],
+            )
+            with mock.patch("omicsds.downloads.time.sleep") as sleep:
+                job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(len(state.requests), 7)
+            self.assertNotIn("range", state.requests[0]["headers"])
+            for index in range(1, 7):
+                self.assertEqual(state.requests[index]["headers"].get("range"), f"bytes={index * 15_000}-")
+            # Every interruption made progress, so the backoff stayed at the
+            # base delay and the retry budget kept resetting.
+            self.assertEqual(sleep.call_args_list, [mock.call(2.0)] * 6)
+            bundle_id = job["result"]["bundle_ids"]["raw"]
+            stored = ds_dir / "bundles" / bundle_id / "files" / "flaky" / "data.bin"
+            self.assertEqual(stored.read_bytes(), payload)
+            self.assertEqual(job["result"]["files"][0]["sha256"], sha(payload))
+
+    def test_resumable_failure_without_progress_stops_after_five_retries(self):
+        payload = b"no-progress-payload" * 50
+        state = _FileServerState({"/data.bin": payload})
+        job_file = self.root / "jobs" / "no-progress-job.json"
+        with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
+            make_dataset(
+                self.lib,
+                components=[component("raw")],
+                downloads=[download_row(
+                    "raw", "data.bin", f"http://127.0.0.1:{srv.port}/data.bin", len(payload), sha(payload)
+                )],
+            )
+            simulated = DownloadError("模拟持续网络中断")
+            simulated.resumable = True
+            with mock.patch("omicsds.downloads._fetch_one", side_effect=simulated) as fetch, mock.patch(
+                "omicsds.downloads.time.sleep"
+            ) as sleep:
+                with self.assertRaises(DownloadError):
+                    run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
+            # One initial attempt plus five retries; only the five retries wait.
+            self.assertEqual(fetch.call_count, 6)
+            self.assertEqual(
+                sleep.call_args_list,
+                [mock.call(2.0), mock.call(4.0), mock.call(8.0), mock.call(16.0), mock.call(30.0)],
+            )
+        job = read_json(job_file)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("模拟持续网络中断", job["error"])
 
     def test_server_ignoring_range_restarts_from_scratch_without_corruption(self):
         payload = bytes(range(256)) * 700  # 179200 bytes
         state = _FileServerState({"/data.bin": payload})
         state.interrupt["/data.bin"] = 40_000
+        state.support_range = False
         job_file = self.root / "jobs" / "ignore-range-job.json"
         with _HttpTestServer(_FileHandler, state) as srv, offline_proxy_env():
             ds_dir = make_dataset(
@@ -1054,9 +1093,6 @@ class DownloadJobResumeTest(_DownloadJobTestBase):
                     "raw", "data.bin", f"http://127.0.0.1:{srv.port}/data.bin", len(payload), sha(payload)
                 )],
             )
-            with self.assertRaises(DownloadError):
-                run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
-            state.support_range = False
             job = run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
             self.assertEqual(job["status"], "done")
             self.assertEqual(len(state.requests), 2)
@@ -1556,7 +1592,7 @@ class DownloadJobProxyTest(_DownloadJobTestBase):
             components_before = (ds_dir / "components.tsv").read_bytes()
             dataset_before = (ds_dir / "dataset.yaml").read_bytes()
             job_file = self.root / "jobs" / "proxy-fail.json"
-            with self.assertRaises(DownloadError) as ctx:
+            with mock.patch("omicsds.downloads.time.sleep"), self.assertRaises(DownloadError) as ctx:
                 run_download_job(self.lib, "SYN-DL", ["raw"], home=self.home, job_file=job_file)
             self.assertNotIn(secret, str(ctx.exception))
             self.assertEqual(file_state.requests, [], "explicit proxy failure must never fall back to direct")
@@ -1629,6 +1665,30 @@ class DownloadJobProxyTest(_DownloadJobTestBase):
             self.assertEqual(len(file_state.requests), 1)
             bundle_id = job["result"]["bundle_ids"]["raw"]
             self.assertEqual((ds_dir / "bundles" / bundle_id / "files" / "data.bin").read_bytes(), payload)
+
+
+class TransientRetryTest(unittest.TestCase):
+    def test_transient_open_retries_and_reports_attempt_progress(self):
+        calls = []
+        notices = []
+
+        class Opener:
+            def open(self, request, timeout=None):
+                calls.append(timeout)
+                if len(calls) == 1:
+                    raise http.client.RemoteDisconnected("closed before response")
+                return object()
+
+        with mock.patch("omicsds.downloads.time.sleep"):
+            result = _open_with_transient_retry(
+                Opener(),
+                lambda: object(),
+                "https://example.org/data.bin",
+                on_retry=lambda attempt, total: notices.append((attempt, total)),
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(notices, [(2, 5)])
 
 
 class DownloadJobRuntimeBulkTest(_DownloadJobTestBase):

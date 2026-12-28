@@ -167,10 +167,19 @@ try {
     throw new Error(`download job ${jobId} did not finish`);
   }
   async function waitCatalogRevision(previous) {
+    let candidate = null;
     for (let i = 0; i < 250; i += 1) {
       await sleep(80);
       const poll = await invokeJson(pollRoute, 'GET');
-      if (poll.payload.revision && poll.payload.revision !== previous) return poll.payload.revision;
+      const current = poll.payload.revision;
+      if (current && current !== previous) {
+        // The CLI writes registry.yaml just before catalog.json. Require one
+        // stable poll so a read between those writes cannot return stale data.
+        if (current === candidate) return current;
+        candidate = current;
+      } else {
+        candidate = null;
+      }
     }
     throw new Error('catalog revision did not change after background work');
   }
@@ -212,6 +221,12 @@ try {
   const ownershipText = fs.readFileSync(path.join(dsDir, 'component_files.tsv'), 'utf8');
   assert.match(ownershipText, new RegExp(`^comp-host\\t${bundleId}\\tprocessed/counts\\.tsv$`, 'm'));
   assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${started.payload.job.id}.json.pid`)), false);
+  // Completed history entries can be removed independently of downloaded data.
+  const removedRecord = await invokeJson(route('download/remove'), 'POST', { job_id: firstJob.id });
+  assert.equal(removedRecord.status, 200, JSON.stringify(removedRecord.payload));
+  assert.equal(removedRecord.payload.removed, 1);
+  assert.equal((removedRecord.payload.download_jobs || []).some((job) => job.id === firstJob.id), false);
+  assert.equal(fs.existsSync(path.join(home, 'download-jobs', `${firstJob.id}.json`)), false);
   const duplicateDownload = await invokeJson(downloadRoute, 'POST', {
     library_id: libraryId, dataset_id: 'SYN-HOST', component_ids: ['comp-host'],
   });
@@ -470,7 +485,15 @@ try {
   const cancelDataset = afterCancelCatalog.datasets.find((item) => item.dataset_id === 'SYN-CANCEL');
   assert.equal(cancelDataset.components[0].local_status, 'not_downloaded');
 
-  // 8) Permanently empty the recycle bin through the explicit confirmation route.
+  // 8) Clear all non-active download records while preserving downloaded data.
+  const clearedDownloads = await invokeJson(route('download/remove'), 'POST', { all: true });
+  assert.equal(clearedDownloads.status, 200, JSON.stringify(clearedDownloads.payload));
+  assert.ok(clearedDownloads.payload.removed >= 2);
+  assert.equal((clearedDownloads.payload.download_jobs || []).length, 0);
+  const remainingJobFiles = fs.readdirSync(path.join(home, 'download-jobs')).filter((name) => name.endsWith('.json'));
+  assert.equal(remainingJobFiles.length, 0);
+
+  // 9) Permanently empty the recycle bin through the explicit confirmation route.
   catalog = await refreshCatalog();
   const acceptedPurgeDelete = await invokeJson(route('dataset/delete'), 'POST', {
     library_id: libraryId, dataset_id: 'SYN-PURGE',

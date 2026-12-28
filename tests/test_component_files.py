@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -77,6 +78,20 @@ class ComponentFilesTest(unittest.TestCase):
         )
         with self.assertRaises(ComponentFilesError):
             derive_component_root(["group/a.bin", "group/a.bin/child.bin"])
+        # Lexical ordering can place siblings between a parent and its child
+        # ("a" < "a-copy/x" < "a/child"), so ancestor checks must not rely on
+        # adjacent sorted entries only.
+        with self.assertRaises(ComponentFilesError):
+            derive_component_root(["a", "a-copy/x", "a/child"])
+
+    def test_large_component_root_validation_is_linear(self):
+        paths = [f"run-{index:03d}/sample.fastq.gz" for index in range(20000)]
+        started = time.perf_counter()
+        self.assertEqual(
+            derive_component_root(paths),
+            {"path": "", "kind": "dir"},
+        )
+        self.assertLess(time.perf_counter() - started, 3.0)
 
     def test_sibling_content_roots_under_common_parent_are_allowed(self):
         # Two single-file components in the same parent folder own two distinct files.

@@ -67,6 +67,11 @@ USER_AGENT = "omicsds/0.1 (downloads)"
 DOWNLOAD_TIMEOUT = 60
 CHUNK_SIZE = 1024 * 1024
 PROGRESS_SAVE_INTERVAL = 0.5
+# A resumable failure only counts against the retry budget when the attempt
+# received no new bytes. Progress keeps the automatic resume loop alive.
+DOWNLOAD_RETRY_MAX_NO_PROGRESS = 5
+DOWNLOAD_RETRY_BASE_DELAY = 2.0
+DOWNLOAD_RETRY_MAX_DELAY = 30.0
 
 _DOWNLOAD_REQUIRED_COLUMNS = ("component_id", "path", "url")
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -802,7 +807,12 @@ def _is_transient_download_exception(exc: BaseException) -> bool:
     return False
 
 
-def _open_with_transient_retry(opener: Any, request_factory: Callable[[], urllib.request.Request], url: str) -> Any:
+def _open_with_transient_retry(
+    opener: Any,
+    request_factory: Callable[[], urllib.request.Request],
+    url: str,
+    on_retry: Callable[[int, int], None] | None = None,
+) -> Any:
     """Retry a small number of connection-closed failures with the same opener/URL."""
     attempts = 5
     for index in range(attempts):
@@ -813,6 +823,11 @@ def _open_with_transient_retry(opener: Any, request_factory: Callable[[], urllib
         except Exception as exc:
             if not _is_transient_download_exception(exc) or index + 1 >= attempts:
                 raise
+            if on_retry is not None:
+                try:
+                    on_retry(index + 2, attempts)
+                except Exception:
+                    pass
             time.sleep(min(1.0 * (2 ** index), 8.0))
     raise _network_failure(url, RuntimeError("download retry exhausted"))
 
@@ -825,6 +840,7 @@ def _fetch_one(
     expected_size: int | None,
     expected_sha256: str | None,
     on_progress: Callable[[int, int | None], None] | None = None,
+    on_connect_retry: Callable[[int, int], None] | None = None,
 ) -> tuple[int, str]:
     """Download one file into staging with Range resume and verify it.
 
@@ -877,6 +893,7 @@ def _fetch_one(
                 opener,
                 lambda headers=headers: urllib.request.Request(url, headers=headers, method="GET"),
                 url,
+                on_retry=on_connect_retry,
             )
         except urllib.error.HTTPError as exc:
             code = int(getattr(exc, "code", 0) or 0)
@@ -1740,9 +1757,11 @@ def run_download_job(
             job["progress"]["percent"] = _compute_percent(
                 all_sizes_known, bytes_total_known, files_total, job["progress"]["files_done"], completed_bytes
             )
-            save_progress()
+            job["progress"]["phase_detail"] = "正在连接来源并等待响应…"
+            save_progress(force=True)
 
             def on_file_progress(current: int, total: int | None) -> None:
+                job["progress"]["phase_detail"] = ""
                 job["progress"]["current_bytes"] = current
                 job["progress"]["current_total"] = total
                 job["progress"]["bytes_done"] = completed_bytes + current
@@ -1755,8 +1774,20 @@ def run_download_job(
                 )
                 save_progress()
 
-            max_file_attempts = 3 if acquisition_sources.get(task.component_id, {}).get("mode") == "runtime" else 1
-            for file_attempt in range(max_file_attempts):
+            def on_connect_retry(next_attempt: int, total_attempts: int) -> None:
+                job["progress"]["phase_detail"] = f"连接中断，正在重试连接（{next_attempt}/{total_attempts}）…"
+                try:
+                    save_progress(force=True)
+                except Exception:
+                    pass
+
+            # Both runtime and static downloads resume from the retained .part
+            # with Range retries. Only consecutive attempts that add no new
+            # bytes consume the retry budget; a flaky link that keeps moving
+            # forward receives a fresh budget after every successful resume.
+            no_progress_failures = 0
+            while True:
+                attempt_start_bytes = int(job["progress"].get("current_bytes") or 0)
                 try:
                     size, digest = _fetch_one(
                         opener,
@@ -1765,14 +1796,40 @@ def run_download_job(
                         expected_size=task.expected_size,
                         expected_sha256=task.expected_sha256,
                         on_progress=on_file_progress,
+                        on_connect_retry=on_connect_retry,
                     )
                     break
                 except DownloadError as exc:
-                    if file_attempt + 1 >= max_file_attempts or not getattr(exc, "resumable", False):
+                    if not getattr(exc, "resumable", False):
                         raise
-                    time.sleep(1.5 * (file_attempt + 1))
+                    current_bytes = int(job["progress"].get("current_bytes") or 0)
+                    made_progress = current_bytes > attempt_start_bytes
+                    if made_progress:
+                        no_progress_failures = 0
+                        delay = DOWNLOAD_RETRY_BASE_DELAY
+                        detail = "下载中断，进度已保留，即将从断点续传重试…"
+                    else:
+                        no_progress_failures += 1
+                        if no_progress_failures > DOWNLOAD_RETRY_MAX_NO_PROGRESS:
+                            raise
+                        delay = min(
+                            DOWNLOAD_RETRY_BASE_DELAY * (2 ** (no_progress_failures - 1)),
+                            DOWNLOAD_RETRY_MAX_DELAY,
+                        )
+                        detail = (
+                            f"下载中断，{delay:g} 秒后从断点续传重试"
+                            f"（连续无新数据 {no_progress_failures}/{DOWNLOAD_RETRY_MAX_NO_PROGRESS}）…"
+                        )
+                    job["progress"]["phase_detail"] = detail
+                    try:
+                        save_progress(force=True)
+                    except Exception:
+                        pass
+                    if delay > 0:
+                        time.sleep(delay)
             task.actual_size = size
             task.actual_sha256 = digest
+            job["progress"]["phase_detail"] = ""
             completed_bytes += size
             job["progress"]["files_done"] += 1
             job["progress"]["bytes_done"] = completed_bytes

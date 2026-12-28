@@ -967,6 +967,15 @@ class ComponentContentRemovalTest(RemovalBase):
         _, rows = read_tsv(ds_dir / "components.tsv")
         by_id = {row["component_id"]: row for row in rows}
         self.assertEqual(by_id["comp-a"]["local_status"], "not_downloaded")
+        # Removing the whole now-empty bundle must keep the component's
+        # descriptive metadata and the download source so it can be downloaded
+        # again later.
+        self.assertEqual(by_id["comp-a"]["name"], "comp-a")
+        self.assertEqual(by_id["comp-a"]["purpose"], "purpose of comp-a")
+        self.assertEqual(by_id["comp-a"]["purpose_short"], "short comp-a")
+        self.assertEqual(by_id["comp-a"]["scope"], "component scope")
+        self.assertEqual(by_id["comp-a"]["extra_note"], EXTRA_COMPONENT_VALUE)
+        self.assertEqual((ds_dir / "downloads.tsv").read_bytes(), DOWNLOADS_BYTES)
         self.assertEqual(by_id["comp-b"]["local_status"], "downloaded")
         self.assertEqual(by_id["comp-b"]["bundle_id"], "b1")
         self.assertEqual(by_id["comp-b"]["local_dir"], "b")
