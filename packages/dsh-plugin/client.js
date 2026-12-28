@@ -1039,6 +1039,16 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function MailIcon() {
+      return h('svg', {
+        className: 'od-about-mailicon', viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('rect', { x: 2.75, y: 4.5, width: 14.5, height: 11, rx: 2 }),
+        h('path', { d: 'm3.5 6 6.5 5 6.5-5' }),
+      );
+    }
+
     function AboutMark() {
       return h('svg', {
         className: 'od-about-mark', viewBox: '0 0 64 64', width: 48, height: 48, 'aria-hidden': true,
@@ -3701,6 +3711,10 @@ window.__ModuleLoader__.load({
         const copied = await copyTextToClipboard(feedbackClipboardText(aboutUrls.issues, feedbackEmail, feedbackDraft));
         setToast(copied ? '反馈内容已复制' : '复制失败，请手动选择文本复制');
       };
+      const copyDeveloperEmail = async () => {
+        const copied = await copyTextToClipboard(feedbackEmail);
+        setToast(copied ? '开发者邮箱已复制' : '复制失败，请检查剪贴板权限后重试');
+      };
       const aboutHome = h(React.Fragment, null,
         h('div', { className: 'od-about-hero' },
           h(AboutMark),
@@ -3712,14 +3726,16 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'version',
             onClick: () => setToast('内容稍后补充'),
           }, aboutVersion),
-          h('button', {
-            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'privacy',
-            onClick: () => openAboutView('privacy'),
-          }, '隐私声明'),
-          h('button', {
-            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'feedback',
-            onClick: () => openAboutView('feedback'),
-          }, '问题反馈'),
+          h('div', { className: 'od-about-pair' },
+            h('button', {
+              type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'privacy',
+              onClick: () => openAboutView('privacy'),
+            }, '隐私声明'),
+            h('button', {
+              type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'feedback',
+              onClick: () => openAboutView('feedback'),
+            }, '问题反馈'),
+          ),
           h('div', { className: 'od-about-contactrow' },
             h('a', {
               className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
@@ -3731,6 +3747,10 @@ window.__ModuleLoader__.load({
               onClick: () => setToast('内容稍后补充'),
             }, '…'),
           ),
+          h('button', {
+            type: 'button', className: 'od-about-linkbtn od-about-mailbtn',
+            title: '点击复制开发者邮箱', onClick: copyDeveloperEmail,
+          }, h(MailIcon), h('span', null, '联系开发者')),
         ),
       );
       const privacyView = h(React.Fragment, null,
@@ -3743,6 +3763,7 @@ window.__ModuleLoader__.load({
             h('li', null, 'OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入；API 来源方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
             h('li', null, '打开 GitHub 仓库或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
             h('li', null, '选择“给开发者发邮件”时，会打开本机默认邮件客户端并预填内容；只有你在邮件客户端确认发送后，邮件才会发出。'),
+            h('li', null, '点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'),
           ),
           h('p', null, '插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'),
           h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
@@ -4680,6 +4701,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-linkbtn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 12px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; text-decoration: none; font-variant-numeric: tabular-nums; }
 .od-about-linkbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
 .od-about-linkbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+.od-about-pair { display: flex; align-items: stretch; gap: 8px; width: 100%; }
+.od-about-pair .od-about-linkbtn { flex: 1; width: auto; min-width: 0; padding-left: 8px; padding-right: 8px; }
+.od-about-mailbtn { gap: 6px; }
+.od-about-mailicon { flex: none; }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
 .od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
 .od-about-morebtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }

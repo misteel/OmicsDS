@@ -53,10 +53,14 @@ assert.ok(source.includes('OmicsDS 不会上传你的本地数据内容。'), 'P
 assert.ok(source.includes('OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入'), 'Privacy view should describe the Skill/CLI role accurately');
 assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
 assert.ok(source.includes('插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'), 'Privacy view should separate downloaded-link provenance from plugin download behavior');
+assert.ok(source.includes('点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'), 'Privacy view should explain the local email-copy action');
+assert.ok(source.includes("className: 'od-about-pair'") && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Privacy and feedback should share one row');
 assert.ok(source.includes("className: 'od-about-contactrow'"), 'Developer contact should pair the link with a compact placeholder button');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
-assert.ok(!source.includes('联系开发者'), 'The repository link should no longer be called 联系开发者');
 assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
+assert.ok(source.includes("h(MailIcon), h('span', null, '联系开发者')"), 'Contact developer button should show the mail icon and its label');
+assert.ok(source.includes('onClick: copyDeveloperEmail') && source.includes('copyTextToClipboard(feedbackEmail)'), 'Contact developer should copy the dedicated mailbox');
+assert.ok(source.includes('开发者邮箱已复制'), 'Copying the developer mailbox should give a clear local confirmation');
 assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
 assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(source), 'Feedback mailbox must not be stored as plaintext in the client bundle');
 
