@@ -13,6 +13,14 @@ window.__ModuleLoader__.load({
     const ABOUT_HEALTH_TIMEOUT_MS = 5000;
     const ABOUT_DEFAULT_REPO_URL = 'https://github.com/misteel/omics-data-manager';
     const ABOUT_DEFAULT_ISSUES_URL = `${ABOUT_DEFAULT_REPO_URL}/issues`;
+    // The feedback mailbox is stored XOR-encoded so a plain email regex over the
+    // client bundle does not find it. It is decoded only when the user asks for
+    // the mail action; this is casual-scraper resistance, not secrecy.
+    const FEEDBACK_EMAIL_DATA = [101, 71, 67, 73, 89, 110, 121, 106, 27, 28, 25, 4, 73, 69, 71];
+
+    function aboutFeedbackEmail() {
+      return String.fromCharCode(...FEEDBACK_EMAIL_DATA.map((code) => code ^ 42));
+    }
 
     function aboutGithubUrls(info) {
       let repository = ABOUT_DEFAULT_REPO_URL;
@@ -58,8 +66,15 @@ window.__ModuleLoader__.load({
       return `${base}/new?title=${encodeURIComponent(feedbackIssueTitle(form))}&body=${encodeURIComponent(feedbackBody(form))}`;
     }
 
-    function feedbackClipboardText(issuesUrl, form) {
-      return `${feedbackIssueTitle(form)}\n\n${feedbackBody(form)}\n\n提交地址：${feedbackIssueUrl(issuesUrl, form)}`;
+    function feedbackEmailUrl(email, form) {
+      const address = String(email || '').trim();
+      if (!/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(address)) return '';
+      return `mailto:${address}?subject=${encodeURIComponent(feedbackIssueTitle(form))}&body=${encodeURIComponent(feedbackBody(form))}`;
+    }
+
+    function feedbackClipboardText(issuesUrl, email, form) {
+      const emailUrl = feedbackEmailUrl(email, form);
+      return `${feedbackIssueTitle(form)}\n\n${feedbackBody(form)}\n\nGitHub：${feedbackIssueUrl(issuesUrl, form)}${emailUrl ? `\n邮件：${emailUrl}` : ''}`;
     }
 
     function openExternalLink(url) {
@@ -68,6 +83,16 @@ window.__ModuleLoader__.load({
       anchor.href = url;
       anchor.target = '_blank';
       anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    }
+
+    function openMailto(url) {
+      if (typeof document === 'undefined' || !document.body || !url) return;
+      const anchor = document.createElement('a');
+      anchor.href = url;
       anchor.style.display = 'none';
       document.body.appendChild(anchor);
       anchor.click();
@@ -3639,24 +3664,41 @@ window.__ModuleLoader__.load({
 
       const aboutVersion = aboutVersionLabel(aboutInfo);
       const aboutUrls = aboutGithubUrls(aboutInfo);
+      const feedbackEmail = aboutFeedbackEmail();
       const aboutViewTitle = aboutView === 'privacy' ? '隐私声明' : aboutView === 'feedback' ? '问题反馈' : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails, contact: feedbackContact };
+      const feedbackProblem = () => {
+        if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
+        if (!feedbackConsent) return '请先确认反馈中不包含本地路径、数据内容或其他敏感信息。';
+        return '';
+      };
+      const validateFeedback = () => {
+        const problem = feedbackProblem();
+        setFeedbackError(problem);
+        return !problem;
+      };
       const submitFeedback = (e) => {
         e.preventDefault();
-        if (!feedbackTitle.trim() || !feedbackDetails.trim()) {
-          setFeedbackError('请填写标题和详细说明。');
-          return;
-        }
-        if (!feedbackConsent) {
-          setFeedbackError('请先确认反馈中不包含本地路径、数据内容或其他敏感信息。');
-          return;
-        }
-        setFeedbackError('');
+        if (!validateFeedback()) return;
         openExternalLink(feedbackIssueUrl(aboutUrls.issues, feedbackDraft));
         setToast('已打开 GitHub 提交页，请确认后提交');
       };
+      const sendEmailFeedback = () => {
+        if (!validateFeedback()) return;
+        const emailUrl = feedbackEmailUrl(feedbackEmail, feedbackDraft);
+        if (!emailUrl) {
+          setFeedbackError('未配置有效的开发者反馈邮箱。');
+          return;
+        }
+        if (emailUrl.length > 1900) {
+          setFeedbackError('反馈内容较长，邮件客户端可能无法完整预填。请点击下方“复制反馈内容”，在邮件中粘贴后发送。');
+          return;
+        }
+        openMailto(emailUrl);
+        setToast('已打开邮件客户端，请确认后发送');
+      };
       const copyFeedback = async () => {
-        const copied = await copyTextToClipboard(feedbackClipboardText(aboutUrls.issues, feedbackDraft));
+        const copied = await copyTextToClipboard(feedbackClipboardText(aboutUrls.issues, feedbackEmail, feedbackDraft));
         setToast(copied ? '反馈内容已复制' : '复制失败，请手动选择文本复制');
       };
       const aboutHome = h(React.Fragment, null,
@@ -3700,13 +3742,14 @@ window.__ModuleLoader__.load({
           h('ul', null,
             h('li', null, '下载数据集内容时，OmicsDS 会访问对应来源或 API；来源提供方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
             h('li', null, '打开联系开发者入口或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
+            h('li', null, '选择“给开发者发邮件”时，会打开本机默认邮件客户端并预填内容；只有你在邮件客户端确认发送后，邮件才会发出。'),
           ),
           h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
         ),
       );
       const feedbackView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
-        h('p', { className: 'od-about-note' }, '填写后会在浏览器打开 GitHub 新建 Issue 页面，由你在 GitHub 确认提交。提交后的内容公开可见，请勿包含敏感信息。'),
+        h('p', { className: 'od-about-note' }, '表单不会直接上传。GitHub 按钮会打开预填的 Issue 页面，需要你确认提交且内容公开；邮件按钮会打开默认邮件客户端中的预填邮件，需要你确认发送。请勿包含敏感信息。'),
         h('form', { className: 'od-about-form', onSubmit: submitFeedback, noValidate: true },
           h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '反馈类型' },
             h('button', {
@@ -3752,8 +3795,12 @@ window.__ModuleLoader__.load({
           ),
           feedbackError ? h('div', { className: 'od-about-error', role: 'alert' }, feedbackError) : null,
           h('div', { className: 'od-about-form-actions' },
-            h('button', { type: 'button', className: 'od-btn', onClick: copyFeedback }, '复制内容'),
-            h('button', { type: 'submit', className: 'od-btn od-btn-primary' }, '前往 GitHub 提交'),
+            h('button', { type: 'button', className: 'od-btn', onClick: sendEmailFeedback }, '给开发者发邮件'),
+            h('button', { type: 'submit', className: 'od-btn od-btn-primary' }, '通过 GitHub Issue 提交'),
+          ),
+          h('div', { className: 'od-about-copyline' },
+            h('span', null, '页面无法打开？'),
+            h('button', { type: 'button', className: 'od-linkbtn', onClick: copyFeedback }, '复制反馈内容'),
           ),
         ),
       );
@@ -4653,6 +4700,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-consent input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); }
 .od-about-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
 .od-about-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.od-about-copyline { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.45; }
+.od-about-copyline .od-linkbtn { font-size: inherit; }
 .od-modal-about .od-modal-actions { margin-top: 2px; }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -4801,7 +4850,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
       Object.defineProperty(plugin, '__test', {
         value: {
           triggersLargeConfirm, componentExpectedBytes, componentExpectedFiles, isDownloadableComponent,
-          downloadJobActions, aboutVersionLabel, aboutGithubUrls, feedbackIssueUrl, feedbackClipboardText,
+          downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
+          feedbackIssueUrl, feedbackEmailUrl, feedbackClipboardText,
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,

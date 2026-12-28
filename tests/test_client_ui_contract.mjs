@@ -47,13 +47,15 @@ assert.match(source, /\.od-about-links \{[^}]*width: min\(176px, 100%\)/, 'About
 assert.ok(source.includes("'隐私声明'"), 'About page should use the label 隐私声明');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
 assert.ok(source.includes('onSubmit: submitFeedback'), 'Feedback form should submit through its handler');
-assert.ok(source.includes('前往 GitHub 提交') && source.includes('复制内容'), 'Feedback form should offer GitHub submission and copy fallback');
+assert.ok(source.includes('通过 GitHub Issue 提交') && source.includes('给开发者发邮件'), 'Feedback form should offer GitHub Issue and email actions');
+assert.ok(source.includes('复制反馈内容'), 'Feedback form should keep a copy fallback when neither client opens');
 assert.ok(source.includes('OmicsDS 不会上传你的本地数据内容。'), 'Privacy view should state that local data is not uploaded');
 assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
 assert.ok(source.includes("className: 'od-about-contactrow'"), 'Developer contact should pair the link with a compact placeholder button');
 assert.ok(source.includes("'联系开发者'") && source.includes('href: aboutUrls.repository'), 'Developer contact should link to the repository');
 assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
 assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
+assert.ok(!source.includes('OmicsDS@163.com'), 'Feedback mailbox must not be stored as plaintext in the client bundle');
 
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
@@ -66,7 +68,8 @@ try {
     throw new Error(`unexpected require: ${name}`);
   });
   const {
-    downloadJobActions, aboutVersionLabel, aboutGithubUrls, feedbackIssueUrl, feedbackClipboardText,
+    downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
+    feedbackIssueUrl, feedbackEmailUrl, feedbackClipboardText,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -108,7 +111,20 @@ try {
   assert.ok(issueBody.includes('**联系方式**：octocat'));
   assert.ok(issueBody.includes('未附带本地路径、数据集内容或文件'));
   assert.ok(feedbackIssueUrl('javascript:alert(1)', feedbackForm).startsWith('https://github.com/misteel/omics-data-manager/issues/new?'));
-  assert.ok(feedbackClipboardText('https://github.com/misteel/omics-data-manager/issues', feedbackForm).includes('提交地址：https://github.com/'));
+  const feedbackEmail = aboutFeedbackEmail();
+  assert.match(feedbackEmail, /^[^@\s]+@[^@\s]+\.[^@\s]+$/);
+  const emailUrl = new URL(feedbackEmailUrl(feedbackEmail, feedbackForm));
+  assert.equal(emailUrl.protocol, 'mailto:');
+  assert.equal(emailUrl.pathname, feedbackEmail);
+  assert.equal(emailUrl.searchParams.get('subject'), '[反馈] 希望支持导出');
+  const emailBody = emailUrl.searchParams.get('body');
+  assert.ok(emailBody.includes('**类型**：功能建议'));
+  assert.ok(emailBody.includes('希望可以导出当前筛选结果。'));
+  assert.ok(emailBody.includes('未附带本地路径、数据集内容或文件'));
+  assert.equal(feedbackEmailUrl('not-an-email', feedbackForm), '');
+  const clipboard = feedbackClipboardText('https://github.com/misteel/omics-data-manager/issues', feedbackEmail, feedbackForm);
+  assert.ok(clipboard.includes('GitHub：https://github.com/misteel/omics-data-manager/issues/new?'));
+  assert.ok(clipboard.includes(`邮件：mailto:${feedbackEmail}?`));
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},
