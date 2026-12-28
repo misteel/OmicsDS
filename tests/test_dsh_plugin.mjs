@@ -79,6 +79,7 @@ const expected = [
   'exact /omicsds/api/download/pause',
   'exact /omicsds/api/download/remove',
   'exact /omicsds/api/download/retry',
+  'exact /omicsds/api/open-mailto',
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
   'exact /omicsds/api/library/inspect',
@@ -224,6 +225,14 @@ try {
   assert.equal(rejectedBundle.status, 400);
   assert.match(rejectedBundle.payload.error, /不在数据文件目录内/);
   assert.equal(openedFolders.length, 4);
+  const mailtoRoute = cacheRoutes.find((route) => route.path === '/omicsds/api/open-mailto');
+  const rejectedMailto = await invokeJson(mailtoRoute, 'POST', { url: 'mailto:someone@example.com?subject=x' });
+  assert.equal(rejectedMailto.status, 400);
+  assert.match(rejectedMailto.payload.error, /不允许打开该邮件链接/);
+  const rejectedLongMailto = await invokeJson(mailtoRoute, 'POST', {
+    url: `mailto:someone@example.com?body=${'x'.repeat(1900)}`,
+  });
+  assert.equal(rejectedLongMailto.status, 400);
 
   // Download file lists are served lazily with pagination instead of bloating catalog.json.
   fs.writeFileSync(path.join(datasetDir, 'downloads.tsv'), [

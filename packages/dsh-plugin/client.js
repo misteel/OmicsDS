@@ -72,27 +72,12 @@ window.__ModuleLoader__.load({
       return `mailto:${address}?subject=${encodeURIComponent(feedbackIssueTitle(form))}&body=${encodeURIComponent(feedbackBody(form))}`;
     }
 
-    function feedbackClipboardText(issuesUrl, email, form) {
-      const emailUrl = feedbackEmailUrl(email, form);
-      return `${feedbackIssueTitle(form)}\n\n${feedbackBody(form)}\n\nGitHub：${feedbackIssueUrl(issuesUrl, form)}${emailUrl ? `\n邮件：${emailUrl}` : ''}`;
-    }
-
     function openExternalLink(url) {
       if (typeof document === 'undefined' || !document.body) return;
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.target = '_blank';
       anchor.rel = 'noopener noreferrer';
-      anchor.style.display = 'none';
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-    }
-
-    function openMailto(url) {
-      if (typeof document === 'undefined' || !document.body || !url) return;
-      const anchor = document.createElement('a');
-      anchor.href = url;
       anchor.style.display = 'none';
       document.body.appendChild(anchor);
       anchor.click();
@@ -3693,7 +3678,7 @@ window.__ModuleLoader__.load({
         openExternalLink(feedbackIssueUrl(aboutUrls.issues, feedbackDraft));
         setToast('已打开 GitHub 提交页，请确认后提交');
       };
-      const sendEmailFeedback = () => {
+      const sendEmailFeedback = async () => {
         if (!validateFeedback()) return;
         const emailUrl = feedbackEmailUrl(feedbackEmail, feedbackDraft);
         if (!emailUrl) {
@@ -3701,15 +3686,19 @@ window.__ModuleLoader__.load({
           return;
         }
         if (emailUrl.length > 1900) {
-          setFeedbackError('反馈内容较长，邮件客户端可能无法完整预填。请点击下方“复制反馈内容”，在邮件中粘贴后发送。');
+          setFeedbackError('反馈内容较长，邮件客户端可能无法完整预填。请缩短详细说明后重试，或改用 GitHub Issue 提交。');
           return;
         }
-        openMailto(emailUrl);
-        setToast('已打开邮件客户端，请确认后发送');
-      };
-      const copyFeedback = async () => {
-        const copied = await copyTextToClipboard(feedbackClipboardText(aboutUrls.issues, feedbackEmail, feedbackDraft));
-        setToast(copied ? '反馈内容已复制' : '复制失败，请手动选择文本复制');
+        try {
+          await api('/open-mailto', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ url: emailUrl }),
+          });
+          setToast('已打开邮件客户端，请确认后发送');
+        } catch (err) {
+          setFeedbackError(`无法打开邮件客户端：${err?.message || '未知错误'}`);
+        }
       };
       const copyDeveloperEmail = async () => {
         const copied = await copyTextToClipboard(feedbackEmail);
@@ -3736,21 +3725,21 @@ window.__ModuleLoader__.load({
               onClick: () => openAboutView('feedback'),
             }, '问题反馈'),
           ),
+          h('a', {
+            className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
+            title: '在浏览器打开 GitHub 仓库',
+          }, 'GitHub 仓库'),
           h('div', { className: 'od-about-contactrow' },
-            h('a', {
-              className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
-              title: '在浏览器打开 GitHub 仓库',
-            }, 'GitHub 仓库'),
+            h('button', {
+              type: 'button', className: 'od-about-linkbtn od-about-mailbtn',
+              title: '点击复制开发者邮箱', onClick: copyDeveloperEmail,
+            }, h(MailIcon), h('span', null, '联系开发者')),
             h('button', {
               type: 'button', className: 'od-about-morebtn',
               'aria-label': '更多联系入口（待设计）', title: '更多联系入口（待设计）',
               onClick: () => setToast('内容稍后补充'),
             }, '…'),
           ),
-          h('button', {
-            type: 'button', className: 'od-about-linkbtn od-about-mailbtn',
-            title: '点击复制开发者邮箱', onClick: copyDeveloperEmail,
-          }, h(MailIcon), h('span', null, '联系开发者')),
         ),
       );
       const privacyView = h(React.Fragment, null,
@@ -3819,10 +3808,6 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-about-form-actions' },
             h('button', { type: 'button', className: 'od-btn', onClick: sendEmailFeedback }, '给开发者发邮件'),
             h('button', { type: 'submit', className: 'od-btn od-btn-primary' }, '通过 GitHub Issue 提交'),
-          ),
-          h('div', { className: 'od-about-copyline' },
-            h('span', null, '页面无法打开？'),
-            h('button', { type: 'button', className: 'od-linkbtn', onClick: copyFeedback }, '复制反馈内容'),
           ),
         ),
       );
@@ -4726,8 +4711,6 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-consent input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); }
 .od-about-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
 .od-about-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-.od-about-copyline { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.45; }
-.od-about-copyline .od-linkbtn { font-size: inherit; }
 .od-modal-about .od-modal-actions { margin-top: 2px; }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -4877,7 +4860,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
         value: {
           triggersLargeConfirm, componentExpectedBytes, componentExpectedFiles, isDownloadableComponent,
           downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-          feedbackIssueUrl, feedbackEmailUrl, feedbackClipboardText,
+          feedbackIssueUrl, feedbackEmailUrl,
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,

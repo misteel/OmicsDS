@@ -43,6 +43,47 @@ function readPluginMeta() {
 const pluginMeta = readPluginMeta();
 const pluginVersion = pluginMeta.version;
 
+// The feedback mailbox is stored XOR-encoded, matching client.js, so it is
+// not discoverable by a plain email regex in the published plugin sources.
+const FEEDBACK_EMAIL_DATA = [101, 71, 67, 73, 89, 110, 121, 106, 27, 28, 25, 4, 73, 69, 71];
+const FEEDBACK_EMAIL_ADDRESS = String.fromCharCode(...FEEDBACK_EMAIL_DATA.map((code) => code ^ 42));
+
+function launchNativeMailto(url) {
+  return new Promise((resolve, reject) => {
+    let command;
+    let args;
+    if (process.platform === 'win32') {
+      command = 'rundll32.exe';
+      args = ['url.dll,FileProtocolHandler', url];
+    } else if (process.platform === 'darwin') {
+      command = 'open';
+      args = [url];
+    } else {
+      command = 'xdg-open';
+      args = [url];
+    }
+    let child;
+    try {
+      child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    let settled = false;
+    child.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 // Hard dependency: DSH only calls apply once the HTTP carrier is available.
 export const inject = ['webServer'];
 
@@ -1723,6 +1764,17 @@ export function apply(ctx, config = {}) {
       // DSH owns the verified desktop hand-off; this plugin only resolves a
       // folder inside an explicitly registered, online library.
       await desktopFiles.open({ path: target }, new AbortController().signal);
+      sendJson(res, 200, { ok: true, opened: true });
+    });
+
+    route('POST', `${API}/open-mailto`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const url = typeof body.url === 'string' ? body.url.trim() : '';
+      if (!url || url.length > 1900 || /[\r\n]/.test(url)
+        || !url.startsWith(`mailto:${FEEDBACK_EMAIL_ADDRESS}?`)) {
+        throw new Error('不允许打开该邮件链接');
+      }
+      await launchNativeMailto(url);
       sendJson(res, 200, { ok: true, opened: true });
     });
 

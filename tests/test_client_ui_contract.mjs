@@ -48,14 +48,16 @@ assert.ok(source.includes("'隐私声明'"), 'About page should use the label �
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
 assert.ok(source.includes('onSubmit: submitFeedback'), 'Feedback form should submit through its handler');
 assert.ok(source.includes('通过 GitHub Issue 提交') && source.includes('给开发者发邮件'), 'Feedback form should offer GitHub Issue and email actions');
-assert.ok(source.includes('复制反馈内容'), 'Feedback form should keep a copy fallback when neither client opens');
+assert.ok(!source.includes('页面无法打开？') && !source.includes('复制反馈内容') && !source.includes('od-about-copyline'), 'Feedback form should not show the removed copy fallback line');
 assert.ok(source.includes('OmicsDS 不会上传你的本地数据内容。'), 'Privacy view should state that local data is not uploaded');
 assert.ok(source.includes('OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入'), 'Privacy view should describe the Skill/CLI role accurately');
 assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
 assert.ok(source.includes('插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'), 'Privacy view should separate downloaded-link provenance from plugin download behavior');
 assert.ok(source.includes('点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'), 'Privacy view should explain the local email-copy action');
 assert.ok(source.includes("className: 'od-about-pair'") && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Privacy and feedback should share one row');
-assert.ok(source.includes("className: 'od-about-contactrow'"), 'Developer contact should pair the link with a compact placeholder button');
+assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact placeholder button');
+assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactrow')
+  && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Placeholder should sit right of contact developer, below the GitHub repository link');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
 assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
 assert.ok(source.includes("h(MailIcon), h('span', null, '联系开发者')"), 'Contact developer button should show the mail icon and its label');
@@ -76,7 +78,7 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, feedbackClipboardText,
+    feedbackIssueUrl, feedbackEmailUrl,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -129,9 +131,7 @@ try {
   assert.ok(emailBody.includes('希望可以导出当前筛选结果。'));
   assert.ok(emailBody.includes('未附带本地路径、数据集内容或文件'));
   assert.equal(feedbackEmailUrl('not-an-email', feedbackForm), '');
-  const clipboard = feedbackClipboardText('https://github.com/misteel/omics-data-manager/issues', feedbackEmail, feedbackForm);
-  assert.ok(clipboard.includes('GitHub：https://github.com/misteel/omics-data-manager/issues/new?'));
-  assert.ok(clipboard.includes(`邮件：mailto:${feedbackEmail}?`));
+  assert.ok(source.includes("api('/open-mailto'") && source.includes('body: JSON.stringify({ url: emailUrl })'), 'Email action should use the Host native mailto opener');
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},
