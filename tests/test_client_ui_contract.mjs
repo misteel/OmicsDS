@@ -55,7 +55,7 @@ assert.ok(source.includes("className: 'od-about-contactrow'"), 'Developer contac
 assert.ok(source.includes("'联系开发者'") && source.includes('href: aboutUrls.repository'), 'Developer contact should link to the repository');
 assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
 assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
-assert.ok(!source.includes('OmicsDS@163.com'), 'Feedback mailbox must not be stored as plaintext in the client bundle');
+assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(source), 'Feedback mailbox must not be stored as plaintext in the client bundle');
 
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
