@@ -24,6 +24,7 @@ from .catalog import (
 )
 from .edit import DatasetEditError, update_dataset_metadata
 from .downloads import DownloadError, group_downloads, read_download_manifest, run_download_job
+from .ingest import IngestError, ingest_downloaded_component
 from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
@@ -383,6 +384,35 @@ def _cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ingest(args: argparse.Namespace) -> int:
+    library_root = resolve_path(args.library)
+    result = ingest_downloaded_component(
+        library_root,
+        args.dataset,
+        args.component,
+        resolve_path(args.source),
+        home=args.home,
+        dry_run=bool(getattr(args, "dry_run", False)),
+    )
+    warnings: list[str] = []
+    if not result.get("dry_run"):
+        _refresh_after_action(args.home, warnings)
+    all_warnings = [str(item) for item in (result.get("warnings") or [])] + warnings
+    payload = dict(result)
+    payload["warnings"] = all_warnings
+    if args.json:
+        _print_json(payload)
+    elif result.get("dry_run"):
+        print(f"预检通过（未写入）：组件 {args.component} 将录入 {result['files_count']} 个文件，共 {result['bytes']} 字节")
+        print(f"  可用空间：{result['free_bytes']} 字节；源文件保留：{result['source_preserved']}")
+    else:
+        print(f"已录入数据集 {args.dataset} 的组件：{args.component}")
+        print(f"  Bundle：{result['bundle_id']}；目录：{result['local_dir']}")
+        print(f"  文件：{result['files_count']} 个；字节：{result['bytes']}；源文件保留：{result['source_preserved']}")
+    _warn(all_warnings)
+    return 0
+
+
 def _cmd_delete(args: argparse.Namespace) -> int:
     library_root = resolve_path(args.library)
     sub = args.delete_command
@@ -713,6 +743,15 @@ def build_parser() -> argparse.ArgumentParser:
     dld.add_argument("--json", action="store_true")
     dld.set_defaults(func=_cmd_download)
 
+    ing = sub.add_parser("ingest", help="录入手动或 Agent 协助下载的本地文件/文件夹为一个组件的新 bundle（复制、SHA-256、更新元数据；源文件保留）")
+    ing.add_argument("dataset", help="数据集 ID")
+    ing.add_argument("--library", required=True, help="数据集所在库根目录")
+    ing.add_argument("--component", required=True, help="要录入的组件 ID")
+    ing.add_argument("--source", required=True, help="已下载的本地文件或文件夹路径（只读复制，不修改源文件）")
+    ing.add_argument("--dry-run", dest="dry_run", action="store_true", help="只检查来源路径、组件状态与目标磁盘空间，不复制文件")
+    ing.add_argument("--json", action="store_true")
+    ing.set_defaults(func=_cmd_ingest)
+
     dl = sub.add_parser("delete", help="删除内容：清理组件本地文件，或将数据集内容清空后把壳子移入回收站（需要 --yes）")
     dlsub = dl.add_subparsers(dest="delete_command", required=True)
     dd = dlsub.add_parser("dataset", help="永久删除数据集内容文件，并把数据集壳子移入回收站")
@@ -821,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (LibraryError, MigrationError, TransferError, ProjectAuditError, DownloadError, RemovalError, OSError, ValueError) as exc:
+    except (LibraryError, MigrationError, TransferError, ProjectAuditError, DownloadError, IngestError, RemovalError, OSError, ValueError) as exc:
         sys.stderr.write(f"错误: {exc}\n")
         return 1
 

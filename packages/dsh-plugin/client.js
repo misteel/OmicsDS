@@ -39,8 +39,8 @@ window.__ModuleLoader__.load({
         hint: '该组件文件数超过单组件 20 个直链上限；按约定不登记逐文件直链，请通过来源页面获取。',
       },
       study_level_only: {
-        label: '原始 reads，仅研究级获取',
-        hint: '原始测序 reads 仅保留研究级获取信息，不登记逐文件直链；请通过研究编号与来源页面获取。',
+        label: '原始 reads，请手动或 Agent 协助下载',
+        hint: '原始测序 reads 体量通常很大，不纳入插件一键下载；请从来源页面手动下载，或让 Agent 协助下载；下载后可用 Skill + CLI（omicsds ingest）录入组件。',
       },
       controlled_access: { label: '受控访问，无公开直链', hint: '来源为受控访问数据，需要授权或数据使用协议，无公开直接下载源。' },
       auth_required: { label: '需登录认证，未登记直链', hint: '官方直链当前需机构登录或认证，不作为公开直接下载源；请通过来源页面登录获取。' },
@@ -1148,6 +1148,9 @@ window.__ModuleLoader__.load({
                                 }, `来源页面：${sourceLinkLabel(c.source_url)}`)
                               : h('div', { className: 'od-muted' }, '未记录来源链接'),
                           ),
+                          c.download_source_status === 'study_level_only'
+                            ? h('div', { className: 'od-download-info od-muted' }, '插件不提供一键下载：请从来源页面手动下载，或让 Agent 协助下载后使用 Skill + CLI（omicsds ingest）录入。')
+                            : null,
                         ),
                       ) : (!late && canDownload ? h('div', { className: 'od-block od-download-block' },
                         h('div', { className: 'od-label' }, '重下来源'),
@@ -1175,6 +1178,14 @@ window.__ModuleLoader__.load({
                           expectedSizeText ? h('div', null, `预计下载大小约 ${expectedSizeText}`) : null,
                           (c.download_source_status && c.download_source_status !== 'direct')
                             ? h('div', { className: 'od-muted', title: sourceStatus.hint || null }, sourceStatus.label)
+                            : null,
+                          c.download_source_status === 'study_level_only'
+                            ? h('div', { className: 'od-muted' }, '插件不提供一键下载：请从来源页面手动下载，或让 Agent 协助下载后使用 Skill + CLI（omicsds ingest）录入。')
+                            : null,
+                          c.source_url
+                            ? h('a', {
+                                className: 'od-textlink', href: c.source_url, target: '_blank', rel: 'noreferrer noopener', title: c.source_url,
+                              }, `来源页面：${sourceLinkLabel(c.source_url)}`)
                             : null,
                         ),
                       ) : null)),

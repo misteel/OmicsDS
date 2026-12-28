@@ -1139,9 +1139,9 @@ def _make_opener(proxy_info: Mapping[str, Any], opener_factory: Callable[[dict[s
     return urllib.request.build_opener(handler)
 
 
-def _allocate_bundle_id(bundles_dir: Path, used: set[str], build_root: Path) -> str:
+def _allocate_bundle_id(bundles_dir: Path, used: set[str], build_root: Path, prefix: str = "dl-") -> str:
     for _ in range(1000):
-        candidate = f"dl-{uuid.uuid4().hex[:8]}"
+        candidate = f"{prefix}{uuid.uuid4().hex[:8]}"
         if candidate in used:
             continue
         if _exists(bundles_dir / candidate) or _exists(build_root / candidate):
@@ -1170,6 +1170,7 @@ def _commit_bundles(
     dataset_doc: dict[str, Any],
     job_id: str,
     acquisition_sources: Mapping[str, Mapping[str, str]] | None = None,
+    bundle_prefix: str = "dl-",
 ) -> dict[str, Any]:
     """Create one bundle per component and update components/dataset/README atomically."""
     bundles_dir = ds_dir / "bundles"
@@ -1198,7 +1199,7 @@ def _commit_bundles(
     try:
         used_ids: set[str] = set()
         for cid in component_ids:
-            bundle_id = _allocate_bundle_id(bundles_dir, used_ids, build_root)
+            bundle_id = _allocate_bundle_id(bundles_dir, used_ids, build_root, bundle_prefix)
             used_ids.add(bundle_id)
             build_dir = build_root / bundle_id
             build_files = build_dir / "files"
@@ -1234,6 +1235,12 @@ def _commit_bundles(
                 bundle_note = (
                     "Downloaded from the downloads.tsv static fallback after runtime bulk-source resolution failed; "
                     "every file is verified against its declared size and SHA-256 when provided."
+                )
+            elif mode == "local_ingest":
+                bundle_source = "local_ingest"
+                bundle_note = (
+                    "Registered from locally downloaded files (manual or agent-assisted) by omicsds ingest; "
+                    "every file is verified against its source size and SHA-256 computed during ingestion."
                 )
             else:
                 bundle_source = "downloads.tsv"
