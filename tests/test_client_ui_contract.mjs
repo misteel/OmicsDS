@@ -52,10 +52,12 @@ assert.ok(!source.includes('页面无法打开？') && !source.includes('复制�
 assert.ok(source.includes('OmicsDS 不会上传你的本地数据内容。'), 'Privacy view should state that local data is not uploaded');
 assert.ok(source.includes('OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入'), 'Privacy view should describe the Skill/CLI role accurately');
 assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
-assert.ok(source.includes('插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'), 'Privacy view should separate downloaded-link provenance from plugin download behavior');
-assert.ok(source.includes('点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'), 'Privacy view should explain the local email-copy action');
+assert.ok(source.includes("h('li', null, '插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。')"), 'Downloaded-link provenance should be a bullet under the networking section');
+assert.ok(!source.includes("h('p', null, '插件内的下载链接在录入时由 Agent 整理"), 'Privacy view should not keep the old standalone link paragraph');
+assert.ok(!source.includes('点击“联系开发者”只会把开发者邮箱复制到本机剪贴板'), 'Privacy view should not keep the old email-copy bullet');
 assert.ok(source.includes('可在打开的链接中上传视频或图片以帮助我们快速定位问题'), 'Feedback form should point users to attach media in the opened link');
 assert.ok(!source.includes('联系方式（可选）') && !source.includes('feedbackContact'), 'Feedback form should not collect a reporter contact');
+assert.ok(!source.includes('feedbackConsent') && !source.includes('我确认反馈中不包含') && !source.includes('od-about-consent') && !source.includes('请先确认反馈中不包含'), 'Feedback form should not ask for the removed sensitive-information confirmation');
 assert.ok(!source.includes('由 OmicsDS 关于页预填'), 'Feedback body should not include the removed footer statement');
 assert.ok(source.includes("className: 'od-about-pair'") && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Privacy and feedback should share one row');
 assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact placeholder button');

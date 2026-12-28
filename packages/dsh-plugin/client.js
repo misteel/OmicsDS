@@ -2489,7 +2489,6 @@ window.__ModuleLoader__.load({
       const [feedbackKind, setFeedbackKind] = React.useState('bug');
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
       const [feedbackDetails, setFeedbackDetails] = React.useState('');
-      const [feedbackConsent, setFeedbackConsent] = React.useState(false);
       const [feedbackError, setFeedbackError] = React.useState('');
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
@@ -2503,7 +2502,6 @@ window.__ModuleLoader__.load({
         setFeedbackKind('bug');
         setFeedbackTitle('');
         setFeedbackDetails('');
-        setFeedbackConsent(false);
         setFeedbackError('');
         requestAnimationFrame(() => {
           const trigger = aboutButtonRef.current;
@@ -3658,7 +3656,6 @@ window.__ModuleLoader__.load({
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
-        if (!feedbackConsent) return '请先确认反馈中不包含本地路径、数据内容或其他敏感信息。';
         return '';
       };
       const validateFeedback = () => {
@@ -3744,11 +3741,10 @@ window.__ModuleLoader__.load({
           h('h3', null, '联网发生在哪些情况？'),
           h('ul', null,
             h('li', null, 'OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入；API 来源方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
+            h('li', null, '插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'),
             h('li', null, '打开 GitHub 仓库或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
             h('li', null, '选择“给开发者发邮件”时，会打开本机默认邮件客户端并预填内容；只有你在邮件客户端确认发送后，邮件才会发出。'),
-            h('li', null, '点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'),
           ),
-          h('p', null, '插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'),
           h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
         ),
       );
@@ -3785,13 +3781,6 @@ window.__ModuleLoader__.load({
             }),
           ),
           h('div', { className: 'od-hint od-about-hint' }, '可在打开的链接中上传视频或图片以帮助我们快速定位问题'),
-          h('label', { className: 'od-about-consent' },
-            h('input', {
-              type: 'checkbox', checked: feedbackConsent, required: true,
-              onChange: (e) => { setFeedbackConsent(e.target.checked); if (feedbackError) setFeedbackError(''); },
-            }),
-            h('span', null, '我确认反馈中不包含本地路径、数据内容或其他敏感信息。'),
-          ),
           feedbackError ? h('div', { className: 'od-about-error', role: 'alert' }, feedbackError) : null,
           h('div', { className: 'od-about-form-actions' },
             h('button', { type: 'button', className: 'od-btn', onClick: sendEmailFeedback }, '给开发者发邮件'),
@@ -4696,8 +4685,6 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-field .od-input { width: 100%; }
 .od-about-field .od-textarea { min-height: 96px; }
 .od-about-hint { margin-top: -5px; }
-.od-about-consent { display: flex; align-items: flex-start; gap: 8px; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.5; cursor: pointer; }
-.od-about-consent input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); }
 .od-about-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
 .od-about-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .od-modal-about .od-modal-actions { margin-top: 2px; }
