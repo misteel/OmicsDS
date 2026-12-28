@@ -460,10 +460,16 @@ class DownloadManifestTest(unittest.TestCase):
         ]
         for bad in path_cases:
             with self.subTest(path=bad):
-                write_tsv(self.dir / "downloads.tsv", STANDARD_DOWNLOAD_FIELDS, [
-                    download_row("raw", "ok.txt", good_url),
-                    download_row("raw", bad, good_url),
-                ])
+                # Python 3.10's csv writer refuses to emit a NUL character even
+                # though the manifest reader must reject it. Write the raw TSV
+                # so this invalid-path regression works on Python 3.10 as well.
+                with open(self.dir / "downloads.tsv", "w", encoding="utf-8", newline="") as fh:
+                    fh.write("\t".join(STANDARD_DOWNLOAD_FIELDS) + "\n")
+                    for row in (
+                        download_row("raw", "ok.txt", good_url),
+                        download_row("raw", bad, good_url),
+                    ):
+                        fh.write("\t".join(str(row.get(name, "")) for name in STANDARD_DOWNLOAD_FIELDS) + "\n")
                 with self.assertRaises(DownloadError) as ctx:
                     read_download_manifest(self.dir)
                 self.assertIn("第 3 行", str(ctx.exception))

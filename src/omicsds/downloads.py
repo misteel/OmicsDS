@@ -281,6 +281,14 @@ def read_download_manifest(dataset_dir: str | os.PathLike[str]) -> list[dict[str
     if not path.is_file():
         raise DownloadError(f"downloads.tsv 不是普通文件: {path}")
     try:
+        # Python 3.10's csv reader rejects NUL with a bare "line contains NUL"
+        # error that has no line number; Python 3.11+ passes it through and the
+        # row validator reports the line. Reject it here for a consistent,
+        # line-numbered error across all supported Python versions.
+        with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+            for lineno, line in enumerate(fh, start=1):
+                if "\x00" in line:
+                    raise DownloadError(f"downloads.tsv 第 {lineno} 行: 含 NUL 控制字符")
         with open(path, "r", encoding="utf-8-sig", newline="") as fh:
             raw_rows = list(csv.reader(fh, delimiter="\t"))
     except (OSError, UnicodeError, csv.Error) as exc:
@@ -748,6 +756,10 @@ def _read_components_tsv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
     if not path.is_file():
         raise DownloadError(f"缺少 components.tsv: {path}")
     try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+            for lineno, line in enumerate(fh, start=1):
+                if "\x00" in line:
+                    raise DownloadError(f"components.tsv 第 {lineno} 行: 含 NUL 控制字符")
         with open(path, "r", encoding="utf-8-sig", newline="") as fh:
             raw_rows = list(csv.reader(fh, delimiter="\t"))
     except (OSError, UnicodeError, csv.Error) as exc:

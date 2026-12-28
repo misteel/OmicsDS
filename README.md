@@ -25,7 +25,7 @@
 
 ## 快速开始（开发版）
 
-要求 Python 3.10+（开发验证使用 3.12）。安装依赖包含 `PyYAML`、`openpyxl`、`PySocks`（用于 SOCKS 代理支持），正常安装会一并安装；仅在手动隔离依赖等原因缺少 `PySocks` 时，SOCKS 代理会给出缺包/安装提示，HTTP/HTTPS 代理不受影响。
+要求 Python 3.10+（已在 Python 3.10.20、3.11.15、3.12.14 上运行全量测试；3.14.5 已做隔离安装验证）。当前实测环境为 Windows 11 + DSH 0.4.0-rc.1；Windows 10 未做兼容性测试，macOS/Linux 尚未适配与验证。安装依赖包含 `PyYAML`、`openpyxl`、`PySocks`（用于 SOCKS 代理支持），正常安装会一并安装；仅在手动隔离依赖等原因缺少 `PySocks` 时，SOCKS 代理会给出缺包/安装提示，HTTP/HTTPS 代理不受影响。
 
 ```powershell
 python -m venv .venv
@@ -44,6 +44,7 @@ python -m venv .venv
 .venv\Scripts\omicsds.exe trash list --library X:\OmicsStore
 ```
 
+- **平台支持范围**：当前仅 Windows 11 + DSH `0.4.0-rc.1` 经过实测；Windows 10 未做兼容性测试（发布说明需如实声明），macOS/Linux 未适配也未验证。代码含部分 POSIX 分支（文件锁、主目录、CLI 路径、进程终止回退），但没有在 macOS 运行过测试，且 macOS 默认的大小写不敏感文件系统与当前归属等比较规则尚未适配。DSH 插件包（npm/Plugin Market 或本地目录）只包含界面与 Host 代码，不包含 Python `omicsds` CLI、其依赖和 Skill；即使未来通过 npm 安装插件，macOS 用户也不能只靠下载插件就运行，需先完成独立的 macOS 适配与分发方案。
 - 本机注册表/缓存默认位于 `%LOCALAPPDATA%\OmicsDS`（非 Windows 为 `~/.local/share/omicsds`），可用环境变量 `OMICSDS_HOME` 覆盖。
 - 迁移 dry-run：
 
