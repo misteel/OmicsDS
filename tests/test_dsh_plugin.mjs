@@ -5,6 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import * as plugin from '../packages/dsh-plugin/index.js';
 
+const pluginManifest = JSON.parse(
+  fs.readFileSync(new URL('../packages/dsh-plugin/package.json', import.meta.url), 'utf8'),
+);
+assert.deepEqual(
+  pluginManifest.engines.dsh.split('||').map((range) => range.trim()),
+  ['^0.3.0-rc.3', '^0.4.0-alpha.2'],
+  'DSH 0.3.x lightweight compatibility and the existing 0.4.x range are both declared',
+);
+
 async function invokeJson(route, method, payload) {
   return new Promise((resolve, reject) => {
     const req = new EventEmitter();
@@ -31,8 +40,8 @@ async function invokeJson(route, method, payload) {
   });
 }
 
-// DSH 0.4 loads named exports; a default-only wrapper would drop `inject` and
-// the Host would read webServer before it is available.
+// DSH 0.3.x and 0.4 unwrap a default export before reading a plugin object.
+// Keeping named exports only preserves `inject` on both loader generations.
 assert.equal(plugin.default, undefined);
 assert.equal(typeof plugin.apply, 'function');
 assert.deepEqual(plugin.inject, ['webServer']);
