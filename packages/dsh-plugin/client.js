@@ -3724,7 +3724,7 @@ window.__ModuleLoader__.load({
             h('a', {
               className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
               title: '在浏览器打开 GitHub 仓库',
-            }, '联系开发者'),
+            }, 'GitHub 仓库'),
             h('button', {
               type: 'button', className: 'od-about-morebtn',
               'aria-label': '更多联系入口（待设计）', title: '更多联系入口（待设计）',
@@ -3740,10 +3740,11 @@ window.__ModuleLoader__.load({
           h('p', null, '数据整理、元数据编辑与判断由 Agent 在本机完成；数据集、目录和操作记录保存在你的设备上。'),
           h('h3', null, '联网发生在哪些情况？'),
           h('ul', null,
-            h('li', null, '下载数据集内容时，OmicsDS 会访问对应来源或 API；来源提供方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
-            h('li', null, '打开联系开发者入口或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
+            h('li', null, 'OmicsDS Skill 和 CLI 协助 Agent 进行本地查询、数据下载、整理和规范录入；API 来源方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
+            h('li', null, '打开 GitHub 仓库或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
             h('li', null, '选择“给开发者发邮件”时，会打开本机默认邮件客户端并预填内容；只有你在邮件客户端确认发送后，邮件才会发出。'),
           ),
+          h('p', null, '插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'),
           h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
         ),
       );
