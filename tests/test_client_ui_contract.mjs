@@ -30,6 +30,22 @@ assert.match(source, /\.od-detail-nav \.od-detail-tabs \{[^}]*flex: 1/, 'tabs sh
 assert.match(source, /\.od-detail-tabs[^}]*overflow-x: auto/, 'narrow detail tabs should scroll instead of covering the batch action');
 assert.match(source, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.od-libtab-edit \{ opacity: 1; pointer-events: auto; \}/,
   'touch devices need a visible library rename control');
+assert.match(source, /className: 'od-aboutbtn'/, 'title row should include the About button');
+assert.ok(source.includes("'aria-label': '关于 OmicsDS'"), 'About button needs an accessible name');
+assert.ok(source.includes("className: 'od-modal od-modal-about'"), 'About modal semantics should remain present');
+assert.ok(source.includes("'aria-labelledby': 'od-about-title'"), 'About modal needs a labelled dialog title');
+assert.match(source, /\.od-modal-about \{ width: min\(420px, 100%\);/, 'About modal should stay compact');
+assert.match(source, /\.od-aboutbtn \{[^}]*width: 28px;[^}]*border: 0;/, 'About button should stay compact and borderless');
+assert.ok(source.includes('useDialogFocus(Boolean(aboutOpen), aboutDialogRef)'), 'About modal needs focus trapping');
+assert.ok(source.includes('ABOUT_HEALTH_TIMEOUT_MS = 5000'), 'About health lookup should have a short timeout');
+assert.ok(source.includes("api('/health', { signal: request.signal })"), 'About health lookup should cancel on close');
+assert.ok(source.includes('writeAutoOpenCheckedRef.current || aboutOpen'), 'pending-write auto-open should not stack over About');
+assert.ok(source.includes("本地组学数据管理库"), 'About tagline should describe the local data library');
+assert.ok(source.includes("'od-about-linkbtn'"), 'About page should render placeholder link buttons');
+assert.match(source, /\.od-about-linkbtn \{[^}]*border: 0;/, 'Placeholder About buttons must be borderless');
+for (const label of ['隐私说明', '问题反馈']) {
+  assert.ok(source.includes(label), `About page should include the ${label} placeholder`);
+}
 
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
@@ -41,13 +57,21 @@ try {
     if (name === 'react') return { createElement: (...args) => args, Fragment: 'Fragment' };
     throw new Error(`unexpected require: ${name}`);
   });
-  const { downloadJobActions } = plugin.__test;
+  const { downloadJobActions, aboutVersionLabel } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
     if (typeof node === 'string') return node;
     if (Array.isArray(node)) return node.slice(2).map((child) => textOf(child)).join('');
     return '';
   };
+
+  assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version … - MIT');
+  assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version — - MIT');
+  assert.equal(
+    aboutVersionLabel({ status: 'ready', data: { plugin_version: '0.5.14' } }),
+    'Version 0.5.14 - MIT',
+  );
+  assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version — - MIT');
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},
@@ -80,7 +104,7 @@ try {
   });
   assert.equal(textOf(failed[0][2]), '重试下载');
   assert.equal(propsOf(failed[0]).disabled, true, 'offline retry stays disabled');
-  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename');
+  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename, About page');
 } finally {
   delete globalThis.__OMICSDS_CLIENT_TEST__;
   delete globalThis.window;

@@ -119,6 +119,15 @@ try {
     effect(effect) { return effect(); },
     get(name) { return name === 'desktopFiles' ? desktopFiles : undefined; },
   }, { home: tempHome });
+  const healthRoute = cacheRoutes.find((route) => route.path === '/omicsds/api/health');
+  const health = await invokeJson(healthRoute, 'GET');
+  assert.equal(health.status, 200);
+  assert.equal(health.payload.ok, true);
+  assert.equal(health.payload.plugin_version, pluginManifest.version);
+  assert.equal(typeof health.payload.cli.found, 'boolean');
+  if (health.payload.cli.found) {
+    assert.ok(path.isAbsolute(health.payload.cli.path), 'detected CLI must resolve to a concrete executable path');
+  }
   const getCatalog = cacheRoutes.find((route) => route.path === '/omicsds/api/catalog');
   let status = 0;
   let payload;

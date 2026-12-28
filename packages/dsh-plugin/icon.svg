@@ -1,8 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Omics data">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1f6f78"/>
-  <ellipse cx="27" cy="18" rx="15" ry="6" fill="#f4f8f7"/>
-  <path d="M12 18v12c0 3.3 6.7 6 15 6s15-2.7 15-6V18" fill="none" stroke="#f4f8f7" stroke-width="3.5"/>
-  <path d="M12 30v12c0 3.3 6.7 6 15 6 2.3 0 4.4-.2 6.4-.5" fill="none" stroke="#f4f8f7" stroke-width="3.5" stroke-linecap="round"/>
-  <circle cx="43" cy="43" r="9" fill="none" stroke="#ffd166" stroke-width="4"/>
-  <path d="M49.5 49.5 57 57" stroke="#ffd166" stroke-width="4.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OmicsDS">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2C9098"/>
+      <stop offset="1" stop-color="#155A64"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(17 10) rotate(47) scale(42)">
+      <stop stop-color="#FFFFFF" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="db" x1="16" y1="14" x2="38" y2="40" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D8ECEA"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="35" y1="33" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE38F"/>
+      <stop offset="1" stop-color="#F2B43A"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#bg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#glow)"/>
+  <rect x="3.75" y="3.75" width="56.5" height="56.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity=".14" stroke-width="1.5"/>
+  <ellipse cx="25.5" cy="18.5" rx="12.5" ry="4.8" fill="url(#db)"/>
+  <path d="M13 18.5v10.8c0 2.4 5.6 4.4 12.5 4.4s12.5-2 12.5-4.4V18.5" fill="#F7FBFA" fill-opacity=".10" stroke="url(#db)" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M13 23.6c0 2.2 5.6 4 12.5 4s12.5-1.8 12.5-4" fill="none" stroke="#F7FBFA" stroke-opacity=".55" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M13 29.2c0 2 5.2 3.7 11.8 3.9" fill="none" stroke="#F7FBFA" stroke-opacity=".35" stroke-width="1.4" stroke-linecap="round"/>
+  <circle cx="43.5" cy="42.8" r="8.7" fill="none" stroke="url(#lens)" stroke-width="3.8"/>
+  <circle cx="43.5" cy="42.8" r="8.7" fill="none" stroke="#FFF2C8" stroke-opacity=".5" stroke-width="1"/>
+  <path d="M50 49.5 56 55.5" stroke="url(#lens)" stroke-width="4.6" stroke-linecap="round"/>
+  <circle cx="40.7" cy="39.7" r="1.25" fill="#FFF8E3" fill-opacity=".9"/>
 </svg>

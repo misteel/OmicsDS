@@ -16,6 +16,16 @@ const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const API = '/omicsds/api';
 
+function readPluginVersion() {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8'));
+    return typeof manifest.version === 'string' ? manifest.version : '';
+  } catch {
+    return '';
+  }
+}
+const pluginVersion = readPluginVersion();
+
 // Hard dependency: DSH only calls apply once the HTTP carrier is available.
 export const inject = ['webServer'];
 
@@ -28,6 +38,35 @@ function resolveHome(config = {}) {
   return path.join(os.homedir(), '.local', 'share', 'omicsds');
 }
 
+function isExecutableFile(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== 'win32') fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findExecutableOnPath(command) {
+  const dirs = (process.env.PATH || '')
+    .split(path.delimiter)
+    .map((part) => part.trim().replace(/^"+|"+$/g, ''))
+    .filter(Boolean);
+  const extensions = process.platform === 'win32'
+    ? (path.extname(command)
+      ? ['']
+      : (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map((ext) => ext.toLowerCase()))
+    : [''];
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = path.join(dir, `${command}${ext}`);
+      if (isExecutableFile(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 function resolveCli(config = {}) {
   const candidates = [];
   if (config && typeof config.cli === 'string' && config.cli.trim()) candidates.push(config.cli.trim());
@@ -38,10 +77,11 @@ function resolveCli(config = {}) {
   else candidates.push(path.join(repoRoot, '.venv', 'bin', 'omicsds'));
   candidates.push('omicsds');
   for (const c of candidates) {
-    if (path.isAbsolute(c) || c.includes(path.sep)) {
-      if (fs.existsSync(c)) return c;
+    if (path.isAbsolute(c) || c.includes(path.sep) || c.includes('/') || c.includes('\\')) {
+      if (isExecutableFile(c)) return c;
     } else {
-      return c; // resolved through PATH; execFile will report a clear error if missing
+      const found = findExecutableOnPath(c);
+      if (found) return found;
     }
   }
   return null;
@@ -1544,6 +1584,7 @@ export function apply(ctx, config = {}) {
       const cli = getCli();
       sendJson(res, 200, {
         ok: true,
+        plugin_version: pluginVersion,
         home,
         cli: { found: !!cli, path: cli || '' },
         catalog_cached: fs.existsSync(path.join(home, 'catalog.json')),

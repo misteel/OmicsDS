@@ -10,6 +10,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const API = '/omicsds/api';
+    const ABOUT_HEALTH_TIMEOUT_MS = 5000;
     // Survive DSH slot unmounts when the user switches panels inside the app.
     let catalogMemory = null;
     let catalogRequest = null;
@@ -915,6 +916,60 @@ window.__ModuleLoader__.load({
         ),
         h('path', { d: 'M5 19.5h14' }),
       );
+    }
+
+    function InfoIcon() {
+      return h('svg', {
+        viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('circle', { cx: 10, cy: 10, r: 7.25 }),
+        h('path', { d: 'M10 9.2v4.3' }),
+        h('circle', { cx: 10, cy: 6.3, r: 0.85, fill: 'currentColor', stroke: 'none' }),
+      );
+    }
+
+    function AboutMark() {
+      return h('svg', {
+        className: 'od-about-mark', viewBox: '0 0 64 64', width: 48, height: 48, 'aria-hidden': true,
+      },
+        h('defs', null,
+          h('linearGradient', { id: 'od-about-bg', x1: '8', y1: '6', x2: '56', y2: '58', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#2C9098' }),
+            h('stop', { offset: '1', stopColor: '#155A64' }),
+          ),
+          h('radialGradient', { id: 'od-about-glow', cx: '0', cy: '0', r: '1', gradientUnits: 'userSpaceOnUse', gradientTransform: 'translate(17 10) rotate(47) scale(42)' },
+            h('stop', { stopColor: '#FFFFFF', stopOpacity: '.24' }),
+            h('stop', { offset: '1', stopColor: '#FFFFFF', stopOpacity: '0' }),
+          ),
+          h('linearGradient', { id: 'od-about-db', x1: '16', y1: '14', x2: '38', y2: '40', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#FFFFFF' }),
+            h('stop', { offset: '1', stopColor: '#D8ECEA' }),
+          ),
+          h('linearGradient', { id: 'od-about-lens', x1: '35', y1: '33', x2: '52', y2: '54', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#FFE38F' }),
+            h('stop', { offset: '1', stopColor: '#F2B43A' }),
+          ),
+        ),
+        h('rect', { x: 3, y: 3, width: 58, height: 58, rx: 15, fill: 'url(#od-about-bg)' }),
+        h('rect', { x: 3, y: 3, width: 58, height: 58, rx: 15, fill: 'url(#od-about-glow)' }),
+        h('rect', { x: 3.75, y: 3.75, width: 56.5, height: 56.5, rx: 14.25, fill: 'none', stroke: '#FFFFFF', strokeOpacity: '.14', strokeWidth: 1.5 }),
+        h('ellipse', { cx: 25.5, cy: 18.5, rx: 12.5, ry: 4.8, fill: 'url(#od-about-db)' }),
+        h('path', { d: 'M13 18.5v10.8c0 2.4 5.6 4.4 12.5 4.4s12.5-2 12.5-4.4V18.5', fill: '#F7FBFA', fillOpacity: '.10', stroke: 'url(#od-about-db)', strokeWidth: 2.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M13 23.6c0 2.2 5.6 4 12.5 4s12.5-1.8 12.5-4', fill: 'none', stroke: '#F7FBFA', strokeOpacity: '.55', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M13 29.2c0 2 5.2 3.7 11.8 3.9', fill: 'none', stroke: '#F7FBFA', strokeOpacity: '.35', strokeWidth: 1.4, strokeLinecap: 'round' }),
+        h('circle', { cx: 43.5, cy: 42.8, r: 8.7, fill: 'none', stroke: 'url(#od-about-lens)', strokeWidth: 3.8 }),
+        h('circle', { cx: 43.5, cy: 42.8, r: 8.7, fill: 'none', stroke: '#FFF2C8', strokeOpacity: '.5', strokeWidth: 1 }),
+        h('path', { d: 'M50 49.5 56 55.5', stroke: 'url(#od-about-lens)', strokeWidth: 4.6, strokeLinecap: 'round' }),
+        h('circle', { cx: 40.7, cy: 39.7, r: 1.25, fill: '#FFF8E3', fillOpacity: '.9' }),
+      );
+    }
+
+    function aboutVersionLabel(info) {
+      const loading = info?.status === 'loading';
+      const data = info?.status === 'ready' ? info.data : null;
+      const version = loading ? '…' : (data?.plugin_version ? String(data.plugin_version) : '—');
+      return `Version ${version} - MIT`;
     }
 
     function DownloadFileList({ libraryId, datasetId, componentId, fileCount = 0 }) {
@@ -2327,11 +2382,25 @@ window.__ModuleLoader__.load({
       const downloadPanelRef = React.useRef(null);
       const [actionDialog, setActionDialog] = React.useState(null);
       const [actionBusy, setActionBusy] = React.useState(false);
+      const [aboutOpen, setAboutOpen] = React.useState(false);
+      const [aboutInfo, setAboutInfo] = React.useState({ status: 'idle', data: null });
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
+      const aboutDialogRef = React.useRef(null);
+      const aboutButtonRef = React.useRef(null);
+      const closeAbout = React.useCallback(() => {
+        setAboutOpen(false);
+        requestAnimationFrame(() => {
+          const trigger = aboutButtonRef.current;
+          if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+            try { trigger.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        });
+      }, []);
       useDialogFocus(Boolean(dialog), addDialogRef);
       useDialogFocus(Boolean(actionDialog), actionDialogRef);
       useDialogFocus(Boolean(writeModalOpen), writeDialogRef);
+      useDialogFocus(Boolean(aboutOpen), aboutDialogRef);
       const mainRef = React.useRef(null);
       const editWasOpenRef = React.useRef(false);
       const listScrollRef = React.useRef(Number(savedView?.listScrollTop) || 0);
@@ -2370,13 +2439,38 @@ window.__ModuleLoader__.load({
       }, [downloadPanelOpen]);
 
       React.useEffect(() => {
+        if (!aboutOpen) return undefined;
+        let cancelled = false;
+        const request = new AbortController();
+        const timer = setTimeout(() => request.abort(), ABOUT_HEALTH_TIMEOUT_MS);
+        setAboutInfo({ status: 'loading', data: null });
+        api('/health', { signal: request.signal }).then((data) => {
+          if (!cancelled) setAboutInfo({ status: 'ready', data });
+        }).catch(() => {
+          if (!cancelled) setAboutInfo({ status: 'error', data: null });
+        }).finally(() => clearTimeout(timer));
+        return () => {
+          cancelled = true;
+          clearTimeout(timer);
+          request.abort();
+        };
+      }, [aboutOpen]);
+
+      React.useEffect(() => {
+        if (!aboutOpen) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') closeAbout(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [aboutOpen, closeAbout]);
+
+      React.useEffect(() => {
         // Open once per mount when the first loaded catalog already has pending
         // write operations. Cached memory may be one poll behind the Host, so
         // wait for the first non-empty pending list, then never auto-open again.
-        if (writeAutoOpenCheckedRef.current || !state.catalog || pendingWriteJobs.length === 0) return;
+        if (writeAutoOpenCheckedRef.current || aboutOpen || !state.catalog || pendingWriteJobs.length === 0) return;
         writeAutoOpenCheckedRef.current = true;
         setWriteModalOpen(true);
-      }, [state.catalog, pendingWriteJobs.length]);
+      }, [state.catalog, pendingWriteJobs.length, aboutOpen]);
 
       React.useEffect(() => {
         if (!writeModalOpen) return undefined;
@@ -3357,7 +3451,14 @@ window.__ModuleLoader__.load({
       );
       const head = h('div', { className: 'od-head' },
         h('div', { className: 'od-heading' },
-          h('h1', { className: 'od-title' }, 'OmicsDS'),
+          h('div', { className: 'od-title-row' },
+            h('h1', { className: 'od-title' }, 'OmicsDS'),
+            h('button', {
+              type: 'button', ref: aboutButtonRef, className: 'od-aboutbtn',
+              onClick: () => { setDownloadPanelOpen(false); setAboutOpen(true); },
+              'aria-label': '关于 OmicsDS', title: '关于 OmicsDS', 'aria-haspopup': 'dialog',
+            }, h(InfoIcon)),
+          ),
           h('div', { className: 'od-sub' }, hud),
         ),
         h('div', { className: 'od-actions' },
@@ -3402,8 +3503,37 @@ window.__ModuleLoader__.load({
         ),
       );
 
+      const aboutVersion = aboutVersionLabel(aboutInfo);
+      const aboutModal = aboutOpen ? h('div', {
+        className: 'od-modal-backdrop', role: 'presentation',
+        onMouseDown: (e) => { if (e.target === e.currentTarget) closeAbout(); },
+      }, h('div', {
+        className: 'od-modal od-modal-about', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-about-title',
+        ref: aboutDialogRef,
+      },
+        h('div', { className: 'od-modal-head' },
+          h('h2', { className: 'od-modal-title', id: 'od-about-title' }, '关于 OmicsDS'),
+          h('button', { type: 'button', className: 'od-closebtn', onClick: closeAbout, 'aria-label': '关闭' }, '×'),
+        ),
+        h('div', { className: 'od-about-body od-modal-modebody' },
+          h('div', { className: 'od-about-hero' },
+            h(AboutMark),
+            h('div', { className: 'od-about-name' }, 'OmicsDS'),
+            h('div', { className: 'od-about-tagline' }, '本地组学数据管理库'),
+          ),
+          h('div', { className: 'od-about-links' },
+            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, aboutVersion),
+            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, '隐私说明'),
+            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, '问题反馈'),
+          ),
+        ),
+        h('div', { className: 'od-modal-actions' },
+          h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
+        ),
+      )) : null;
+
       if (!state.catalog && state.loading) {
-        return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')));
+        return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), aboutModal);
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
@@ -3901,6 +4031,7 @@ window.__ModuleLoader__.load({
         dialogs,
         actionModal,
         writeModal,
+        aboutModal,
         toast ? h('div', { className: 'od-toast', role: 'status', 'aria-live': 'polite' }, toast) : null,
       );
     }
@@ -3923,6 +4054,10 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-head { position: relative; z-index: 10; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
+.od-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.od-aboutbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; box-sizing: border-box; flex: none; border: 0; border-radius: 7px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; line-height: 1; cursor: pointer; }
+.od-aboutbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+.od-aboutbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
 .od-sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--od-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .od-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .od-actions > .od-btn { height: 32px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
@@ -3998,7 +4133,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-    .od-btn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -4240,6 +4375,18 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     @keyframes od-fade-in { from { opacity: 0; } to { opacity: 1; } }
     @keyframes od-dialog-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .od-modal-wide { width: min(600px, 100%); }
+.od-modal-about { width: min(420px, 100%); padding: 18px 22px 16px; gap: 10px; }
+.od-modal-about .od-modal-head { align-items: center; }
+.od-about-body { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 6px 0 4px; text-align: center; }
+.od-about-hero { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.od-about-mark { display: block; width: 48px; height: 48px; flex: none; margin-bottom: 2px; }
+.od-about-name { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
+.od-about-tagline { font-size: 12.5px; line-height: 1.45; color: var(--od-label-secondary); }
+.od-about-links { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: min(240px, 100%); }
+.od-about-linkbtn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 12px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums; }
+.od-about-linkbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
+.od-about-linkbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+.od-modal-about .od-modal-actions { margin-top: 2px; }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
 .od-closebtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--od-label-secondary); font: inherit; font-size: 21px; line-height: 1; padding: 0; cursor: pointer; }
@@ -4316,6 +4463,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 }
 @media (max-width: 560px) {
   .od-title { font-size: 18px; }
+  .od-modal-about { padding: 16px 18px 14px; }
+  .od-about-links { gap: 7px; }
   .od-head { flex-wrap: wrap; gap: 10px; }
   .od-detail-title { font-size: 18px; }
   .od-detail-status { align-items: flex-start; }
@@ -4385,7 +4534,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
       Object.defineProperty(plugin, '__test', {
         value: {
           triggersLargeConfirm, componentExpectedBytes, componentExpectedFiles, isDownloadableComponent,
-          downloadJobActions,
+          downloadJobActions, aboutVersionLabel,
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,
