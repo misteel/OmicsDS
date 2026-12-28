@@ -1153,7 +1153,7 @@ window.__ModuleLoader__.load({
                             : null,
                         ),
                       ) : (!late && canDownload ? h('div', { className: 'od-block od-download-block' },
-                        h('div', { className: 'od-label' }, '重下来源'),
+                        h('div', { className: 'od-label' }, '下载源'),
                         bulkReady ? h('div', { className: 'od-download-info' },
                           h('div', null, `运行时批量获取${expectedFiles > 0 ? ` · 预计 ${expectedFiles} 个文件` : ''}`),
                           expectedSizeText ? h('div', { className: 'od-muted' }, `预计下载大小约 ${expectedSizeText}`) : null,
