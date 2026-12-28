@@ -11,6 +11,91 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const API = '/omicsds/api';
     const ABOUT_HEALTH_TIMEOUT_MS = 5000;
+    const ABOUT_DEFAULT_REPO_URL = 'https://github.com/misteel/omics-data-manager';
+    const ABOUT_DEFAULT_ISSUES_URL = `${ABOUT_DEFAULT_REPO_URL}/issues`;
+
+    function aboutGithubUrls(info) {
+      let repository = ABOUT_DEFAULT_REPO_URL;
+      let issues = ABOUT_DEFAULT_ISSUES_URL;
+      if (info?.status === 'ready') {
+        const repo = typeof info.data?.repository_url === 'string' ? info.data.repository_url.trim() : '';
+        if (/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/.test(repo)) {
+          repository = repo;
+          issues = `${repo}/issues`;
+        }
+        const reported = typeof info.data?.issues_url === 'string' ? info.data.issues_url.trim() : '';
+        if (/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues$/.test(reported)) issues = reported;
+      }
+      return { repository, issues };
+    }
+
+    function feedbackKindLabel(kind) {
+      if (kind === 'idea') return '功能建议';
+      if (kind === 'other') return '其他';
+      return '问题反馈';
+    }
+
+    function feedbackIssueTitle(form) {
+      return `[反馈] ${String(form?.title || '').trim() || 'OmicsDS 反馈'}`;
+    }
+
+    function feedbackBody(form) {
+      const lines = [
+        `**类型**：${feedbackKindLabel(form?.kind)}`,
+        '',
+        '**详细说明**',
+        String(form?.details || '').trim(),
+      ];
+      const contact = String(form?.contact || '').trim();
+      if (contact) lines.push('', `**联系方式**：${contact}`);
+      lines.push('', '---', '由 OmicsDS 关于页预填；未附带本地路径、数据集内容或文件。');
+      return lines.join('\n');
+    }
+
+    function feedbackIssueUrl(issuesUrl, form) {
+      let base = String(issuesUrl || '').trim().replace(/\/+$/, '');
+      if (!/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues$/.test(base)) base = ABOUT_DEFAULT_ISSUES_URL;
+      return `${base}/new?title=${encodeURIComponent(feedbackIssueTitle(form))}&body=${encodeURIComponent(feedbackBody(form))}`;
+    }
+
+    function feedbackClipboardText(issuesUrl, form) {
+      return `${feedbackIssueTitle(form)}\n\n${feedbackBody(form)}\n\n提交地址：${feedbackIssueUrl(issuesUrl, form)}`;
+    }
+
+    function openExternalLink(url) {
+      if (typeof document === 'undefined' || !document.body) return;
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    }
+
+    async function copyTextToClipboard(text) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch { /* fall through to textarea copy */ }
+      }
+      if (typeof document === 'undefined' || !document.body) return false;
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      area.style.pointerEvents = 'none';
+      document.body.appendChild(area);
+      area.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      area.remove();
+      return copied;
+    }
+
     // Survive DSH slot unmounts when the user switches panels inside the app.
     let catalogMemory = null;
     let catalogRequest = null;
@@ -1051,8 +1136,8 @@ window.__ModuleLoader__.load({
       }, h('path', { d: 'M9.5 3.5 5 8l4.5 4.5' }), h('path', { d: 'M5.5 8h8' }));
     }
 
-    function BackButton({ onClick, disabled = false, children }) {
-      return h('button', { type: 'button', className: 'od-linkbtn od-back', onClick, disabled },
+    function BackButton({ onClick, disabled = false, children, buttonRef = null }) {
+      return h('button', { type: 'button', ref: buttonRef, className: 'od-linkbtn od-back', onClick, disabled },
         h(BackIcon), h('span', null, children));
     }
 
@@ -2383,17 +2468,55 @@ window.__ModuleLoader__.load({
       const [actionDialog, setActionDialog] = React.useState(null);
       const [actionBusy, setActionBusy] = React.useState(false);
       const [aboutOpen, setAboutOpen] = React.useState(false);
+      const [aboutView, setAboutView] = React.useState('home');
       const [aboutInfo, setAboutInfo] = React.useState({ status: 'idle', data: null });
+      const [feedbackKind, setFeedbackKind] = React.useState('bug');
+      const [feedbackTitle, setFeedbackTitle] = React.useState('');
+      const [feedbackDetails, setFeedbackDetails] = React.useState('');
+      const [feedbackContact, setFeedbackContact] = React.useState('');
+      const [feedbackConsent, setFeedbackConsent] = React.useState(false);
+      const [feedbackError, setFeedbackError] = React.useState('');
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
       const aboutButtonRef = React.useRef(null);
+      const aboutBackRef = React.useRef(null);
+      const aboutReturnFocusRef = React.useRef('privacy');
       const closeAbout = React.useCallback(() => {
         setAboutOpen(false);
+        setAboutView('home');
+        setFeedbackKind('bug');
+        setFeedbackTitle('');
+        setFeedbackDetails('');
+        setFeedbackContact('');
+        setFeedbackConsent(false);
+        setFeedbackError('');
         requestAnimationFrame(() => {
           const trigger = aboutButtonRef.current;
           if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
             try { trigger.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        });
+      }, []);
+      const openAbout = React.useCallback(() => {
+        setDownloadPanelOpen(false);
+        setAboutView('home');
+        setAboutInfo({ status: 'idle', data: null });
+        setAboutOpen(true);
+      }, []);
+      const openAboutView = React.useCallback((view) => {
+        aboutReturnFocusRef.current = view;
+        setFeedbackError('');
+        setAboutView(view);
+      }, []);
+      const backToAbout = React.useCallback(() => {
+        const returnTo = aboutReturnFocusRef.current;
+        setFeedbackError('');
+        setAboutView('home');
+        requestAnimationFrame(() => {
+          const target = aboutDialogRef.current?.querySelector(`[data-about-action="${returnTo}"]`);
+          if (target && typeof target.focus === 'function') {
+            try { target.focus({ preventScroll: true }); } catch { /* best effort */ }
           }
         });
       }, []);
@@ -2462,6 +2585,17 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
       }, [aboutOpen, closeAbout]);
+
+      React.useEffect(() => {
+        if (!aboutOpen || aboutView === 'home') return undefined;
+        const raf = requestAnimationFrame(() => {
+          const target = aboutBackRef.current;
+          if (target && typeof target.focus === 'function') {
+            try { target.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        });
+        return () => cancelAnimationFrame(raf);
+      }, [aboutOpen, aboutView]);
 
       React.useEffect(() => {
         // Open once per mount when the first loaded catalog already has pending
@@ -3455,7 +3589,7 @@ window.__ModuleLoader__.load({
             h('h1', { className: 'od-title' }, 'OmicsDS'),
             h('button', {
               type: 'button', ref: aboutButtonRef, className: 'od-aboutbtn',
-              onClick: () => { setDownloadPanelOpen(false); setAboutOpen(true); },
+              onClick: openAbout,
               'aria-label': '关于 OmicsDS', title: '关于 OmicsDS', 'aria-haspopup': 'dialog',
             }, h(InfoIcon)),
           ),
@@ -3504,6 +3638,125 @@ window.__ModuleLoader__.load({
       );
 
       const aboutVersion = aboutVersionLabel(aboutInfo);
+      const aboutUrls = aboutGithubUrls(aboutInfo);
+      const aboutViewTitle = aboutView === 'privacy' ? '隐私声明' : aboutView === 'feedback' ? '问题反馈' : '关于 OmicsDS';
+      const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails, contact: feedbackContact };
+      const submitFeedback = (e) => {
+        e.preventDefault();
+        if (!feedbackTitle.trim() || !feedbackDetails.trim()) {
+          setFeedbackError('请填写标题和详细说明。');
+          return;
+        }
+        if (!feedbackConsent) {
+          setFeedbackError('请先确认反馈中不包含本地路径、数据内容或其他敏感信息。');
+          return;
+        }
+        setFeedbackError('');
+        openExternalLink(feedbackIssueUrl(aboutUrls.issues, feedbackDraft));
+        setToast('已打开 GitHub 提交页，请确认后提交');
+      };
+      const copyFeedback = async () => {
+        const copied = await copyTextToClipboard(feedbackClipboardText(aboutUrls.issues, feedbackDraft));
+        setToast(copied ? '反馈内容已复制' : '复制失败，请手动选择文本复制');
+      };
+      const aboutHome = h(React.Fragment, null,
+        h('div', { className: 'od-about-hero' },
+          h(AboutMark),
+          h('div', { className: 'od-about-name' }, 'OmicsDS'),
+          h('div', { className: 'od-about-tagline' }, '本地组学数据管理库'),
+        ),
+        h('div', { className: 'od-about-links' },
+          h('button', {
+            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'version',
+            onClick: () => setToast('内容稍后补充'),
+          }, aboutVersion),
+          h('button', {
+            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'privacy',
+            onClick: () => openAboutView('privacy'),
+          }, '隐私声明'),
+          h('button', {
+            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'feedback',
+            onClick: () => openAboutView('feedback'),
+          }, '问题反馈'),
+          h('div', { className: 'od-about-contactrow' },
+            h('a', {
+              className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
+              title: '在浏览器打开 GitHub 仓库',
+            }, '联系开发者'),
+            h('button', {
+              type: 'button', className: 'od-about-morebtn',
+              'aria-label': '更多联系入口（待设计）', title: '更多联系入口（待设计）',
+              onClick: () => setToast('内容稍后补充'),
+            }, '…'),
+          ),
+        ),
+      );
+      const privacyView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('div', { className: 'od-about-copy' },
+          h('p', { className: 'od-about-lead' }, 'OmicsDS 不会上传你的本地数据内容。'),
+          h('p', null, '数据整理、元数据编辑与判断由 Agent 在本机完成；数据集、目录和操作记录保存在你的设备上。'),
+          h('h3', null, '联网发生在哪些情况？'),
+          h('ul', null,
+            h('li', null, '下载数据集内容时，OmicsDS 会访问对应来源或 API；来源提供方如何处理请求，适用其自己的隐私政策，请查阅具体 API 提供方的说明。'),
+            h('li', null, '打开联系开发者入口或提交问题反馈时，将在浏览器访问 GitHub；反馈内容只有你在 GitHub 确认提交后才会公开。'),
+          ),
+          h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
+        ),
+      );
+      const feedbackView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('p', { className: 'od-about-note' }, '填写后会在浏览器打开 GitHub 新建 Issue 页面，由你在 GitHub 确认提交。提交后的内容公开可见，请勿包含敏感信息。'),
+        h('form', { className: 'od-about-form', onSubmit: submitFeedback, noValidate: true },
+          h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '反馈类型' },
+            h('button', {
+              type: 'button', className: `od-mode-tab${feedbackKind === 'bug' ? ' od-mode-tab-on' : ''}`,
+              'aria-pressed': feedbackKind === 'bug', onClick: () => setFeedbackKind('bug'),
+            }, '问题反馈'),
+            h('button', {
+              type: 'button', className: `od-mode-tab${feedbackKind === 'idea' ? ' od-mode-tab-on' : ''}`,
+              'aria-pressed': feedbackKind === 'idea', onClick: () => setFeedbackKind('idea'),
+            }, '功能建议'),
+            h('button', {
+              type: 'button', className: `od-mode-tab${feedbackKind === 'other' ? ' od-mode-tab-on' : ''}`,
+              'aria-pressed': feedbackKind === 'other', onClick: () => setFeedbackKind('other'),
+            }, '其他'),
+          ),
+          h('label', { className: 'od-field od-about-field' }, '标题',
+            h('input', {
+              className: 'od-input', type: 'text', value: feedbackTitle, maxLength: 120,
+              placeholder: '一句话说明问题或建议', required: true,
+              onChange: (e) => { setFeedbackTitle(e.target.value); if (feedbackError) setFeedbackError(''); },
+            }),
+          ),
+          h('label', { className: 'od-field od-about-field' }, '详细说明',
+            h('textarea', {
+              className: 'od-input od-textarea', rows: 5, value: feedbackDetails, maxLength: 4000,
+              placeholder: '请描述发生了什么、你期望的结果，或复现步骤', required: true,
+              onChange: (e) => { setFeedbackDetails(e.target.value); if (feedbackError) setFeedbackError(''); },
+            }),
+          ),
+          h('label', { className: 'od-field od-about-field' }, '联系方式（可选）',
+            h('input', {
+              className: 'od-input', type: 'text', value: feedbackContact, maxLength: 120,
+              placeholder: 'GitHub 用户名或邮箱',
+              onChange: (e) => setFeedbackContact(e.target.value),
+            }),
+          ),
+          h('label', { className: 'od-about-consent' },
+            h('input', {
+              type: 'checkbox', checked: feedbackConsent, required: true,
+              onChange: (e) => { setFeedbackConsent(e.target.checked); if (feedbackError) setFeedbackError(''); },
+            }),
+            h('span', null, '我确认反馈中不包含本地路径、数据内容或其他敏感信息。'),
+          ),
+          feedbackError ? h('div', { className: 'od-about-error', role: 'alert' }, feedbackError) : null,
+          h('div', { className: 'od-about-form-actions' },
+            h('button', { type: 'button', className: 'od-btn', onClick: copyFeedback }, '复制内容'),
+            h('button', { type: 'submit', className: 'od-btn od-btn-primary' }, '前往 GitHub 提交'),
+          ),
+        ),
+      );
       const aboutModal = aboutOpen ? h('div', {
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget) closeAbout(); },
@@ -3512,20 +3765,13 @@ window.__ModuleLoader__.load({
         ref: aboutDialogRef,
       },
         h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-about-title' }, '关于 OmicsDS'),
+          h('h2', { className: 'od-modal-title', id: 'od-about-title' }, aboutViewTitle),
           h('button', { type: 'button', className: 'od-closebtn', onClick: closeAbout, 'aria-label': '关闭' }, '×'),
         ),
-        h('div', { className: 'od-about-body od-modal-modebody' },
-          h('div', { className: 'od-about-hero' },
-            h(AboutMark),
-            h('div', { className: 'od-about-name' }, 'OmicsDS'),
-            h('div', { className: 'od-about-tagline' }, '本地组学数据管理库'),
-          ),
-          h('div', { className: 'od-about-links' },
-            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, aboutVersion),
-            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, '隐私说明'),
-            h('button', { type: 'button', className: 'od-about-linkbtn', onClick: () => setToast('内容稍后补充') }, '问题反馈'),
-          ),
+        h('div', {
+          className: `od-about-body od-modal-modebody${aboutView === 'home' ? '' : ' od-about-body-detail'}`,
+        },
+          aboutView === 'privacy' ? privacyView : (aboutView === 'feedback' ? feedbackView : aboutHome),
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -4133,7 +4379,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-morebtn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -4382,10 +4628,31 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-mark { display: block; width: 48px; height: 48px; flex: none; margin-bottom: 2px; }
 .od-about-name { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-about-tagline { font-size: 12.5px; line-height: 1.45; color: var(--od-label-secondary); }
-.od-about-links { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: min(240px, 100%); }
-.od-about-linkbtn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 12px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums; }
+.od-about-links { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: min(176px, 100%); }
+.od-about-linkbtn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 12px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; text-decoration: none; font-variant-numeric: tabular-nums; }
 .od-about-linkbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
 .od-about-linkbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+.od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
+.od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
+.od-about-morebtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.od-about-morebtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+.od-about-morebtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+.od-about-body-detail { align-items: stretch; text-align: left; gap: 10px; padding-top: 2px; }
+.od-about-body-detail .od-back { align-self: flex-start; margin-left: -4px; }
+.od-about-copy { display: flex; flex-direction: column; gap: 10px; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.6; }
+.od-about-copy p { margin: 0; }
+.od-about-copy .od-about-lead { color: var(--dsw-alias-label-primary); font-weight: 550; }
+.od-about-copy h3 { margin: 3px 0 0; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.od-about-copy ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
+.od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
+.od-about-form { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
+.od-about-kinds { max-width: 100%; }
+.od-about-field .od-input { width: 100%; }
+.od-about-field .od-textarea { min-height: 96px; }
+.od-about-consent { display: flex; align-items: flex-start; gap: 8px; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.5; cursor: pointer; }
+.od-about-consent input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); }
+.od-about-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
+.od-about-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .od-modal-about .od-modal-actions { margin-top: 2px; }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
@@ -4534,7 +4801,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
       Object.defineProperty(plugin, '__test', {
         value: {
           triggersLargeConfirm, componentExpectedBytes, componentExpectedFiles, isDownloadableComponent,
-          downloadJobActions, aboutVersionLabel,
+          downloadJobActions, aboutVersionLabel, aboutGithubUrls, feedbackIssueUrl, feedbackClipboardText,
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,

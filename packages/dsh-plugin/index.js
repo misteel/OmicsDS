@@ -16,15 +16,32 @@ const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const API = '/omicsds/api';
 
-function readPluginVersion() {
+function normalizePluginUrl(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().replace(/^git\+/, '').replace(/\.git$/, '');
+  return /^https?:\/\/\S+$/.test(trimmed) ? trimmed : '';
+}
+
+function readPluginMeta() {
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8'));
-    return typeof manifest.version === 'string' ? manifest.version : '';
+    const repository = manifest.repository;
+    const repositoryUrl = normalizePluginUrl(
+      typeof repository === 'string' ? repository : repository && repository.url,
+    );
+    const bugs = manifest.bugs;
+    const issuesUrl = normalizePluginUrl(typeof bugs === 'string' ? bugs : bugs && bugs.url);
+    return {
+      version: typeof manifest.version === 'string' ? manifest.version : '',
+      repositoryUrl,
+      issuesUrl,
+    };
   } catch {
-    return '';
+    return { version: '', repositoryUrl: '', issuesUrl: '' };
   }
 }
-const pluginVersion = readPluginVersion();
+const pluginMeta = readPluginMeta();
+const pluginVersion = pluginMeta.version;
 
 // Hard dependency: DSH only calls apply once the HTTP carrier is available.
 export const inject = ['webServer'];
@@ -1585,6 +1602,8 @@ export function apply(ctx, config = {}) {
       sendJson(res, 200, {
         ok: true,
         plugin_version: pluginVersion,
+        repository_url: pluginMeta.repositoryUrl,
+        issues_url: pluginMeta.issuesUrl,
         home,
         cli: { found: !!cli, path: cli || '' },
         catalog_cached: fs.existsSync(path.join(home, 'catalog.json')),

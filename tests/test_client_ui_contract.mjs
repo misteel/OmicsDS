@@ -41,11 +41,19 @@ assert.ok(source.includes('ABOUT_HEALTH_TIMEOUT_MS = 5000'), 'About health looku
 assert.ok(source.includes("api('/health', { signal: request.signal })"), 'About health lookup should cancel on close');
 assert.ok(source.includes('writeAutoOpenCheckedRef.current || aboutOpen'), 'pending-write auto-open should not stack over About');
 assert.ok(source.includes("本地组学数据管理库"), 'About tagline should describe the local data library');
-assert.ok(source.includes("'od-about-linkbtn'"), 'About page should render placeholder link buttons');
+assert.ok(source.includes("'od-about-linkbtn'"), 'About page should render compact link buttons');
 assert.match(source, /\.od-about-linkbtn \{[^}]*border: 0;/, 'Placeholder About buttons must be borderless');
-for (const label of ['隐私说明', '问题反馈']) {
-  assert.ok(source.includes(label), `About page should include the ${label} placeholder`);
-}
+assert.match(source, /\.od-about-links \{[^}]*width: min\(176px, 100%\)/, 'About buttons should be narrower than the old full-width stack');
+assert.ok(source.includes("'隐私声明'"), 'About page should use the label 隐私声明');
+assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
+assert.ok(source.includes('onSubmit: submitFeedback'), 'Feedback form should submit through its handler');
+assert.ok(source.includes('前往 GitHub 提交') && source.includes('复制内容'), 'Feedback form should offer GitHub submission and copy fallback');
+assert.ok(source.includes('OmicsDS 不会上传你的本地数据内容。'), 'Privacy view should state that local data is not uploaded');
+assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
+assert.ok(source.includes("className: 'od-about-contactrow'"), 'Developer contact should pair the link with a compact placeholder button');
+assert.ok(source.includes("'联系开发者'") && source.includes('href: aboutUrls.repository'), 'Developer contact should link to the repository');
+assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
+assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
 
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
@@ -57,7 +65,9 @@ try {
     if (name === 'react') return { createElement: (...args) => args, Fragment: 'Fragment' };
     throw new Error(`unexpected require: ${name}`);
   });
-  const { downloadJobActions, aboutVersionLabel } = plugin.__test;
+  const {
+    downloadJobActions, aboutVersionLabel, aboutGithubUrls, feedbackIssueUrl, feedbackClipboardText,
+  } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
     if (typeof node === 'string') return node;
@@ -72,6 +82,33 @@ try {
     'Version 0.5.14 - MIT',
   );
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version — - MIT');
+  assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {
+    repository: 'https://github.com/misteel/omics-data-manager',
+    issues: 'https://github.com/misteel/omics-data-manager/issues',
+  });
+  assert.deepEqual(aboutGithubUrls({
+    status: 'ready',
+    data: {
+      repository_url: 'https://github.com/example/omics-tool',
+      issues_url: 'https://github.com/example/omics-tool/issues',
+    },
+  }), {
+    repository: 'https://github.com/example/omics-tool',
+    issues: 'https://github.com/example/omics-tool/issues',
+  });
+  const feedbackForm = {
+    kind: 'idea', title: '希望支持导出', details: '希望可以导出当前筛选结果。', contact: 'octocat',
+  };
+  const issue = new URL(feedbackIssueUrl('https://github.com/misteel/omics-data-manager/issues', feedbackForm));
+  assert.equal(issue.pathname, '/misteel/omics-data-manager/issues/new');
+  assert.equal(issue.searchParams.get('title'), '[反馈] 希望支持导出');
+  const issueBody = issue.searchParams.get('body');
+  assert.ok(issueBody.includes('**类型**：功能建议'));
+  assert.ok(issueBody.includes('希望可以导出当前筛选结果。'));
+  assert.ok(issueBody.includes('**联系方式**：octocat'));
+  assert.ok(issueBody.includes('未附带本地路径、数据集内容或文件'));
+  assert.ok(feedbackIssueUrl('javascript:alert(1)', feedbackForm).startsWith('https://github.com/misteel/omics-data-manager/issues/new?'));
+  assert.ok(feedbackClipboardText('https://github.com/misteel/omics-data-manager/issues', feedbackForm).includes('提交地址：https://github.com/'));
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},
@@ -104,7 +141,7 @@ try {
   });
   assert.equal(textOf(failed[0][2]), '重试下载');
   assert.equal(propsOf(failed[0]).disabled, true, 'offline retry stays disabled');
-  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename, About page');
+  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename, About page, privacy, feedback, developer contact');
 } finally {
   delete globalThis.__OMICSDS_CLIENT_TEST__;
   delete globalThis.window;

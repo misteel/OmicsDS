@@ -124,6 +124,8 @@ try {
   assert.equal(health.status, 200);
   assert.equal(health.payload.ok, true);
   assert.equal(health.payload.plugin_version, pluginManifest.version);
+  assert.equal(health.payload.repository_url, 'https://github.com/misteel/omics-data-manager');
+  assert.equal(health.payload.issues_url, 'https://github.com/misteel/omics-data-manager/issues');
   assert.equal(typeof health.payload.cli.found, 'boolean');
   if (health.payload.cli.found) {
     assert.ok(path.isAbsolute(health.payload.cli.path), 'detected CLI must resolve to a concrete executable path');
