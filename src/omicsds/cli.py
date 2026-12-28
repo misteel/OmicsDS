@@ -705,7 +705,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="omicsds", description="组学数据本地资产管理 CLI（MVP）")
+    p = argparse.ArgumentParser(prog="omicsds", description="OmicsDS — 组学数据本地资产管理 CLI（MVP）")
     p.add_argument("--version", action="version", version=f"omicsds {__version__}")
     p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %%LOCALAPPDATA%%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)

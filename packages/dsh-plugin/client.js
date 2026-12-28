@@ -1,5 +1,5 @@
 /**
- * Web client half of the Omics Data DSH plugin.
+ * Web client half of the OmicsDS DSH plugin.
  * Single-file dynamic module (React via the host module table); no extra deps.
  * Visual language intentionally follows DSH aliases only: native surface, border,
  * typography, brand and state colors, without a separate theme or decoration layer.
@@ -3357,7 +3357,7 @@ window.__ModuleLoader__.load({
       );
       const head = h('div', { className: 'od-head' },
         h('div', { className: 'od-heading' },
-          h('h1', { className: 'od-title' }, '组学数据'),
+          h('h1', { className: 'od-title' }, 'OmicsDS'),
           h('div', { className: 'od-sub' }, hud),
         ),
         h('div', { className: 'od-actions' },
@@ -4355,7 +4355,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
         };
         const MainPanel = (props) => h(Panel, { ...props, pickDirectory });
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist', id: 'omicsds', order: 40, label: '组学数据',
+          name: 'sidebar.panellist', id: 'omicsds', order: 40, label: 'OmicsDS',
         }, PanelIcon)));
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main', key: 'omicsds',

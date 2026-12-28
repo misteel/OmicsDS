@@ -1,5 +1,5 @@
 /**
- * Host half of the Omics Data DSH plugin.
+ * Host half of the OmicsDS DSH plugin.
  * Thin bridge: serve read-only catalog data to the browser panel and proxy
  * "create library" / "register library" to the local `omicsds` CLI.
  * No data files are written directly here.
