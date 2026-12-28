@@ -54,6 +54,9 @@ assert.ok(source.includes('OmicsDS Skill 和 CLI 协助 Agent 进行本地查询
 assert.ok(source.includes('请查阅具体 API 提供方的说明'), 'Privacy view should point to API providers for their policies');
 assert.ok(source.includes('插件内的下载链接在录入时由 Agent 整理，OmicsDS 只负责解析并下载数据。'), 'Privacy view should separate downloaded-link provenance from plugin download behavior');
 assert.ok(source.includes('点击“联系开发者”只会把开发者邮箱复制到本机剪贴板，不会联网或发送邮件。'), 'Privacy view should explain the local email-copy action');
+assert.ok(source.includes('可在打开的链接中上传视频或图片以帮助我们快速定位问题'), 'Feedback form should point users to attach media in the opened link');
+assert.ok(!source.includes('联系方式（可选）') && !source.includes('feedbackContact'), 'Feedback form should not collect a reporter contact');
+assert.ok(!source.includes('由 OmicsDS 关于页预填'), 'Feedback body should not include the removed footer statement');
 assert.ok(source.includes("className: 'od-about-pair'") && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Privacy and feedback should share one row');
 assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact placeholder button');
 assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactrow')
@@ -109,7 +112,7 @@ try {
     issues: 'https://github.com/example/omics-tool/issues',
   });
   const feedbackForm = {
-    kind: 'idea', title: '希望支持导出', details: '希望可以导出当前筛选结果。', contact: 'octocat',
+    kind: 'idea', title: '希望支持导出', details: '希望可以导出当前筛选结果。',
   };
   const issue = new URL(feedbackIssueUrl('https://github.com/misteel/omics-data-manager/issues', feedbackForm));
   assert.equal(issue.pathname, '/misteel/omics-data-manager/issues/new');
@@ -117,8 +120,9 @@ try {
   const issueBody = issue.searchParams.get('body');
   assert.ok(issueBody.includes('**类型**：功能建议'));
   assert.ok(issueBody.includes('希望可以导出当前筛选结果。'));
-  assert.ok(issueBody.includes('**联系方式**：octocat'));
-  assert.ok(issueBody.includes('未附带本地路径、数据集内容或文件'));
+  assert.ok(!issueBody.includes('**联系方式**'));
+  assert.ok(!issueBody.includes('由 OmicsDS 关于页预填'));
+  assert.ok(!issueBody.includes('---'));
   assert.ok(feedbackIssueUrl('javascript:alert(1)', feedbackForm).startsWith('https://github.com/misteel/omics-data-manager/issues/new?'));
   const feedbackEmail = aboutFeedbackEmail();
   assert.match(feedbackEmail, /^[^@\s]+@[^@\s]+\.[^@\s]+$/);
@@ -129,7 +133,9 @@ try {
   const emailBody = emailUrl.searchParams.get('body');
   assert.ok(emailBody.includes('**类型**：功能建议'));
   assert.ok(emailBody.includes('希望可以导出当前筛选结果。'));
-  assert.ok(emailBody.includes('未附带本地路径、数据集内容或文件'));
+  assert.ok(!emailBody.includes('**联系方式**'));
+  assert.ok(!emailBody.includes('由 OmicsDS 关于页预填'));
+  assert.ok(!emailBody.includes('---'));
   assert.equal(feedbackEmailUrl('not-an-email', feedbackForm), '');
   assert.ok(source.includes("api('/open-mailto'") && source.includes('body: JSON.stringify({ url: emailUrl })'), 'Email action should use the Host native mailto opener');
 

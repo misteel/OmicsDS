@@ -48,16 +48,12 @@ window.__ModuleLoader__.load({
     }
 
     function feedbackBody(form) {
-      const lines = [
+      return [
         `**类型**：${feedbackKindLabel(form?.kind)}`,
         '',
         '**详细说明**',
         String(form?.details || '').trim(),
-      ];
-      const contact = String(form?.contact || '').trim();
-      if (contact) lines.push('', `**联系方式**：${contact}`);
-      lines.push('', '---', '由 OmicsDS 关于页预填；未附带本地路径、数据集内容或文件。');
-      return lines.join('\n');
+      ].join('\n');
     }
 
     function feedbackIssueUrl(issuesUrl, form) {
@@ -2493,7 +2489,6 @@ window.__ModuleLoader__.load({
       const [feedbackKind, setFeedbackKind] = React.useState('bug');
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
       const [feedbackDetails, setFeedbackDetails] = React.useState('');
-      const [feedbackContact, setFeedbackContact] = React.useState('');
       const [feedbackConsent, setFeedbackConsent] = React.useState(false);
       const [feedbackError, setFeedbackError] = React.useState('');
       const addDialogRef = React.useRef(null);
@@ -2508,7 +2503,6 @@ window.__ModuleLoader__.load({
         setFeedbackKind('bug');
         setFeedbackTitle('');
         setFeedbackDetails('');
-        setFeedbackContact('');
         setFeedbackConsent(false);
         setFeedbackError('');
         requestAnimationFrame(() => {
@@ -3661,7 +3655,7 @@ window.__ModuleLoader__.load({
       const aboutUrls = aboutGithubUrls(aboutInfo);
       const feedbackEmail = aboutFeedbackEmail();
       const aboutViewTitle = aboutView === 'privacy' ? '隐私声明' : aboutView === 'feedback' ? '问题反馈' : '关于 OmicsDS';
-      const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails, contact: feedbackContact };
+      const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
         if (!feedbackConsent) return '请先确认反馈中不包含本地路径、数据内容或其他敏感信息。';
@@ -3790,13 +3784,7 @@ window.__ModuleLoader__.load({
               onChange: (e) => { setFeedbackDetails(e.target.value); if (feedbackError) setFeedbackError(''); },
             }),
           ),
-          h('label', { className: 'od-field od-about-field' }, '联系方式（可选）',
-            h('input', {
-              className: 'od-input', type: 'text', value: feedbackContact, maxLength: 120,
-              placeholder: 'GitHub 用户名或邮箱',
-              onChange: (e) => setFeedbackContact(e.target.value),
-            }),
-          ),
+          h('div', { className: 'od-hint od-about-hint' }, '可在打开的链接中上传视频或图片以帮助我们快速定位问题'),
           h('label', { className: 'od-about-consent' },
             h('input', {
               type: 'checkbox', checked: feedbackConsent, required: true,
@@ -4707,6 +4695,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-kinds { max-width: 100%; }
 .od-about-field .od-input { width: 100%; }
 .od-about-field .od-textarea { min-height: 96px; }
+.od-about-hint { margin-top: -5px; }
 .od-about-consent { display: flex; align-items: flex-start; gap: 8px; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.5; cursor: pointer; }
 .od-about-consent input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); }
 .od-about-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
