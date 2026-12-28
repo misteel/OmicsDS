@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import fnmatch
 import hashlib
+import math
 import os
 import shutil
 import uuid
@@ -18,13 +19,23 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .migrate import LEGACY, MIGRATION_BUNDLE_ID, OWN, PUBLIC, REF
-from .util import dump_yaml, load_yaml, long_path, now_iso, read_json, remove_tree
+from .util import (
+    atomic_write_text,
+    dump_yaml,
+    is_link_like,
+    load_yaml,
+    long_path,
+    now_iso,
+    read_json,
+    remove_tree,
+)
 
 COMPONENT_FIELDS = [
     "component_id", "name", "type", "purpose", "purpose_short", "scope",
     "local_status", "bundle_id", "local_dir", "local_size_gib", "source_url", "notes",
 ]
 VALID_COMPONENT_STATUS = {"downloaded", "partial", "not_downloaded", "unknown"}
+ACTIVE_LOCAL_STATUSES = frozenset({"downloaded", "partial"})
 
 
 class TransferError(Exception):
@@ -114,8 +125,10 @@ def _copy_source(
     excluded=None,
     skipped: list[dict] | None = None,
 ) -> None:
+    if is_link_like(src):
+        raise TransferError(f"symlink or junction is not supported in migration: {src}")
     scan_rel = rel_to_source if rel_to_source is not None else manifest_rel
-    if os.path.isdir(long_path(src)) and not os.path.islink(long_path(src)):
+    if os.path.isdir(long_path(src)):
         if excluded is not None and excluded(scan_rel.as_posix()):
             if skipped is not None:
                 skipped.append({"path": scan_rel.as_posix(), "kind": "directory"})
@@ -126,8 +139,8 @@ def _copy_source(
         for e in entries:
             child_rel = manifest_rel / e.name
             child_scan_rel = scan_rel / e.name
-            if e.is_symlink():
-                raise TransferError(f"symlink is not supported in migration: {e.path}")
+            if is_link_like(e.path):
+                raise TransferError(f"symlink or junction is not supported in migration: {e.path}")
             if e.is_dir(follow_symlinks=False):
                 _copy_source(Path(e.path), dst / e.name, child_rel, records, verify,
                              rel_to_source=child_scan_rel, excluded=excluded, skipped=skipped)
@@ -143,7 +156,7 @@ def _copy_source(
                 records.append({"path": child_rel.as_posix(), "size_bytes": size, "sha256": digest})
             else:
                 raise TransferError(f"unsupported filesystem entry: {e.path}")
-    elif os.path.isfile(long_path(src)) and not os.path.islink(long_path(src)):
+    elif os.path.isfile(long_path(src)):
         if excluded is not None and excluded(scan_rel.as_posix()):
             if skipped is not None:
                 skipped.append({
@@ -169,6 +182,89 @@ def _local_state(components: list[dict]) -> str:
     if all(s == "unknown" for s in statuses):
         return "unknown"
     return "not_downloaded"
+
+
+def local_size_gib(components: Any) -> float:
+    """Sum component local_size_gib for active (downloaded or partial) components.
+
+    This is the single size_gib definition shared by download/ingest commit and
+    content deletion; both used to disagree when a dataset had partial content.
+    """
+    total = 0.0
+    for component in components or []:
+        if not isinstance(component, dict):
+            continue
+        if str(component.get("local_status") or "").strip() not in ACTIVE_LOCAL_STATUSES:
+            continue
+        raw = str(component.get("local_size_gib") or "").strip()
+        if not raw:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            total += value
+    return round(total, 4)
+
+
+def read_component_rows(dataset_dir: str | os.PathLike[str]) -> list[dict[str, str]]:
+    """Best-effort read of components.tsv for README regeneration."""
+    path = Path(dataset_dir) / "components.tsv"
+    if not path.is_file() or is_link_like(path):
+        return []
+    try:
+        with open(long_path(path), "r", encoding="utf-8-sig", newline="") as fh:
+            return [dict(row) for row in csv.DictReader(fh, delimiter="\t")]
+    except (OSError, UnicodeError, csv.Error):
+        return []
+
+
+def read_readme_assets(readme_path: Path) -> list[dict[str, str]] | None:
+    """Best-effort parse of an existing README asset table so it survives regeneration."""
+    try:
+        lines = readme_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == "## 可复用资产")
+    except StopIteration:
+        return None
+    assets: list[dict[str, str]] = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if cells[0] in {"资产", ""} or all(set(cell) <= set("-: ") for cell in cells):
+            continue
+        assets.append({"asset_id": cells[0], "description": cells[1], "status": cells[2]})
+    return assets or None
+
+
+def refresh_dataset_readme(
+    dataset_dir: str | os.PathLike[str], assets: list[dict[str, str]] | None = None
+) -> None:
+    """Regenerate a dataset README from the current dataset.yaml/components.tsv.
+
+    When ``assets`` is omitted the existing README asset table is preserved.
+    """
+    ds_dir = Path(dataset_dir)
+    yaml_path = ds_dir / "dataset.yaml"
+    try:
+        doc = load_yaml(yaml_path)
+    except Exception as exc:
+        raise TransferError(f"cannot read dataset metadata for README: {yaml_path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise TransferError(f"dataset.yaml is not a mapping: {yaml_path}")
+    components = read_component_rows(ds_dir)
+    readme_path = ds_dir / "README.md"
+    if assets is None:
+        assets = read_readme_assets(readme_path)
+    atomic_write_text(readme_path, render_dataset_readme(doc, components, assets))
 
 
 def render_dataset_readme(dataset: dict, components: list[dict], assets: list[dict] | None = None) -> str:

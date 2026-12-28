@@ -15,6 +15,17 @@ window.__ModuleLoader__.load({
     let catalogRequest = null;
     let catalogRevision = null;
     let savedView = null;
+    // Accepted optimistic writes survive panel remounts. Job IDs come from the
+    // Host response so a first-seen failed job (after remount) still rolls back.
+    const pendingWrites = new Map();
+
+    function rememberWriteAccepted(result, kind) {
+      const accepted = result && typeof result === 'object' ? result.job : null;
+      const id = String(result?.accepted_job_id || accepted?.id || '').trim();
+      if (!id) return null;
+      pendingWrites.set(id, { kind: accepted?.kind || kind, at: Date.now() });
+      return id;
+    }
 
     const ORIGIN_LABEL = { public: '公共', own: '自有 / 合作' };
     const COMPONENT_TYPE = {
@@ -216,6 +227,12 @@ window.__ModuleLoader__.load({
           error: '', progressText: amount,
         };
       }
+      if (job.status !== 'done') {
+        return {
+          tone: 'error', label: '状态未知', active: false,
+          detail: amount, error: `未知的下载任务状态：${job.status || '缺失'}`, progressText: amount,
+        };
+      }
       return {
         tone: 'ok', label: '下载完成', active: false,
         detail: warning, error: '', progressText: amount,
@@ -270,6 +287,9 @@ window.__ModuleLoader__.load({
       if (job.status === 'failed') {
         return { mode: 'idle', label: '重试下载', tone: 'error', title: `下载失败：${job.error || '未知错误'}（点击重试）` };
       }
+      if (job.status !== 'done') {
+        return { mode: 'idle', label: '状态未知', tone: 'error', disabled: true, title: `未知的下载任务状态：${job.status || '缺失'}` };
+      }
       return { mode: 'idle', label: '下载', title: expectedSizeText ? `下载（预计 ${expectedSizeText}）` : '下载' };
     }
 
@@ -283,6 +303,8 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h('span', {
           className: 'od-dlring', role: 'progressbar', 'aria-label': `下载进度 ${label}`,
+          'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(value * 10) / 10,
+          'aria-valuetext': label,
         },
           h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true, focusable: 'false' },
             h('circle', { className: 'od-dlring-track', cx: 12, cy: 12, r: radius }),
@@ -300,17 +322,18 @@ window.__ModuleLoader__.load({
     function DownloadProgressButton({ state, onClick, ariaLabel = '', className = '' }) {
       const view = state || { mode: 'idle', label: '下载', title: '下载' };
       const busy = view.mode === 'loading' || view.mode === 'progress';
+      const inactive = busy || view.disabled === true;
       const title = view.title || '下载';
       const handleClick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!busy && typeof onClick === 'function') onClick(event);
+        if (!inactive && typeof onClick === 'function') onClick(event);
       };
       return h('button', {
         type: 'button',
         className: `od-btn od-btn-sm od-dlbtn od-dlbtn-${view.mode}${view.tone ? ` od-dlbtn-${view.tone}` : ''}${className ? ` ${className}` : ''}`,
         title, 'aria-label': busy ? title : (ariaLabel || title), 'aria-busy': busy ? 'true' : undefined,
-        'aria-disabled': busy ? 'true' : undefined, onClick: handleClick,
+        'aria-disabled': inactive ? 'true' : undefined, onClick: handleClick,
       },
         view.mode === 'loading' ? h(SpinnerIcon)
           : view.mode === 'progress' ? h(DownloadRing, { percent: view.percent })
@@ -1011,6 +1034,57 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function useDialogFocus(active, dialogRef) {
+      React.useEffect(() => {
+        if (!active || typeof document === 'undefined') return undefined;
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const focusable = () => {
+          const root = dialogRef.current;
+          if (!root) return [];
+          return Array.from(root.querySelectorAll(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          )).filter((el) => !el.hasAttribute('aria-hidden')
+            && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0));
+        };
+        const timer = setTimeout(() => {
+          const root = dialogRef.current;
+          if (!root) return;
+          const preferred = root.querySelector('[data-autofocus="true"]') || focusable()[0];
+          if (preferred && typeof preferred.focus === 'function') preferred.focus({ preventScroll: true });
+        }, 0);
+        const onKeyDown = (e) => {
+          if (e.key !== 'Tab') return;
+          const items = focusable();
+          if (!items.length) {
+            e.preventDefault();
+            return;
+          }
+          const root = dialogRef.current;
+          const activeElement = document.activeElement;
+          const first = items[0];
+          const last = items[items.length - 1];
+          if (!root?.contains(activeElement)) {
+            e.preventDefault();
+            first.focus({ preventScroll: true });
+          } else if (e.shiftKey && activeElement === first) {
+            e.preventDefault();
+            last.focus({ preventScroll: true });
+          } else if (!e.shiftKey && activeElement === last) {
+            e.preventDefault();
+            first.focus({ preventScroll: true });
+          }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => {
+          clearTimeout(timer);
+          document.removeEventListener('keydown', onKeyDown, true);
+          if (previous && previous.isConnected && typeof previous.focus === 'function') {
+            try { previous.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        };
+      }, [active, dialogRef]);
+    }
+
     function DatasetDetail({
       dataset: d, onBack, duplicates, onOpenDataset, onEdit, onOpenFolder,
       downloadJobs, catalogGeneratedAt, onDownload, onDownloadAll, onRetryDownload,
@@ -1021,6 +1095,8 @@ window.__ModuleLoader__.load({
       const [pendingDownload, setPendingDownload] = React.useState(null);
       const pendingDownloadRef = React.useRef(null);
       const [deletePreviewKey, setDeletePreviewKey] = React.useState(null);
+      const batchDialogRef = React.useRef(null);
+      useDialogFocus(Boolean(batchPrompt), batchDialogRef);
       React.useEffect(() => {
         if (!batchPrompt) return undefined;
         const onKey = (e) => { if (e.key === 'Escape') setBatchPrompt(null); };
@@ -1243,7 +1319,7 @@ window.__ModuleLoader__.load({
                     h('summary', { className: 'od-comp-sum' },
                       h('span', { className: 'od-chev', 'aria-hidden': true }, '›'),
                       h('span', { className: 'od-comp-main' },
-                        h('span', { className: 'od-comp-name' }, c.name || c.component_id || '未命名内容'),
+                h('span', { className: 'od-comp-name', title: c.name || c.component_id || '未命名内容' }, c.name || c.component_id || '未命名内容'),
                         briefPurpose ? h('span', { className: 'od-comp-purpose' }, briefPurpose) : null,
                       ),
                       h('span', { className: 'od-comp-side' },
@@ -1462,6 +1538,22 @@ window.__ModuleLoader__.load({
               'aria-controls': 'od-detail-panel', tabIndex: section === key ? 0 : -1,
               className: `od-tab${section === key ? ' od-tab-on' : ''}`,
               onClick: () => setSection(key),
+              onKeyDown: (e) => {
+                const keys = tabs.map(([value]) => value);
+                const index = keys.indexOf(key);
+                if (index < 0) return;
+                let next = index;
+                if (e.key === 'ArrowRight') next = (index + 1) % keys.length;
+                else if (e.key === 'ArrowLeft') next = (index - 1 + keys.length) % keys.length;
+                else if (e.key === 'Home') next = 0;
+                else if (e.key === 'End') next = keys.length - 1;
+                else return;
+                e.preventDefault();
+                setSection(keys[next]);
+                const buttons = Array.from(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]') || []);
+                const target = buttons[next];
+                if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+              },
             }, label, count !== null && count !== undefined ? h('span', { className: 'od-tab-count' }, count) : null)),
           ),
           h('div', { key: section, className: 'od-tabpanel od-reveal', id: 'od-detail-panel', role: 'tabpanel', 'aria-labelledby': `od-tab-${section}`, tabIndex: 0 }, body),
@@ -1496,6 +1588,7 @@ window.__ModuleLoader__.load({
           onMouseDown: (e) => { if (e.target === e.currentTarget) closeBatch(); },
         }, h('form', {
           className: 'od-modal od-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-batch-title',
+          ref: batchDialogRef,
           onSubmit: (e) => { e.preventDefault(); confirmBatch(); },
         },
           h('div', { className: 'od-modal-head' },
@@ -1531,7 +1624,7 @@ window.__ModuleLoader__.load({
             })),
             h('div', { className: 'od-batch-summary' }, `已选 ${selectedItems.length} 项${selectedBytes > 0 ? ` · 预计约 ${formatAmount(selectedBytes)}` : ''}`),
             h('div', { className: 'od-modal-actions' },
-              h('button', { type: 'button', className: 'od-btn', onClick: closeBatch }, '取消'),
+              h('button', { type: 'button', className: 'od-btn', onClick: closeBatch, 'data-autofocus': 'true' }, '取消'),
               h('button', { type: 'submit', className: 'od-btn od-btn-primary', disabled: !selectedItems.length }, `确认下载（${selectedItems.length}）`),
             ),
           ),
@@ -1807,7 +1900,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'od-row-title' }, h(Highlight, { text: info.title || d.dataset_id, tokens })),
                 h('span', { className: 'od-row-sub' },
                   h('span', { className: 'od-tag od-tag-soft' }, ORIGIN_LABEL[d.origin] || d.origin || '数据集'),
-                  h('span', { className: 'od-row-paper' }, h(Highlight, { text: paper, tokens })),
+              h('span', { className: 'od-row-paper', title: paper }, h(Highlight, { text: paper, tokens })),
                 ),
               ),
               h('span', { className: 'od-cell od-cell-type', title: compact(d.assay) || typeName }, h('span', { className: 'od-type-name' }, typeName)),
@@ -1879,11 +1972,30 @@ window.__ModuleLoader__.load({
     }) {
       if (!libraries.length) return null;
       const countFor = (id) => (id === 'all' ? datasets.length : datasets.filter((d) => d.library_id === id).length);
+      const scopeKeys = ['all', ...libraries.map((item) => item.id)];
+      const handleScopeKey = (e, current) => {
+        const index = scopeKeys.indexOf(current);
+        if (index < 0) return;
+        let next = index;
+        if (e.key === 'ArrowRight') next = (index + 1) % scopeKeys.length;
+        else if (e.key === 'ArrowLeft') next = (index - 1 + scopeKeys.length) % scopeKeys.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = scopeKeys.length - 1;
+        else return;
+        e.preventDefault();
+        const nextKey = scopeKeys[next];
+        onChange(nextKey);
+        const target = Array.from(e.currentTarget.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])
+          .find((item) => item.getAttribute('data-scope') === nextKey);
+        if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+      };
       return h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
         h('button', {
           type: 'button', role: 'tab', 'aria-selected': scope === 'all',
+          'data-scope': 'all', tabIndex: scope === 'all' ? 0 : -1,
           className: `od-libtab${scope === 'all' ? ' od-libtab-on' : ''}`,
           onClick: () => onChange('all'),
+          onKeyDown: (e) => handleScopeKey(e, 'all'),
         }, h('span', { className: 'od-libtab-name' }, '所有库'), h('span', { className: 'od-tab-count' }, countFor('all'))),
         libraries.map((l) => {
           const renaming = renameId === l.id;
@@ -1916,10 +2028,12 @@ window.__ModuleLoader__.load({
                 )
               : h(React.Fragment, null,
                   h('button', {
-                    type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path,
+                    type: 'button', role: 'tab', 'aria-selected': scope === l.id, title: l.path ? `${l.name} — ${l.path}` : l.name,
+                    'data-scope': l.id, tabIndex: scope === l.id ? 0 : -1,
                     'aria-label': `${l.name}，${l.online ? '在线' : '离线'}，${countFor(l.id)} 个数据集`,
                     className: `od-libtab${scope === l.id ? ' od-libtab-on' : ''}${l.online ? '' : ' od-libtab-offline'}`,
                     onClick: () => onChange(l.id),
+                    onKeyDown: (e) => handleScopeKey(e, l.id),
                   },
                     h(StatusDot, { tone: l.online ? 'ok' : 'off' }),
                     h('span', { className: 'od-libtab-name' }, l.name),
@@ -1960,6 +2074,7 @@ window.__ModuleLoader__.load({
       const [toast, setToast] = React.useState(null);
       const [background, setBackground] = React.useState(null);
       const backgroundRef = React.useRef(null);
+      const refreshRequestRef = React.useRef(false);
       const autoFailureRef = React.useRef(false);
       const pendingScopeRef = React.useRef(null);
       const [editOpen, setEditOpen] = React.useState(() => Boolean(savedView?.editOpen && savedView?.selectedKey));
@@ -1975,9 +2090,34 @@ window.__ModuleLoader__.load({
       const downloadPanelRef = React.useRef(null);
       const [actionDialog, setActionDialog] = React.useState(null);
       const [actionBusy, setActionBusy] = React.useState(false);
+      const addDialogRef = React.useRef(null);
+      const actionDialogRef = React.useRef(null);
+      useDialogFocus(Boolean(dialog), addDialogRef);
+      useDialogFocus(Boolean(actionDialog), actionDialogRef);
       const mainRef = React.useRef(null);
       const listScrollRef = React.useRef(Number(savedView?.listScrollTop) || 0);
       const restoreListScrollRef = React.useRef(Boolean(savedView?.listScrollTop && !savedView?.selectedKey));
+
+      React.useEffect(() => {
+        if (!downloadPanelOpen || typeof document === 'undefined') return undefined;
+        const wrapper = downloadPanelRef.current;
+        const trigger = wrapper?.querySelector('.od-downloadbtn');
+        const timer = setTimeout(() => {
+          const panel = document.getElementById('od-download-panel');
+          const target = panel?.querySelector('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+          if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+        }, 0);
+        return () => {
+          clearTimeout(timer);
+          const panel = document.getElementById('od-download-panel');
+          const activeElement = document.activeElement;
+          const focusInside = Boolean(panel && activeElement && panel.contains(activeElement));
+          if (trigger && typeof trigger.focus === 'function'
+            && (!activeElement || activeElement === document.body || focusInside)) {
+            try { trigger.focus({ preventScroll: true }); } catch { /* best effort */ }
+          }
+        };
+      }, [downloadPanelOpen]);
 
       const applyDownloadJobs = React.useCallback((jobs) => {
         const next = Array.isArray(jobs) ? jobs : [];
@@ -2016,9 +2156,13 @@ window.__ModuleLoader__.load({
         backgroundRef.current = job;
         setBackground(job);
         if (job.status !== 'done' && job.status !== 'failed') return;
+        const tracked = job.id ? pendingWrites.get(job.id) : null;
+        const trackedTerminal = Boolean(tracked && tracked.kind === job.kind);
         const finishedNow = (prevId === job.id && prevStatus === 'running')
-          || (prevId !== null && prevId !== job.id);
+          || (prevId !== null && prevId !== job.id)
+          || trackedTerminal;
         if (!finishedNow) return;
+        if (trackedTerminal) pendingWrites.delete(job.id);
         if (job.status === 'failed') {
           if (job.kind === 'create' || job.kind === 'register') pendingScopeRef.current = null;
           if (['edit', 'rename', 'create', 'register', 'delete-content', 'delete-dataset'].includes(job.kind)) {
@@ -2316,6 +2460,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ library_id: targetId, name: newName }),
           });
+          rememberWriteAccepted(result, 'rename');
           const optimistic = withLibraryName(catalogMemory || state.catalog, targetId, newName);
           if (optimistic) rememberCatalog({ ...optimistic, background: result.background ?? optimistic.background });
           else if (result.background) applyBackground(result.background);
@@ -2369,6 +2514,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ path, name }),
           });
+          rememberWriteAccepted(result, dialog);
           if (result.background) applyBackground(result.background);
           setDialog(null);
         } catch (err) {
@@ -2433,6 +2579,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ library_id: selected.library_id, dataset_id: selected.dataset_id, changes }),
           });
+          rememberWriteAccepted(result, 'edit');
           const optimistic = withDatasetEdit(
             catalogMemory || state.catalog,
             selected.library_id, selected.dataset_id, changes, new Date().toISOString(),
@@ -2680,6 +2827,7 @@ window.__ModuleLoader__.load({
               ? { library_id: action.library_id, dataset_id: action.dataset_id }
               : { library_id: action.library_id, dataset_id: action.dataset_id, component_id: action.component_id }),
           });
+          rememberWriteAccepted(result, isDataset ? 'delete-dataset' : 'delete-content');
           const base = catalogMemory || state.catalog;
           if (base) {
             const optimistic = optimisticAfterDelete(base, action);
@@ -2709,6 +2857,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ library_id: entry.library_id, trash_id: trashId }),
           });
+          rememberWriteAccepted(result, 'restore');
           if (result.background) applyBackground(result.background);
           setActionDialog(null);
         } catch (err) {
@@ -2734,6 +2883,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ library_ids: libraryIds }),
           });
+          rememberWriteAccepted(result, 'trash-purge');
           if (result.background) applyBackground(result.background);
           setActionDialog(null);
         } catch (err) {
@@ -2753,12 +2903,15 @@ window.__ModuleLoader__.load({
       };
 
       const manualRefresh = async () => {
-        if (state.loading) return;
+        if (state.loading || refreshRequestRef.current) return;
+        refreshRequestRef.current = true;
         try {
           const result = await api('/catalog/refresh', { method: 'POST' });
           if (Object.prototype.hasOwnProperty.call(result, 'background')) applyBackground(result.background);
         } catch (err) {
           setToast(`无法刷新目录：${err?.message || String(err)}`);
+        } finally {
+          refreshRequestRef.current = false;
         }
       };
 
@@ -2895,7 +3048,7 @@ window.__ModuleLoader__.load({
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget && !busy) setDialog(null); },
       }, h('form', {
-        className: 'od-modal od-modal-library', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', onSubmit: submitLibrary,
+        className: 'od-modal od-modal-library', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-dialog-title', ref: addDialogRef, onSubmit: submitLibrary,
         },
         h('div', { className: 'od-modal-head' },
           h('h2', { className: 'od-modal-title', id: 'od-dialog-title' }, confirmingCreate ? '确认新建库' : '添加库'),
@@ -2904,13 +3057,33 @@ window.__ModuleLoader__.load({
         !confirmingCreate ? h('div', { className: 'od-mode-switch', role: 'tablist', 'aria-label': '添加库方式' },
           h('button', {
             type: 'button', role: 'tab', 'aria-selected': dialog === 'create',
+            'data-mode': 'create', tabIndex: dialog === 'create' ? 0 : -1,
             className: `od-mode-tab${dialog === 'create' ? ' od-mode-tab-on' : ''}`,
             onClick: () => switchDialogMode('create'),
+            onKeyDown: (e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              switchDialogMode('register');
+              setTimeout(() => {
+                const target = document.querySelector('.od-mode-switch [data-mode="register"]');
+                if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+              }, 0);
+            },
           }, '新建空库'),
           h('button', {
             type: 'button', role: 'tab', 'aria-selected': dialog === 'register',
+            'data-mode': 'register', tabIndex: dialog === 'register' ? 0 : -1,
             className: `od-mode-tab${dialog === 'register' ? ' od-mode-tab-on' : ''}`,
             onClick: () => switchDialogMode('register'),
+            onKeyDown: (e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              switchDialogMode('create');
+              setTimeout(() => {
+                const target = document.querySelector('.od-mode-switch [data-mode="create"]');
+                if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+              }, 0);
+            },
           }, '登记已有库'),
         ) : null,
         confirmingCreate
@@ -2934,7 +3107,7 @@ window.__ModuleLoader__.load({
                   h('input', {
                     id: 'od-lib-path', className: 'od-input od-pathinput', value: form.path, disabled: busy || picking,
                     placeholder: dialog === 'create' ? '例如 X:\\OmicsStore' : '包含 .omics-library 的库根目录',
-                    onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true,
+                    onChange: (e) => setForm((f) => ({ ...f, path: e.target.value })), autoFocus: true, 'data-autofocus': 'true',
                   }),
                   h('button', { type: 'button', className: 'od-btn od-pickbtn', onClick: chooseFolder, disabled: busy || picking }, picking ? '选择中…' : '选择文件夹…'),
                 ),
@@ -3070,7 +3243,7 @@ window.__ModuleLoader__.load({
             warnings.map((warning, idx) => h('div', { key: idx, className: 'od-notice od-notice-warn' }, warning)),
             !canDelete ? h('div', { className: 'od-notice od-notice-error' }, '当前状态无法删除该数据集，请先处理上面的提示。') : null,
             h('div', { className: 'od-modal-actions' },
-              h('button', { type: 'button', className: 'od-btn', onClick: closeAction, disabled: actionBusy, autoFocus: true }, '取消'),
+              h('button', { type: 'button', className: 'od-btn', onClick: closeAction, disabled: actionBusy, autoFocus: true, 'data-autofocus': 'true' }, '取消'),
               h('button', {
                 type: 'button', className: 'od-btn od-btn-danger-solid', onClick: confirmDelete,
                 disabled: actionBusy || !canDelete, 'aria-busy': actionBusy ? 'true' : undefined,
@@ -3109,7 +3282,7 @@ window.__ModuleLoader__.load({
             warnings.map((warning, idx) => h('div', { key: idx, className: 'od-notice od-notice-warn' }, warning)),
             !canDelete ? h('div', { className: 'od-notice od-notice-error' }, '当前状态无法删除本地内容，请先处理上面的提示。') : null,
             h('div', { className: 'od-modal-actions' },
-              h('button', { type: 'button', className: 'od-btn', onClick: closeAction, disabled: actionBusy, autoFocus: true }, '取消'),
+              h('button', { type: 'button', className: 'od-btn', onClick: closeAction, disabled: actionBusy, autoFocus: true, 'data-autofocus': 'true' }, '取消'),
               h('button', {
                 type: 'button', className: 'od-btn od-btn-danger-solid', onClick: confirmDelete,
                 disabled: actionBusy || !canDelete, 'aria-busy': actionBusy ? 'true' : undefined,
@@ -3125,6 +3298,7 @@ window.__ModuleLoader__.load({
         }, h('div', {
           className: `od-modal${a.type === 'trash' ? ' od-modal-wide' : ''}`,
           role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-action-title',
+          ref: actionDialogRef,
         },
           h('div', { className: 'od-modal-head' },
             h('h2', { className: 'od-modal-title', id: 'od-action-title' }, modalTitle),
@@ -3211,6 +3385,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .od-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.od-actions > .od-btn { height: 32px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
 .od-iconbtn { position: relative; width: 32px; height: 32px; padding: 0; box-sizing: border-box; justify-content: center; }
 .od-iconbtn-active { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
 .od-iconbtn-active:hover:not(:disabled) { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
@@ -3277,10 +3452,10 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); }
 .od-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: transparent; color: var(--dsw-alias-label-primary); }
 .od-btn-sm { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
-.od-btn-danger { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, var(--dsw-alias-border-l1)); }
-.od-btn-danger:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent); }
-.od-btn-danger-solid { background: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-bg-base); font-weight: 500; }
-.od-btn-danger-solid:hover:not(:disabled) { background: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); opacity: .9; }
+.od-btn-danger { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); border-color: transparent; }
+.od-btn-danger:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent); }
+.od-btn-danger-solid { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 26%, transparent); border-color: transparent; color: var(--dsw-alias-state-error-primary); font-weight: 600; }
+.od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
     .od-btn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
@@ -3301,7 +3476,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-libtabs > .od-libtab:first-child { padding-left: 1px; }
 .od-libtab-group .od-libtab { margin-bottom: 0; }
 .od-libtab-group-editable .od-libtab { padding-right: 32px; }
-.od-libtab-edit { position: absolute; right: 5px; top: 50%; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-50%); }
+.od-libtab-edit { position: absolute; right: 4px; top: 50%; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-50%); }
 .od-libtab-group:hover .od-libtab-edit, .od-libtab-edit:focus-visible { opacity: 1; pointer-events: auto; }
 .od-libtab-edit:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .od-libtab-editing { gap: 5px; padding-right: 4px; cursor: default; }
@@ -3351,7 +3526,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
     .od-menu-block .od-menu-pop { width: 100%; max-width: 100%; }
     .od-menu-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; box-sizing: border-box; min-height: 30px; padding: 5px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; line-height: 1.45; text-align: left; cursor: pointer; }
     .od-menu-option:hover, .od-menu-option-active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
-    .od-menu-option:focus-visible { outline: none; }
+    .od-menu-option:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
     .od-menu-option-on { font-weight: 550; }
     .od-menu-option-on svg { flex: none; color: var(--dsw-alias-brand-primary); }
     .od-menu-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3524,8 +3699,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-modal-wide { width: min(600px, 100%); }
 .od-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .od-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
-.od-closebtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 21px; line-height: 1; padding: 0 2px; cursor: pointer; }
-.od-closebtn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.od-closebtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 21px; line-height: 1; padding: 0; cursor: pointer; }
+.od-closebtn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
 .od-modal-desc { margin: -4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.55; }
 .od-mode-switch { display: flex; align-items: center; gap: 2px; padding: 2px; width: fit-content; max-width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
 .od-mode-tab { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12.5px; line-height: 1.5; padding: 4px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: background-color .14s ease, color .14s ease; }
@@ -3543,7 +3718,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-inline-add .od-btn { flex: none; height: 34px; }
 .od-species-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .od-species-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 9px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
-.od-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.od-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
 .od-chip-remove:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .od-chip-remove:disabled { opacity: .45; cursor: default; }
 .od-input.od-textarea { height: auto; min-height: 92px; padding: 8px 10px; line-height: 1.55; resize: vertical; }

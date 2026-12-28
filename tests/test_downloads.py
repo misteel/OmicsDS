@@ -1695,7 +1695,7 @@ class DownloadJobRuntimeBulkTest(_DownloadJobTestBase):
     @staticmethod
     def _bulk_desc(size: int, count: int = 1) -> dict:
         return {
-            "provider": "geo", "series": "GSE316389", "scope": "gsm_suppl",
+            "provider": "geo", "series": "GSE000001", "scope": "gsm_suppl",
             "include_suffixes": [".bw"], "expected_file_count": count, "expected_bytes": size,
         }
 
@@ -1712,9 +1712,9 @@ class DownloadJobRuntimeBulkTest(_DownloadJobTestBase):
             }],
             "file_count": 1,
             "bytes_total": size,
-            "label": "GEO · GSE316389",
-            "source": "runtime:geo:GSE316389",
-            "summary": "GEO GSE316389 样本级补充文件（测试）",
+            "label": "GEO · GSE000001",
+            "source": "runtime:geo:GSE000001",
+            "summary": "GEO GSE000001 样本级补充文件（测试）",
         }
 
     def test_runtime_source_takes_priority_uses_same_proxy_opener_and_records_source(self):
@@ -1764,10 +1764,10 @@ class DownloadJobRuntimeBulkTest(_DownloadJobTestBase):
             self.assertEqual(job["preflight"]["required_bytes"], len(runtime_payload))
             self.assertGreater(job["preflight"]["free_bytes"], 0)
             self.assertEqual(job["result"]["sources"]["raw"]["mode"], "runtime")
-            self.assertEqual(job["result"]["sources"]["raw"]["source"], "runtime:geo:GSE316389")
+            self.assertEqual(job["result"]["sources"]["raw"]["source"], "runtime:geo:GSE000001")
             bundle_id = job["result"]["bundle_ids"]["raw"]
             bundle_yaml = load_yaml(ds_dir / "bundles" / bundle_id / "bundle.yaml")
-            self.assertEqual(bundle_yaml["source"], "runtime:geo:GSE316389")
+            self.assertEqual(bundle_yaml["source"], "runtime:geo:GSE000001")
             self.assertIn("Runtime bulk manifest resolved", bundle_yaml["note"])
             self.assertEqual(
                 (ds_dir / "bundles" / bundle_id / "files" / "raw" / "GSM123" / "file.bw").read_bytes(),

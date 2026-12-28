@@ -184,7 +184,7 @@ def write_plan(plan: dict[str, Any], out_dir: str | os.PathLike[str]) -> tuple[P
     write_json(json_path, plan)
     s = plan["summary"]
     lines = [
-        "# G 盘 → 新库迁移 dry-run 计划",
+        "# 旧盘 → 新库迁移 dry-run 计划",
         "",
         f"- 生成时间：{plan['generated_at']}",
         f"- 源：`{plan['source_root']}`（只读，未修改）",
@@ -213,7 +213,7 @@ def write_plan(plan: dict[str, Any], out_dir: str | os.PathLike[str]) -> tuple[P
             lines.append(f"- {e['dataset_id']}：{e['category']}（{e['size_gib']} GiB）")
     else:
         lines.append("（无）")
-    lines += ["", "## 说明", "", "- 本计划是 dry-run：只读源路径存在性并生成计划文件；不复制、不移动、不删除 G 盘内容。", "- 实际迁移前需确认标记的复核项、补齐标准元数据，并核对源数据是否有变化。", "- 完整逐条映射见同目录 `migration_plan.json`。", ""]
+    lines += ["", "## 说明", "", "- 本计划是 dry-run：只读源路径存在性并生成计划文件；不复制、不移动、不删除旧盘内容。", "- 实际迁移前需确认标记的复核项、补齐标准元数据，并核对源数据是否有变化。", "- 完整逐条映射见同目录 `migration_plan.json`。", ""]
     md_path = out / "migration_plan.md"
     md_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return json_path, md_path

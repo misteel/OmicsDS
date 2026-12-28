@@ -49,9 +49,11 @@ from .component_files import (
 )
 from .bulk import BulkError, resolve_bulk_source, validate_bulk_descriptor
 from .transfer import _local_state, _write_manifest, render_dataset_readme, sha256_file
+from .transfer import local_size_gib, read_readme_assets
 from .util import (
     atomic_write_text,
     dump_yaml,
+    fs_path_key,
     load_yaml,
     local_data_dir,
     long_path,
@@ -78,6 +80,7 @@ _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SIZE_RE = re.compile(r"^[0-9]+$")
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@")
+_URL_IN_TEXT_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
 _UNSATISFIED_RANGE_RE = re.compile(r"^bytes\s+\*/(\d+)$", re.IGNORECASE)
@@ -95,16 +98,30 @@ class DownloadError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _fail(message: str, *, resumable: bool = False) -> DownloadError:
+def _fail(
+    message: str, *, resumable: bool = False, discard_staging: bool = False
+) -> DownloadError:
     """Create a DownloadError carrying an internal resumable hint."""
     err = DownloadError(message)
     err.resumable = resumable  # type: ignore[attr-defined]
+    err.discard_staging = discard_staging  # type: ignore[attr-defined]
     return err
 
 
 def _safe_text(text: Any, limit: int = 2000) -> str:
-    """Hide URL userinfo and control characters in error/status text."""
-    s = _URL_USERINFO_RE.sub(r"\1***@", str(text))
+    """Hide URL userinfo/query/fragment tokens and control characters in messages."""
+    s = str(text)
+
+    def _scrub(match: re.Match[str]) -> str:
+        token = match.group(0)
+        trailing = ""
+        while token and token[-1] in ").,;]>":
+            trailing = token[-1] + trailing
+            token = token[:-1]
+        return _display_url(token) + trailing
+
+    s = _URL_IN_TEXT_RE.sub(_scrub, s)
+    s = _URL_USERINFO_RE.sub(r"\1***@", s)
     s = _CONTROL_RE.sub(" ", s).strip()
     return s[:limit]
 
@@ -190,13 +207,15 @@ def _validate_download_url(value: str, where: str) -> str:
         host = parts.hostname
         port = parts.port
     except ValueError as exc:
-        raise DownloadError(f"{where}: 非法 URL: {_safe_text(value, 120)}") from exc
+        raise DownloadError(f"{where}: 非法 URL: {_display_url(value)}") from exc
     if scheme not in {"http", "https"}:
-        raise DownloadError(f"{where}: 仅支持 http/https URL: {_safe_text(value, 120)}")
+        raise DownloadError(f"{where}: 仅支持 http/https URL: {_display_url(value)}")
     if not host:
-        raise DownloadError(f"{where}: URL 缺少主机名: {_safe_text(value, 120)}")
+        raise DownloadError(f"{where}: URL 缺少主机名: {_display_url(value)}")
     if port is not None and not (1 <= port <= 65535):
         raise DownloadError(f"{where}: URL 端口超出范围")
+    if "@" in parts.netloc:
+        raise DownloadError(f"{where}: URL 不能包含用户信息（userinfo/凭据）: {_display_url(value)}")
     return value
 
 
@@ -264,7 +283,7 @@ def read_download_manifest(dataset_dir: str | os.PathLike[str]) -> list[dict[str
                     raise DownloadError(f"{where}: sha256 必须是 64 位十六进制字符串")
                 sha = raw_sha.lower()
 
-        key = (component_id, rel_path)
+        key = (component_id, fs_path_key(rel_path))
         if key in seen:
             raise DownloadError(f"{where}: 重复的 (component_id, path): {component_id!r} / {rel_path!r}")
         seen.add(key)
@@ -554,6 +573,84 @@ def _read_library_id(root: Path) -> str:
     return str(doc["id"])
 
 
+ACTIVE_DOWNLOAD_STATUSES = frozenset({"queued", "running", "paused"})
+
+
+def find_active_download_job(
+    home: str | os.PathLike[str] | None,
+    library_root: str | os.PathLike[str],
+    dataset_id: str,
+    *,
+    component_ids: Iterable[str] | None = None,
+    exclude_job_id: str | None = None,
+    statuses: Iterable[str] = ACTIVE_DOWNLOAD_STATUSES,
+) -> dict[str, Any] | None:
+    """Return the first job in ``<home>/download-jobs`` that conflicts with a target.
+
+    A job matches only when its library resolves to ``library_root`` (or, for a
+    record without a root, its library_id matches the marker), its dataset_id is
+    equal and—when ``component_ids`` is given—at least one component overlaps.
+    ``statuses`` defaults to queued/running/paused (the deletion gate).
+    """
+    jobs_dir = local_data_dir(home) / "download-jobs"
+    if not jobs_dir.is_dir():
+        return None
+    try:
+        lib_root = Path(library_root).expanduser().resolve()
+    except OSError:
+        return None
+    wanted_statuses = {str(item).strip().lower() for item in statuses}
+    wanted_components = (
+        {str(item).strip() for item in component_ids} if component_ids is not None else None
+    )
+    library_id_cache: str | None = None
+    try:
+        job_paths = sorted(jobs_dir.glob("*.json"))
+    except OSError:
+        return None
+    for path in job_paths:
+        try:
+            job = read_json(path, default=None)
+        except Exception:
+            continue
+        if not isinstance(job, dict):
+            continue
+        status = str(job.get("status") or "").strip().lower()
+        if status not in wanted_statuses:
+            continue
+        job_id = str(job.get("id") or path.stem)
+        if exclude_job_id and job_id == exclude_job_id:
+            continue
+        if str(job.get("dataset_id") or "") != dataset_id:
+            continue
+        root = job.get("library_root")
+        matched = False
+        if root:
+            try:
+                matched = Path(str(root)).expanduser().resolve() == lib_root
+            except OSError:
+                matched = False
+        else:
+            if library_id_cache is None:
+                try:
+                    library_id_cache = _read_library_id(lib_root)
+                except DownloadError:
+                    library_id_cache = ""
+            job_library_id = str(job.get("library_id") or "")
+            # A record without any library locator cannot be proven to belong
+            # to another library; match conservatively so deletion/start gates
+            # do not silently ignore a legacy or hand-written job file.
+            matched = (not job_library_id) or job_library_id == library_id_cache
+        if not matched:
+            continue
+        if wanted_components is not None:
+            job_components = {str(item).strip() for item in (job.get("component_ids") or [])}
+            if not (wanted_components & job_components):
+                continue
+        return job
+    return None
+
+
 def _normalize_component_ids(component_ids: Any) -> list[str]:
     if component_ids is None:
         raise DownloadError("至少需要指定一个 component_id")
@@ -671,31 +768,6 @@ def _check_component_downloadable(ds_dir: Path, cid: str, rec: Mapping[str, str]
             raise DownloadError(f"组件 {cid} 仍记录本地大小 {raw_size} GiB；请先删除本地内容再下载")
 
 
-def _existing_assets(readme_path: Path) -> list[dict[str, str]] | None:
-    """Best-effort parse of an existing README asset table so it survives regeneration."""
-    try:
-        lines = readme_path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return None
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "## 可复用资产")
-    except StopIteration:
-        return None
-    assets: list[dict[str, str]] = []
-    for line in lines[start + 1:]:
-        if line.startswith("## "):
-            break
-        if not line.startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 3:
-            continue
-        if cells[0] in {"资产", ""} or all(set(cell) <= set("-: ") for cell in cells):
-            continue
-        assets.append({"asset_id": cells[0], "description": cells[1], "status": cells[2]})
-    return assets or None
-
-
 def _common_parent_dir(paths: Iterable[str]) -> str:
     parent_parts = [PurePosixPath(rel).parent.parts for rel in paths]
     if not parent_parts:
@@ -707,6 +779,11 @@ def _common_parent_dir(paths: Iterable[str]) -> str:
             n += 1
         prefix = prefix[:n]
     return "/".join(prefix)
+
+
+# Backward-compatible private alias; README asset parsing now lives in transfer
+# so edit/assets/download/removal share the same implementation.
+_existing_assets = read_readme_assets
 
 
 # ---------------------------------------------------------------------------
@@ -1189,7 +1266,28 @@ def _commit_bundles(
     acquisition_sources: Mapping[str, Mapping[str, str]] | None = None,
     bundle_prefix: str = "dl-",
 ) -> dict[str, Any]:
-    """Create one bundle per component and update components/dataset/README atomically."""
+    """Create one bundle per component and merge results into the *latest* metadata.
+
+    The header/component_records/dataset_doc arguments are the job-start snapshots
+    kept for API compatibility.  All metadata is re-read at commit time and only
+    download/ingest-owned fields are merged, so concurrent edits to title,
+    summary, tags, other components or ownership rows survive a long transfer.
+    """
+    # ---- Commit-time precondition check against the latest on-disk state. ----
+    try:
+        located_ds = _locate_dataset(lib_root, dataset_id)
+    except DownloadError as exc:
+        raise _fail(
+            f"数据集 {dataset_id} 在下载/录入期间已被移除或无法定位，已中止提交且未创建 bundle：{exc}",
+            resumable=False,
+            discard_staging=True,
+        ) from exc
+    if located_ds.resolve() != ds_dir.resolve():
+        raise _fail(
+            f"数据集 {dataset_id} 的目录在下载/录入期间发生变化，已中止提交且未创建 bundle",
+            resumable=False,
+            discard_staging=True,
+        )
     bundles_dir = ds_dir / "bundles"
     bundles_dir_existed = bundles_dir.exists()
     build_root = lib_root / "staging" / "downloads" / job_id / "build"
@@ -1201,15 +1299,50 @@ def _commit_bundles(
     dataset_path = ds_dir / "dataset.yaml"
     readme_path = ds_dir / "README.md"
     ownership_path = ds_dir / COMPONENT_FILES_NAME
-    old_components_bytes = components_path.read_bytes()
-    old_dataset_bytes = dataset_path.read_bytes()
-    old_readme_bytes = readme_path.read_bytes() if readme_path.exists() else None
-    old_ownership_bytes = ownership_path.read_bytes() if ownership_path.exists() else None
+    try:
+        header, component_records = _read_components_tsv(components_path)
+        dataset_doc = _read_dataset_yaml(dataset_path, dataset_id)
+    except DownloadError as exc:
+        raise _fail(
+            f"数据集 {dataset_id} 的元数据在下载/录入期间已被移除或无法读取，已中止提交：{exc}",
+            resumable=False,
+            discard_staging=True,
+        ) from exc
+    by_id = {record["component_id"].strip(): record for record in component_records}
+    missing_targets = [cid for cid in component_ids if cid not in by_id]
+    if missing_targets:
+        raise _fail(
+            "下载/录入期间目标组件已被删除或不再存在: "
+            + ", ".join(missing_targets)
+            + "；已中止提交且未创建 bundle",
+            resumable=False,
+            discard_staging=True,
+        )
+    for cid in component_ids:
+        try:
+            _check_component_downloadable(ds_dir, cid, by_id[cid])
+        except DownloadError as exc:
+            raise _fail(
+                f"下载/录入期间组件 {cid} 的状态已变化，已中止提交以免覆盖并发修改：{exc}",
+                resumable=False,
+                discard_staging=True,
+            ) from exc
+    try:
+        old_components_bytes = components_path.read_bytes()
+        old_dataset_bytes = dataset_path.read_bytes()
+        old_readme_bytes = readme_path.read_bytes() if readme_path.exists() else None
+        old_ownership_bytes = ownership_path.read_bytes() if ownership_path.exists() else None
+    except OSError as exc:
+        raise _fail(
+            f"无法读取最新元数据快照，已中止提交：{exc}",
+            resumable=False,
+            discard_staging=True,
+        ) from exc
     try:
         existing_ownership = read_component_files(ds_dir)
     except ComponentFilesError as exc:
         raise _fail(f"无法读取 {COMPONENT_FILES_NAME}：{exc}", resumable=False) from exc
-    existing_assets = _existing_assets(readme_path)
+    existing_assets = read_readme_assets(readme_path)
 
     plan: list[dict[str, Any]] = []
     moved: list[tuple[Path, Path]] = []
@@ -1299,7 +1432,6 @@ def _commit_bundles(
                 raise _fail(f"提交 bundle 失败: {exc}", resumable=False) from exc
             moved.append((final_dir, item["build_dir"]))
 
-        by_id = {record["component_id"].strip(): record for record in component_records}
         plan_by_cid = {item["component_id"]: item for item in plan}
         for cid in component_ids:
             item = plan_by_cid[cid]
@@ -1313,18 +1445,7 @@ def _commit_bundles(
         new_dataset = dict(dataset_doc)
         statuses = [{"local_status": (record.get("local_status") or "").strip()} for record in component_records]
         new_dataset["local_state"] = _local_state(statuses)
-        total_local_gib = 0.0
-        for record in component_records:
-            if (record.get("local_status") or "").strip() != "downloaded":
-                continue
-            raw_size = (record.get("local_size_gib") or "").strip()
-            try:
-                value = float(raw_size)
-            except ValueError:
-                continue
-            if math.isfinite(value):
-                total_local_gib += value
-        new_dataset["size_gib"] = round(total_local_gib, 4)
+        new_dataset["size_gib"] = local_size_gib(component_records)
         new_dataset["updated_at"] = now_iso()
         new_readme = render_dataset_readme(new_dataset, component_records, existing_assets)
         replaced_components = set(component_ids)
@@ -1529,6 +1650,21 @@ def run_download_job(
     job_path = candidate if job_file is not None and candidate is not None else default_jobs_dir / f"{job_id}.json"
     job_root = lib_root / "staging" / "downloads" / job_id
     files_dir = job_root / "files"
+    conflict = find_active_download_job(
+        home,
+        lib_root,
+        did,
+        component_ids=cids,
+        exclude_job_id=job_id,
+    )
+    if conflict is not None:
+        other_components = {str(item).strip() for item in (conflict.get("component_ids") or [])}
+        overlapping = [cid for cid in cids if cid in other_components]
+        raise DownloadError(
+            f"组件 {', '.join(overlapping) or ', '.join(cids)} 已有进行中或已暂停的下载任务"
+            f"（{conflict.get('id') or '未知任务'}，状态 {conflict.get('status') or '未知'}）；"
+            "请先等待该任务完成，或暂停/取消后再继续"
+        )
     started_at = now_iso()
     job: dict[str, Any] = {
         "schema": JOB_SCHEMA,
@@ -1896,4 +2032,10 @@ def run_download_job(
             store.save()
         except Exception as save_exc:
             raise DownloadError(f"{job['error']}；同时无法写入失败状态到 {job_path}: {save_exc}") from exc
+        if getattr(err, "discard_staging", False):
+            try:
+                if job_root.exists():
+                    remove_tree(job_root)
+            except OSError:
+                pass
         raise _fail(job["error"], resumable=resumable) from exc

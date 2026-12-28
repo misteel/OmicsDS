@@ -11,7 +11,12 @@ import os
 import re
 from typing import Any
 
-from .util import dump_yaml, load_yaml, now_iso, resolve_path
+from .transfer import (
+    read_component_rows,
+    read_readme_assets,
+    render_dataset_readme,
+)
+from .util import atomic_write_text, dump_yaml, load_yaml, now_iso, resolve_path
 
 EDITABLE_FIELDS = ("title", "data_type", "assay", "species", "tags", "summary_short", "summary")
 
@@ -86,6 +91,8 @@ def update_dataset_metadata(
         text_value = "" if value is None else str(value).strip()
         if key == "title" and not text_value:
             raise DatasetEditError("title must not be empty")
+        if key == "data_type" and not text_value:
+            raise DatasetEditError("data_type must not be empty")
         if text_value:
             updated[key] = text_value
         else:
@@ -93,8 +100,32 @@ def update_dataset_metadata(
 
     updated_at = now_iso()
     updated["updated_at"] = updated_at
+    readme_path = path.parent / "README.md"
+    components = read_component_rows(path.parent)
+    assets = read_readme_assets(readme_path)
+    if assets is None:
+        # No existing README table: fall back to derived/ asset metadata so the
+        # regenerated README still lists reusable outputs.
+        try:
+            from .removal import _scan_derived_assets
+
+            _, scanned_assets, _ = _scan_derived_assets(root, ident)
+            assets = scanned_assets
+        except Exception:
+            assets = None
+    readme_text = render_dataset_readme(updated, components, assets)
+    old_bytes = path.read_bytes()
     try:
         dump_yaml(path, updated)
+        try:
+            atomic_write_text(readme_path, readme_text)
+        except Exception:
+            # Keep dataset.yaml and README consistent if the README write fails.
+            try:
+                path.write_bytes(old_bytes)
+            except OSError:
+                pass
+            raise
     except Exception as exc:
         raise DatasetEditError(f"cannot write dataset metadata: {exc}") from exc
     return {

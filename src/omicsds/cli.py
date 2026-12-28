@@ -40,7 +40,7 @@ from .removal import (
     restore_dataset,
 )
 from .transfer import TransferError, apply_migration, verify_library
-from .util import resolve_path
+from .util import local_data_dir, resolve_path
 
 
 def _print_json(obj: Any) -> None:
@@ -415,6 +415,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
 def _cmd_delete(args: argparse.Namespace) -> int:
     library_root = resolve_path(args.library)
+    home = local_data_dir(args.home)
     sub = args.delete_command
     warnings: list[str] = []
     if sub == "dataset":
@@ -423,7 +424,7 @@ def _cmd_delete(args: argparse.Namespace) -> int:
         else:
             if not args.yes:
                 raise RemovalError("删除数据集需要 --yes 明确确认；请先用 --dry-run 查看影响并让用户确认")
-            result = delete_dataset(library_root, args.dataset, yes=True)
+            result = delete_dataset(library_root, args.dataset, yes=True, home=home)
             _refresh_after_action(args.home, warnings)
             payload = dict(result)
             payload["warnings"] = list(result.get("warnings") or []) + warnings
@@ -435,7 +436,9 @@ def _cmd_delete(args: argparse.Namespace) -> int:
         else:
             if not args.yes:
                 raise RemovalError("删除本地内容需要 --yes 明确确认；请先用 --dry-run 查看影响并让用户确认")
-            result = delete_component_content(library_root, args.dataset, args.component, yes=True)
+            result = delete_component_content(
+                library_root, args.dataset, args.component, yes=True, home=home
+            )
             _refresh_after_action(args.home, warnings)
             payload = dict(result)
             payload["warnings"] = list(result.get("warnings") or []) + warnings
@@ -598,13 +601,14 @@ def _cmd_asset(args: argparse.Namespace) -> int:
         fmt=args.format, status=args.status, reuse_notes=args.reuse_notes,
     )
     cat = refresh_catalog(args.home)
+    warnings = list(cat.get("warnings", [])) + list(res.get("warnings") or [])
     if args.json:
-        _print_json({"added": res, "warnings": cat.get("warnings", [])})
+        _print_json({"added": res, "warnings": warnings})
     else:
         print(f"已登记可复用资产：{res['asset_id']} -> {res['library']}\\{res['relative_path']}")
         print(f"  文件 {res['files']} 个；{res['bytes']} 字节；SHA-256 校验={'是' if res['sha256_verified'] else '否'}；状态={res['status']}")
         print(f"目录已刷新：数据集 {len(cat.get('datasets', []))} 条，资产 {len(cat.get('assets', []))} 条。")
-    _warn(cat.get("warnings", []))
+    _warn(warnings)
     return 0
 
 

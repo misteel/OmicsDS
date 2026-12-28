@@ -58,14 +58,14 @@ class BulkDescriptorValidationTest(unittest.TestCase):
     def test_valid_pride_descriptor_normalizes_filters(self):
         desc = validate_bulk_descriptor({
             "provider": "PRIDE",
-            "accession": "pxd034029",
+            "accession": "pxd000001",
             "categories": ["raw", "RAW"],
             "suffixes": ["raw"],
             "expected_file_count": 2,
             "expected_bytes": 123,
         })
         self.assertEqual(desc["provider"], "pride")
-        self.assertEqual(desc["accession"], "PXD034029")
+        self.assertEqual(desc["accession"], "PXD000001")
         self.assertEqual(desc["categories"], ["RAW"])
         self.assertEqual(desc["suffixes"], [".raw"])
         self.assertEqual(desc["expected_file_count"], 2)
@@ -75,9 +75,9 @@ class BulkDescriptorValidationTest(unittest.TestCase):
         base = {"expected_file_count": 1, "expected_bytes": 1}
         bad = [
             {**base, "provider": "unknown"},
-            {"provider": "pride", "accession": "PXD034029"},
+            {"provider": "pride", "accession": "PXD000001"},
             {"provider": "pride", "accession": "bad", "suffixes": [".raw"], **base},
-            {"provider": "pride", "accession": "PXD034029", **base},
+            {"provider": "pride", "accession": "PXD000001", **base},
             {"provider": "geo", "series": "GSE1", "include_suffixes": [".bw"], **base},
             {**base, "provider": "encode", "experiments": ["ENCSR000AAA"], "extra": 1},
             {**base, "provider": "gdc"},
@@ -120,11 +120,11 @@ class BulkAdapterTest(unittest.TestCase):
 
         pages = {
             0: ([
-                record("a.raw", "RAW", 100, "ftp://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD034029/a.raw"),
-                record("b.mzidentml", "SEARCH", 50, "ftp://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD034029/b.mzidentml"),
+                record("a.raw", "RAW", 100, "ftp://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD000001/a.raw"),
+                record("b.mzidentml", "SEARCH", 50, "ftp://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD000001/b.mzidentml"),
             ], 3),
             1: ([
-                record("c.raw", "RAW", 200, "https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD034029/c.raw"),
+                record("c.raw", "RAW", 200, "https://ftp.pride.ebi.ac.uk/pride/data/archive/2022/07/PXD000001/c.raw"),
             ], 3),
         }
 
@@ -138,13 +138,13 @@ class BulkAdapterTest(unittest.TestCase):
         opener = FakeOpener(handler)
         result = resolve_bulk_source({
             "provider": "pride",
-            "accession": "PXD034029",
+            "accession": "PXD000001",
             "categories": ["RAW"],
             "suffixes": [".raw"],
             "expected_file_count": 2,
             "expected_bytes": 300,
         }, "raw_ms_files", opener=opener)
-        self.assertEqual(result["label"], "PRIDE · PXD034029")
+        self.assertEqual(result["label"], "PRIDE · PXD000001")
         self.assertEqual(result["file_count"], 2)
         self.assertEqual(result["bytes_total"], 300)
         self.assertEqual([row["path"] for row in result["rows"]], ["raw_ms_files/a.raw", "raw_ms_files/c.raw"])
@@ -155,7 +155,7 @@ class BulkAdapterTest(unittest.TestCase):
         with self.assertRaises(BulkError) as ctx:
             resolve_bulk_source({
                 "provider": "pride",
-                "accession": "PXD034029",
+                "accession": "PXD000001",
                 "categories": ["RAW"],
                 "expected_file_count": 2,
                 "expected_bytes": 301,
@@ -288,8 +288,8 @@ class BulkAdapterTest(unittest.TestCase):
 
     def test_geo_soft_parsing_and_head_sizes(self):
         soft = "\n".join([
-            "^SERIES = GSE316389",
-            "!Series_supplementary_file = https://ftp.ncbi.nlm.nih.gov/geo/series/GSE316nnn/GSE316389/suppl/series.txt",
+            "^SERIES = GSE000001",
+            "!Series_supplementary_file = https://ftp.ncbi.nlm.nih.gov/geo/series/GSE000nnn/GSE000001/suppl/series.txt",
             "^SAMPLE = GSM1000001",
             "!Sample_supplementary_file_1 = ftp://ftp.ncbi.nlm.nih.gov/geo/samples/GSM1000nnn/GSM1000001/suppl/GSM1000001_a.bw",
             "!Sample_supplementary_file_2 = ftp://ftp.ncbi.nlm.nih.gov/geo/samples/GSM1000nnn/GSM1000001/suppl/GSM1000001_b.txt",
@@ -306,12 +306,12 @@ class BulkAdapterTest(unittest.TestCase):
                 self.assertEqual(parsed.hostname, "ftp.ncbi.nlm.nih.gov")
                 name = parsed.path.rsplit("/", 1)[-1]
                 return 200, {"Content-Length": str(sizes[name])}, b""
-            self.assertEqual(parsed.path, "/geo/series/GSE316nnn/GSE316389/soft/GSE316389_family.soft.gz")
+            self.assertEqual(parsed.path, "/geo/series/GSE000nnn/GSE000001/soft/GSE000001_family.soft.gz")
             return 200, {"Content-Type": "application/gzip"}, soft_gz
 
         opener = FakeOpener(handler)
         desc = {
-            "provider": "geo", "series": "GSE316389", "scope": "gsm_suppl",
+            "provider": "geo", "series": "GSE000001", "scope": "gsm_suppl",
             "include_suffixes": [".bw"], "expected_file_count": 2, "expected_bytes": 33,
         }
         result = resolve_bulk_source(desc, "bigwig", opener=opener)
@@ -361,7 +361,7 @@ class CatalogBulkFieldsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "components.tsv"
             valid = {
-                "provider": "geo", "series": "GSE316389", "scope": "gsm_suppl",
+                "provider": "geo", "series": "GSE000001", "scope": "gsm_suppl",
                 "include_suffixes": [".bw"], "expected_file_count": 36, "expected_bytes": 1234,
             }
             path.write_text(
@@ -390,7 +390,7 @@ class CliBulkSelectionTest(unittest.TestCase):
             ds_dir = lib / "datasets" / "public" / "SYN-BULK"
             ds_dir.mkdir(parents=True)
             valid = json.dumps({
-                "provider": "geo", "series": "GSE316389", "scope": "gsm_suppl",
+                "provider": "geo", "series": "GSE000001", "scope": "gsm_suppl",
                 "include_suffixes": [".bw"], "expected_file_count": 1, "expected_bytes": 10,
             })
             (ds_dir / "components.tsv").write_text(

@@ -27,8 +27,18 @@ from .component_files import (
     read_component_files,
     write_component_files,
 )
-from .transfer import _local_state, render_dataset_readme
-from .util import atomic_write_text, dump_yaml, load_yaml, long_path, new_id, now_iso, remove_tree
+from .transfer import _local_state, local_size_gib, render_dataset_readme
+from .util import (
+    atomic_write_text,
+    dump_yaml,
+    fs_path_key,
+    is_link_like as _is_link_like,
+    load_yaml,
+    long_path,
+    new_id,
+    now_iso,
+    remove_tree,
+)
 
 TRASH_SCHEMA = "omics-trash/v1"
 ACTIVE_STATUSES = frozenset({"downloaded", "partial"})
@@ -43,24 +53,6 @@ class RemovalError(Exception):
 # ---------------------------------------------------------------------------
 # Path and metadata primitives
 # ---------------------------------------------------------------------------
-
-
-def _is_link_like(path: str | os.PathLike[str]) -> bool:
-    """True for symlinks and Windows junctions/reparse points (never follow them)."""
-    try:
-        if os.path.islink(path):
-            return True
-        isjunction = getattr(os.path, "isjunction", None)
-        if isjunction is not None and isjunction(path):
-            return True
-        if os.name == "nt":
-            st = os.lstat(long_path(path))
-            attrs = getattr(st, "st_file_attributes", 0)
-            if attrs & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
-                return True
-    except OSError:
-        return False
-    return False
 
 
 def _safe_segment(value: Any, label: str) -> str:
@@ -108,7 +100,9 @@ def _normalize_local_dir(value: Any, *, label: str) -> str:
 
 def _dir_covers(parent: str, child: str) -> bool:
     """True when parent is the same directory or an ancestor of child."""
-    return parent == "" or child == parent or child.startswith(parent + "/")
+    parent_key = fs_path_key(parent)
+    child_key = fs_path_key(child)
+    return parent_key == "" or child_key == parent_key or child_key.startswith(parent_key + "/")
 
 
 def _dirs_overlap(a: str, b: str) -> bool:
@@ -394,14 +388,12 @@ def _manifest_rows_size(rows: Iterable[dict[str, Any]], files_dir: Path) -> int:
 
 def _path_in_roots(rel_path: Any, roots: Sequence[str]) -> bool:
     """Path-boundary check: root 'foo' matches 'foo' and 'foo/x' but never 'foobar'."""
-    text = str(rel_path or "").replace("\\", "/")
-    while text.startswith("./"):
-        text = text[2:]
-    text = text.lstrip("/")
+    text = fs_path_key(rel_path)
     for root in roots:
-        if root == "":
+        root_key = fs_path_key(root)
+        if root_key == "":
             return True
-        if text == root or text.startswith(root + "/"):
+        if text == root_key or text.startswith(root_key + "/"):
             return True
     return False
 
@@ -871,8 +863,32 @@ def _rollback_trash_shell(
     return errors
 
 
+def _active_download_conflict(
+    home: str | os.PathLike[str] | None,
+    root: Path,
+    dataset_id: str,
+    component_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Return an active/paused download job for the same library/dataset(/component)."""
+    if home is None:
+        return None
+    from .downloads import ACTIVE_DOWNLOAD_STATUSES, find_active_download_job
+
+    return find_active_download_job(
+        home,
+        root,
+        dataset_id,
+        component_ids=[component_id] if component_id is not None else None,
+        statuses=ACTIVE_DOWNLOAD_STATUSES,
+    )
+
+
 def delete_dataset(
-    library_root: str | os.PathLike[str], dataset_id: Any, *, yes: bool = False
+    library_root: str | os.PathLike[str],
+    dataset_id: Any,
+    *,
+    yes: bool = False,
+    home: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Move a dataset shell to library trash and permanently delete its bundles content."""
     if not yes:
@@ -888,6 +904,13 @@ def delete_dataset(
     rows: list[dict[str, str]] = plan["rows"]
     warnings: list[str] = list(preview["warnings"])
     library_id = str(marker["id"])
+    conflict = _active_download_conflict(home, root, dataset_id)
+    if conflict is not None:
+        raise RemovalError(
+            f"数据集 {dataset_id} 存在进行中或已暂停的下载任务"
+            f"（{conflict.get('id') or '未知任务'}，状态 {conflict.get('status') or '未知'}）；"
+            "请先完成、取消或等待该任务结束后再删除；未删除任何内容"
+        )
     trash_root = _get_trash_root(root, create=True)
     trash_id = _new_trash_id(trash_root)
     entry_dir = trash_root / trash_id
@@ -1516,6 +1539,7 @@ def _content_plan(
         warnings.append("目标组件标记为已下载/部分下载，但缺少 bundle_id，无法定位本地内容，拒绝删除。")
         return plan
     bundle_id = _safe_segment(bundle_raw, "bundle_id")
+    bundle_key = fs_path_key(bundle_id)
     plan["target_bundle_id"] = bundle_id
 
     # 同 bundle 的 active 组件及其归属状态。
@@ -1523,7 +1547,7 @@ def _content_plan(
     for index, row in enumerate(rows):
         row_status = (row.get("local_status") or "").strip()
         row_bundle = (row.get("bundle_id") or "").strip()
-        if row_status in ACTIVE_STATUSES and row_bundle == bundle_id:
+        if row_status in ACTIVE_STATUSES and fs_path_key(row_bundle) == bundle_key:
             cid = (row.get("component_id") or "").strip()
             directory = _normalize_local_dir(
                 row.get("local_dir"), label=f"component {cid or index}"
@@ -1537,12 +1561,14 @@ def _content_plan(
                     "rows_b": [
                         item["path"]
                         for item in ownership_rows
-                        if item["component_id"] == cid and item["bundle_id"] == bundle_id
+                        if item["component_id"] == cid
+                        and fs_path_key(item["bundle_id"]) == bundle_key
                     ],
                     "rows_foreign": [
                         item
                         for item in ownership_rows
-                        if item["component_id"] == cid and item["bundle_id"] != bundle_id
+                        if item["component_id"] == cid
+                        and fs_path_key(item["bundle_id"]) != bundle_key
                     ],
                 }
             )
@@ -1679,14 +1705,14 @@ def _content_plan(
 
     # 解析目标拥有且实际存在的文件；显式映射优先，旧独占目录才做目录推断。
     manifest_paths_map = {
-        _norm_manifest_path(row.get("path")): row for row in (manifest_rows or [])
+        fs_path_key(_norm_manifest_path(row.get("path"))): row for row in (manifest_rows or [])
     }
     target_files_map: dict[str, int] = {}
     file_blockers: list[str] = []
     if ownership_source == "component_files":
         for rel in target_c["explicit_paths"]:
             safe_rel = _safe_bundle_rel_path(rel)
-            if safe_rel not in manifest_paths_map:
+            if fs_path_key(safe_rel) not in manifest_paths_map:
                 file_blockers.append(
                     f"{COMPONENT_FILES_NAME} 中目标组件登记的文件不在 manifest.tsv 中：{safe_rel}"
                 )
@@ -1703,7 +1729,7 @@ def _content_plan(
         other_explicit_paths: set[str] = set()
         for item in active:
             if item["index"] != target_index and item["has_explicit"]:
-                other_explicit_paths.update(item["explicit_paths"])
+                other_explicit_paths.update(fs_path_key(path) for path in item["explicit_paths"])
         target_parts = target_c["dir"].split("/") if target_c["dir"] else []
         _assert_no_links(bundle_files, target_parts)
         ds_dir_real = _ensure_real_inside(ds_dir, root, "dataset directory")
@@ -1727,7 +1753,7 @@ def _content_plan(
             prefix = target_c["dir"] + "/" if target_c["dir"] else ""
             for rel_from_dir, size in disk_files:
                 rel_bundle = prefix + rel_from_dir
-                if rel_bundle not in other_explicit_paths:
+                if fs_path_key(rel_bundle) not in other_explicit_paths:
                     target_files_map[rel_bundle] = size
     if file_blockers:
         warnings.extend(file_blockers)
@@ -1736,6 +1762,7 @@ def _content_plan(
     # 独占归属：目标组件显式行中的全部文件，或旧独占目录推断出的全部文件，
     # 都是目标组件自己的文件；不存在“共享文件物理保留”的情况。
     deleted_paths = sorted(target_files_map)
+    deleted_keys = {fs_path_key(path) for path in deleted_paths}
     files_to_delete = [
         {"bundle_id": bundle_id, "path": path, "size_bytes": target_files_map[path]}
         for path in deleted_paths
@@ -1744,7 +1771,7 @@ def _content_plan(
     remaining_manifest = [
         row
         for row in (manifest_rows or [])
-        if _norm_manifest_path(row.get("path")) not in set(deleted_paths)
+        if fs_path_key(_norm_manifest_path(row.get("path"))) not in deleted_keys
     ]
     if ownership_source == "exclusive_directory":
         warnings.append(
@@ -1780,6 +1807,7 @@ def _content_plan(
             "files_to_delete": files_to_delete,
             "kept_shared_files": kept_shared_files,
             "deleted_paths": set(deleted_paths),
+            "deleted_keys": deleted_keys,
         }
     )
     return plan
@@ -1799,6 +1827,7 @@ def delete_component_content(
     component_id: Any,
     *,
     yes: bool = False,
+    home: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Physically delete all files owned by the target component, then reset its metadata."""
     if not yes:
@@ -1807,6 +1836,15 @@ def delete_component_content(
         )
     root, marker = _library_context(library_root)
     plan = _content_plan(root, marker, dataset_id, component_id)
+    conflict = _active_download_conflict(
+        home, root, str(plan["public"]["dataset_id"]), str(plan["component_id"])
+    )
+    if conflict is not None:
+        raise RemovalError(
+            f"组件 {plan['component_id']} 存在进行中或已暂停的下载任务"
+            f"（{conflict.get('id') or '未知任务'}，状态 {conflict.get('status') or '未知'}）；"
+            "请先完成、取消或等待该任务结束后再删除；未删除任何内容"
+        )
     if not plan["can_delete"]:
         raise RemovalError("cannot delete component content: " + "；".join(plan["warnings"]))
     comp_id: str = plan["component_id"]
@@ -1840,6 +1878,7 @@ def delete_component_content(
         for rel, _path, size in checked_files
     ]
     deleted_paths = {item["path"] for item in deleted_files}
+    deleted_keys = {fs_path_key(path) for path in deleted_paths}
     kept_shared_files = [dict(item) for item in plan["kept_shared_files"]]
     removed_files = len(deleted_files)
     freed_bytes = sum(item["size_bytes"] for item in deleted_files)
@@ -1848,21 +1887,21 @@ def delete_component_content(
     new_rows = _reset_component_rows(rows, {comp_id})
     new_doc = dict(doc)
     new_doc["local_state"] = _local_state(new_rows)
-    remaining_size = 0.0
-    for row in new_rows:
-        if (row.get("local_status") or "").strip() in ACTIVE_STATUSES:
-            remaining_size += _num_value(row.get("local_size_gib"))
-    new_doc["size_gib"] = round(remaining_size, 4)
+    new_doc["size_gib"] = local_size_gib(new_rows)
     new_doc["updated_at"] = now_iso()
     _, readme_assets, _ = _scan_derived_assets(root, dataset_id)
     readme_text = render_dataset_readme(new_doc, new_rows, readme_assets)
     remaining_manifest = [
         row
         for row in manifest_rows
-        if _norm_manifest_path(row.get("path")) not in deleted_paths
+        if fs_path_key(_norm_manifest_path(row.get("path"))) not in deleted_keys
     ]
     ownership_remaining = [
         row for row in ownership_rows if row["component_id"] != comp_id
+    ]
+    bundle_key = fs_path_key(bundle_id)
+    bundle_ownership_remaining = [
+        row for row in ownership_remaining if fs_path_key(row.get("bundle_id")) == bundle_key
     ]
 
     comp_path = ds_dir / "components.tsv"
@@ -1910,7 +1949,19 @@ def delete_component_content(
                 (not plan["other_active"])
                 and (len(remaining_manifest) == 0)
                 and (not remaining_physical)
+                and (not bundle_ownership_remaining)
             )
+            if (
+                bundle_ownership_remaining
+                and (not plan["other_active"])
+                and not remaining_manifest
+                and not remaining_physical
+            ):
+                owners = "、".join(sorted({row["component_id"] for row in bundle_ownership_remaining}))
+                warnings.append(
+                    f"bundle {bundle_id} 仍有其他组件的归属行（{owners}），为避免悬挂引用"
+                    "保留 bundle 最小结构（manifest.tsv/bundle.yaml），不删除整个 bundle。"
+                )
             if remove_whole_bundle:
                 _atomic_rename(bundle_dir, stage_dir / "bundle")
                 bundle_moved = True

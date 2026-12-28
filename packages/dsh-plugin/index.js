@@ -171,6 +171,13 @@ function isWithinPath(root, candidate) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+function isSafePathSegment(value) {
+  const text = String(value || '');
+  if (!text || text === '.' || text === '..' || text.endsWith('.') || text.endsWith(' ')) return false;
+  if (/[\\/\0<>:"|?*\x00-\x1f]/.test(text)) return false;
+  return true;
+}
+
 function resolveOpenFolder(catalog, body) {
   const libraryId = String(body?.library_id || '').trim();
   const datasetId = String(body?.dataset_id || '').trim();
@@ -196,6 +203,7 @@ function resolveOpenFolder(catalog, body) {
   }
   const bundleId = component ? component.bundle_id : active[0]?.bundle_id;
   if (!bundleId) throw new Error('该数据集没有可打开的本地数据文件夹');
+  if (!isSafePathSegment(bundleId)) throw new Error('bundle ID 不合法，无法打开本地数据文件夹');
 
   let libraryRoot;
   try {
@@ -205,8 +213,18 @@ function resolveOpenFolder(catalog, body) {
   }
   const datasetRoot = path.resolve(libraryRoot, String(dataset.relative_path));
   if (!isWithinPath(libraryRoot, datasetRoot)) throw new Error('数据集登记路径不在库目录内');
-  const bundleFiles = path.resolve(datasetRoot, 'bundles', bundleId, 'files');
-  if (!isWithinPath(libraryRoot, bundleFiles)) throw new Error('数据目录不在库目录内');
+  let datasetReal;
+  try {
+    datasetReal = fs.realpathSync(datasetRoot);
+  } catch {
+    throw new Error('数据集目录当前不可用');
+  }
+  if (!isWithinPath(libraryRoot, datasetReal)) throw new Error('数据集目录不在库目录内');
+  const bundlesRoot = path.resolve(datasetReal, 'bundles');
+  const bundleFiles = path.resolve(bundlesRoot, bundleId, 'files');
+  if (!isWithinPath(bundlesRoot, bundleFiles) || !isWithinPath(libraryRoot, bundleFiles)) {
+    throw new Error('数据目录不在该数据集的 bundle 目录内');
+  }
   let filesRoot;
   try {
     filesRoot = fs.realpathSync(bundleFiles);
@@ -289,13 +307,24 @@ export function apply(ctx, config = {}) {
     return abs;
   }
 
-  function removeDirTree(dir) {
-    if (!dir) return;
-    try {
-      fs.rmSync(longFsPath(dir), { recursive: true, force: true, maxRetries: 3 });
-    } catch {
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  async function removeDirTree(dir) {
+    if (!dir) return true;
+    // Windows may keep a file handle open for a short time after the worker
+    // process exits. Retry instead of silently returning success with stale
+    // `.part` files and no job record left to clean them up.
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      try {
+        fs.rmSync(longFsPath(dir), { recursive: true, force: true, maxRetries: 3 });
+        return true;
+      } catch { /* retry below */ }
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        return true;
+      } catch { /* retry below */ }
+      if (!fs.existsSync(dir) && !fs.existsSync(longFsPath(dir))) return true;
+      if (attempt < 14) await sleepMs(Math.min(500, 100 * (attempt + 1)));
     }
+    return !fs.existsSync(dir) && !fs.existsSync(longFsPath(dir));
   }
 
   function jobStagingDir(job) {
@@ -490,14 +519,28 @@ export function apply(ctx, config = {}) {
     return readDownloadJobs().filter((job) => ['queued', 'running', 'paused'].includes(job.status));
   }
 
-  function hasActiveDownloadFor(datasetId, componentIds = null, excludeJobId = null) {
+  function hasActiveDownloadFor(libraryId, datasetId, componentIds = null, excludeJobId = null) {
     const wanted = componentIds ? new Set(componentIds.map(String)) : null;
     return activeDownloadJobs().some((job) => {
       if (excludeJobId && job.id === excludeJobId) return false;
+      if (String(job.library_id || '') !== String(libraryId || '')) return false;
       if (String(job.dataset_id || '') !== String(datasetId || '')) return false;
       if (!wanted) return true;
       return (job.component_ids || []).some((id) => wanted.has(String(id)));
     });
+  }
+
+  function downloadWorkerCommand(cli, args) {
+    if (process.platform === 'win32' && path.basename(cli).toLowerCase() === 'omicsds.exe') {
+      const python = path.join(path.dirname(cli), 'python.exe');
+      if (fs.existsSync(python)) {
+        // Avoid the Windows console-script launcher: it spawns a second
+        // process, so killing the launcher can leave the Python worker alive
+        // and holding staging file handles for a long time.
+        return { command: python, args: ['-m', 'omicsds', ...args] };
+      }
+    }
+    return { command: cli, args };
   }
 
   function spawnDownload(jobId) {
@@ -518,7 +561,8 @@ export function apply(ctx, config = {}) {
     const args = ['download', String(job.dataset_id), '--library', String(job.library_root), '--job-file', file, '--json'];
     let child;
     try {
-      child = spawn(cli, args, {
+      const worker = downloadWorkerCommand(cli, args);
+      child = spawn(worker.command, worker.args, {
         cwd: here,
         env: { ...process.env, OMICSDS_HOME: home, PYTHONUTF8: '1' },
         // The worker owns its persistent job file and does not depend on the
@@ -544,7 +588,21 @@ export function apply(ctx, config = {}) {
     child.on('exit', (code, signal) => finishDownload(jobId, code, `下载进程已退出（${signal || `代码 ${code}`}）`));
   }
 
-  function finalizeDownloadStop(jobId, mode, fallbackJob = null) {
+  function markDownloadCleanupFailed(jobId, fallbackJob = null) {
+    const stamp = nowIso();
+    const message = '已终止下载，但未完成分片清理失败；任务已保留，请稍后再次删除该记录以重试清理。';
+    const current = readDownloadJob(jobId) || fallbackJob;
+    if (current) {
+      try {
+        writeDownloadJob({
+          ...current, status: 'failed', resumable: false, error: message, finished_at: stamp, updated_at: stamp,
+        });
+      } catch { /* keep the original record if it cannot be rewritten */ }
+    }
+    return message;
+  }
+
+  async function finalizeDownloadStop(jobId, mode, fallbackJob = null) {
     removeWorkerPid(jobId);
     const job = readDownloadJob(jobId) || fallbackJob;
     if (mode === 'pause') {
@@ -559,10 +617,18 @@ export function apply(ctx, config = {}) {
       return;
     }
     if (mode === 'cancel') {
-      if (job) removeDirTree(jobStagingDir(job));
+      const stage = job ? jobStagingDir(job) : null;
+      if (stage) {
+        const cleaned = await removeDirTree(stage);
+        if (!cleaned) throw new Error(markDownloadCleanupFailed(jobId, job));
+      }
       const file = jobFileFor(jobId);
       if (file) {
-        try { fs.unlinkSync(file); } catch { /* already removed */ }
+        try {
+          fs.unlinkSync(file);
+        } catch (err) {
+          if (err?.code !== 'ENOENT') throw new Error(markDownloadCleanupFailed(jobId, job));
+        }
       }
     }
   }
@@ -570,13 +636,24 @@ export function apply(ctx, config = {}) {
   function finishDownload(jobId, code, reason) {
     if (!activeDownload || activeDownload.id !== jobId) return;
     const state = activeDownload;
-    if (state.external && state.timer) clearInterval(state.timer);
-    activeDownload = null;
+    if (state.external && state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
     if (state.stopMode === 'pause' || state.stopMode === 'cancel') {
-      finalizeDownloadStop(jobId, state.stopMode, state.job || null);
-      if (!downloadDisposed) pumpDownloads();
+      if (state.finalizing) return;
+      state.finalizing = true;
+      // Keep the download slot occupied until staging cleanup actually
+      // finishes, so stopDownload() cannot answer "cleaned" too early.
+      finalizeDownloadStop(jobId, state.stopMode, state.job || null)
+        .catch((err) => { state.stopError = err?.message || String(err); })
+        .finally(() => {
+          if (activeDownload === state) activeDownload = null;
+          if (!downloadDisposed) pumpDownloads();
+        });
       return;
     }
+    activeDownload = null;
     removeWorkerPid(jobId);
     if (downloadDisposed) return;
     const job = readDownloadJob(jobId);
@@ -597,11 +674,19 @@ export function apply(ctx, config = {}) {
       const alive = pidAlive(pid);
       if (!alive) {
         clearInterval(state.timer);
+        state.timer = null;
         if (activeDownload === state) {
-          activeDownload = null;
           if (state.stopMode === 'pause' || state.stopMode === 'cancel') {
-            finalizeDownloadStop(jobId, state.stopMode, state.job || current || job);
+            if (state.finalizing) return;
+            state.finalizing = true;
+            finalizeDownloadStop(jobId, state.stopMode, state.job || current || job)
+              .catch((err) => { state.stopError = err?.message || String(err); })
+              .finally(() => {
+                if (activeDownload === state) activeDownload = null;
+                if (!downloadDisposed) pumpDownloads();
+              });
           } else {
+            activeDownload = null;
             removeWorkerPid(jobId);
             const latest = readDownloadJob(jobId);
             if (latest && ['queued', 'running'].includes(latest.status)) {
@@ -609,13 +694,14 @@ export function apply(ctx, config = {}) {
               writeDownloadJob({ ...latest, status: 'queued', error: null, updated_at: stamp });
               downloadQueue.unshift(jobId);
             }
+            if (!downloadDisposed) pumpDownloads();
           }
-          if (!downloadDisposed) pumpDownloads();
         }
         return;
       }
       if (current && ['done', 'failed', 'paused', 'cancelled'].includes(current.status)) {
         clearInterval(state.timer);
+        state.timer = null;
         if (activeDownload === state) {
           activeDownload = null;
           removeWorkerPid(jobId);
@@ -690,20 +776,37 @@ export function apply(ctx, config = {}) {
       const state = activeDownload;
       state.stopMode = mode;
       state.job = job;
-      if (state.external) {
-        try { process.kill(state.pid, 'SIGTERM'); } catch { /* already exited */ }
+      const pid = state.external ? state.pid : state.child?.pid;
+      if (process.platform === 'win32' && pid) {
+        try {
+          await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+        } catch {
+          try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+        }
+      } else if (pid) {
+        try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
       } else if (state.child) {
         try { state.child.kill(); } catch { /* already exited */ }
       }
-      const cleared = await waitUntil(() => activeDownload?.id !== jobId, 6000);
+      const cleared = await waitUntil(() => activeDownload?.id !== jobId, 20000);
       if (!cleared) throw new Error('下载进程未及时响应，请稍后重试');
-      return readDownloadJob(jobId);
+      if (state.stopError) throw new Error(state.stopError);
+      return readDownloadJob(jobId) || null;
     }
     downloadQueue = downloadQueue.filter((item) => item !== jobId);
     const pid = readWorkerPid(jobId);
     if (pid && pidAlive(pid)) {
-      try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
-      await waitUntil(() => !pidAlive(pid), 6000);
+      if (process.platform === 'win32') {
+        try {
+          await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+        } catch {
+          try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+        }
+      } else {
+        try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+      }
+      const gone = await waitUntil(() => !pidAlive(pid), 20000);
+      if (!gone) throw new Error('下载进程未及时响应，请稍后重试');
     }
     if (mode === 'pause') {
       if (job.status === 'paused') return job;
@@ -719,7 +822,7 @@ export function apply(ctx, config = {}) {
     if (!['queued', 'running', 'paused', 'failed'].includes(job.status)) {
       throw new Error(job.status === 'done' ? '已完成的下载任务不能取消' : '当前下载任务无法取消');
     }
-    finalizeDownloadStop(jobId, 'cancel', job);
+    await finalizeDownloadStop(jobId, 'cancel', job);
     return null;
   }
 
@@ -752,12 +855,16 @@ export function apply(ctx, config = {}) {
     };
   }
 
-  function jobSnapshot() {
-    if (!currentJob) return null;
+  function snapshotJob(job) {
+    if (!job) return null;
     return {
-      ...currentJob,
-      warnings: Array.isArray(currentJob.warnings) ? [...currentJob.warnings] : [],
+      ...job,
+      warnings: Array.isArray(job.warnings) ? [...job.warnings] : [],
     };
+  }
+
+  function jobSnapshot() {
+    return snapshotJob(currentJob);
   }
 
   function emptyCatalogState() {
@@ -888,9 +995,11 @@ export function apply(ctx, config = {}) {
   }
 
   function requestWrite(kind, args, meta = {}) {
-    // Authoritative small writes jump ahead of queued derived work. They never
-    // block the HTTP response; the UI applies optimistic state immediately.
-    jobQueue.unshift({
+    // Authoritative small writes jump ahead of queued derived work, but keep
+    // FIFO order among writes themselves so rapid edits cannot overtake each
+    // other and lose the latest value. They never block the HTTP response; the
+    // UI applies optimistic state immediately.
+    const queued = {
       id: ++jobSeq,
       kind,
       reason: 'write',
@@ -899,9 +1008,30 @@ export function apply(ctx, config = {}) {
       library_id: meta.library_id || null,
       dataset_id: meta.dataset_id || null,
       name: meta.name || null,
-    });
+    };
+    const acceptedId = `job-${queued.id}`;
+    const queuedSnapshot = {
+      id: acceptedId,
+      kind,
+      reason: 'write',
+      library_id: queued.library_id,
+      dataset_id: queued.dataset_id,
+      name: queued.name,
+      status: 'queued',
+      started_at: null,
+      finished_at: null,
+      error: null,
+      warnings: [],
+      output_library_id: null,
+    };
+    let insertAt = jobQueue.findIndex((item) => !WRITE_KINDS.has(item.kind));
+    if (insertAt < 0) insertAt = jobQueue.length;
+    jobQueue.splice(insertAt, 0, queued);
     pumpJobs();
-    return jobSnapshot();
+    const accepted = currentJob?.id === acceptedId ? snapshotJob(currentJob) : queuedSnapshot;
+    // `background` remains the currently executing job for compatibility with
+    // the existing polling UI; `job` identifies the task accepted by this call.
+    return { background: jobSnapshot(), job: accepted };
   }
 
   function autoRefreshCoolingDown() {
@@ -1075,8 +1205,11 @@ export function apply(ctx, config = {}) {
       args.push('--defer-index', '--json');
       // Authoritative write happens in the background queue; the Client shows
       // the optimistic edit immediately and watches this job via polling.
-      const job = requestWrite('edit', args, { library_id: libraryId, dataset_id: datasetId });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      const accepted = requestWrite('edit', args, { library_id: libraryId, dataset_id: datasetId });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/open-folder`, async (req, res) => {
@@ -1117,11 +1250,28 @@ export function apply(ctx, config = {}) {
       }
       const datasetRoot = path.resolve(libraryRoot, String(dataset.relative_path));
       if (!isWithinPath(libraryRoot, datasetRoot)) throw new Error('数据集登记路径不在库目录内');
+      let datasetReal;
+      try {
+        datasetReal = fs.realpathSync(datasetRoot);
+      } catch {
+        throw new Error('数据集目录当前不可用');
+      }
+      if (!isWithinPath(libraryRoot, datasetReal)) throw new Error('数据集目录不在库目录内');
+      const downloadsFile = path.join(datasetReal, 'downloads.tsv');
+      if (fs.existsSync(downloadsFile)) {
+        let downloadsReal;
+        try {
+          downloadsReal = fs.realpathSync(downloadsFile);
+        } catch {
+          throw new Error('downloads.tsv 当前不可访问');
+        }
+        if (!isWithinPath(datasetReal, downloadsReal)) throw new Error('downloads.tsv 不在数据集目录内');
+      }
       const rawOffset = Number(body.offset);
       const rawLimit = Number(body.limit);
       const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0);
       const limit = Math.min(500, Math.max(1, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100));
-      const page = readComponentDownloads(datasetRoot, componentId, offset, limit);
+      const page = readComponentDownloads(datasetReal, componentId, offset, limit);
       sendJson(res, 200, { ok: true, ...page });
     });
 
@@ -1134,8 +1284,11 @@ export function apply(ctx, config = {}) {
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法创建库');
       const args = ['library', 'create', '--path', targetPath, '--name', name, '--json'];
-      const job = requestWrite('create', args, { name });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      const accepted = requestWrite('create', args, { name });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/library/rename`, async (req, res) => {
@@ -1150,8 +1303,11 @@ export function apply(ctx, config = {}) {
       const target = (catalog?.libraries || []).find((item) => item.id === libraryId);
       if (!target) throw new Error('找不到要重命名的库，请刷新后重试');
       if (!target.online) throw new Error('库离线，无法修改显示名称');
-      const job = requestWrite('rename', ['library', 'rename', '--id', libraryId, '--name', name, '--json'], { library_id: libraryId, name });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      const accepted = requestWrite('rename', ['library', 'rename', '--id', libraryId, '--name', name, '--json'], { library_id: libraryId, name });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/library/register`, async (req, res) => {
@@ -1163,8 +1319,11 @@ export function apply(ctx, config = {}) {
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法登记库');
       const args = ['library', 'register', '--path', targetPath, '--name', name, '--defer-refresh', '--json'];
-      const job = requestWrite('register', args, { name });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      const accepted = requestWrite('register', args, { name });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/library/inspect`, async (req, res) => {
@@ -1230,7 +1389,7 @@ export function apply(ctx, config = {}) {
           if (busyComponents.has(componentId)) throw new Error('该内容已有进行中、已暂停或待处理的任务');
         }
       }
-      if (hasActiveDownloadFor(datasetId, componentIds)) throw new Error('所选内容已有下载任务');
+      if (hasActiveDownloadFor(libraryId, datasetId, componentIds)) throw new Error('所选内容已有下载任务');
       ensureDownloadSpace(lib, componentIds.map((id) => components.find((item) => item.component_id === id)));
       const job = makeDownloadJob(lib, dataset, componentIds);
       writeDownloadJob(job);
@@ -1267,7 +1426,9 @@ export function apply(ctx, config = {}) {
         selectedComponents.push(component);
       }
       if (activeDownload && activeDownload.id === jobId) throw new Error('该下载任务仍在运行');
-      if (hasActiveDownloadFor(String(job.dataset_id || ''), job.component_ids || [], jobId)) throw new Error('所选内容已有其他下载任务');
+      if (hasActiveDownloadFor(String(job.library_id || ''), String(job.dataset_id || ''), job.component_ids || [], jobId)) {
+        throw new Error('所选内容已有其他下载任务');
+      }
       ensureDownloadSpace(lib, selectedComponents);
       const stamp = nowIso();
       writeDownloadJob({ ...job, status: 'queued', error: null, resumable: true, finished_at: null, updated_at: stamp });
@@ -1321,7 +1482,10 @@ export function apply(ctx, config = {}) {
         }
         removeWorkerPid(job.id);
         const stage = jobStagingDir(job);
-        if (stage) removeDirTree(stage);
+        if (stage) {
+          const cleaned = await removeDirTree(stage);
+          if (!cleaned) throw new Error('清理未完成分片失败，请稍后重试删除下载记录');
+        }
         const file = jobFileFor(job.id);
         if (file) {
           try { fs.unlinkSync(file); } catch (err) {
@@ -1377,12 +1541,15 @@ export function apply(ctx, config = {}) {
       catalogDataset(catalog, libraryId, datasetId);
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法删除数据集');
-      if (hasActiveDownloadFor(datasetId)) throw new Error('该数据集有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
+      if (hasActiveDownloadFor(libraryId, datasetId)) throw new Error('该数据集有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
       const args = ['delete', 'dataset', datasetId, '--library', lib.path, '--yes', '--json'];
-      const job = requestWrite('delete-dataset', args, {
+      const accepted = requestWrite('delete-dataset', args, {
         library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
       });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/content/delete/preview`, async (req, res) => {
@@ -1412,14 +1579,19 @@ export function apply(ctx, config = {}) {
       if (!component) throw new Error('找不到要删除的内容，请先刷新目录');
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法删除本地内容');
-      if (hasActiveDownloadFor(datasetId, [componentId])) throw new Error('该内容有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
+      if (hasActiveDownloadFor(libraryId, datasetId, [componentId])) {
+        throw new Error('该内容有进行中或已暂停的下载任务；请先完成或取消下载后再删除');
+      }
       const args = [
         'delete', 'content', datasetId, '--library', lib.path, '--component', componentId, '--yes', '--json',
       ];
-      const job = requestWrite('delete-content', args, {
+      const accepted = requestWrite('delete-content', args, {
         library_id: libraryId, dataset_id: datasetId, timeout: 60 * 60 * 1000,
       });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/trash/restore`, async (req, res) => {
@@ -1432,10 +1604,13 @@ export function apply(ctx, config = {}) {
       const cli = getCli();
       if (!cli) throw new Error('未找到 omicsds CLI，无法恢复数据集');
       const args = ['trash', 'restore', trashId, '--library', lib.path, '--json'];
-      const job = requestWrite('restore', args, {
+      const accepted = requestWrite('restore', args, {
         library_id: libraryId, timeout: 30 * 60 * 1000,
       });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
 
     route('POST', `${API}/trash/purge`, async (req, res) => {
@@ -1459,8 +1634,11 @@ export function apply(ctx, config = {}) {
       const args = ['trash', 'purge'];
       for (const root of roots) args.push('--library', root);
       args.push('--yes', '--json');
-      const job = requestWrite('trash-purge', args, { timeout: 30 * 60 * 1000 });
-      sendJson(res, 200, { ok: true, accepted: true, background: job, job });
+      const accepted = requestWrite('trash-purge', args, { timeout: 30 * 60 * 1000 });
+      sendJson(res, 200, {
+        ok: true, accepted: true, background: accepted.background, job: accepted.job,
+        accepted_job_id: accepted.job?.id || null,
+      });
     });
     return disposers;
   }

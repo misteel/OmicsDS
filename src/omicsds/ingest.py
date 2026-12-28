@@ -35,8 +35,10 @@ from .downloads import (
     _read_components_tsv,
     _read_dataset_yaml,
     _validate_download_path,
+    ACTIVE_DOWNLOAD_STATUSES,
+    find_active_download_job,
 )
-from .util import local_data_dir, long_path, read_json, remove_tree
+from .util import is_link_like, long_path, remove_tree
 
 INGEST_CHUNK_SIZE = 4 * 1024 * 1024
 
@@ -46,6 +48,8 @@ class IngestError(Exception):
 
 
 def _collect_source_items(source: Path) -> list[tuple[str, Path, int]]:
+    if is_link_like(source):
+        raise IngestError(f"来源路径是符号链接或联接点（junction），拒绝录入：{source}")
     if source.is_file():
         try:
             size = source.stat().st_size
@@ -54,23 +58,35 @@ def _collect_source_items(source: Path) -> list[tuple[str, Path, int]]:
         return [(source.name, source, int(size))]
     if not source.is_dir():
         raise IngestError(f"来源路径不是文件或文件夹：{source}")
-    base = long_path(source)
     items: list[tuple[str, Path, int]] = []
     try:
-        for root, dirs, files in os.walk(base, followlinks=False):
-            for dirname in dirs:
-                if os.path.islink(os.path.join(root, dirname)):
-                    raise IngestError(f"来源文件夹包含符号链接目录，拒绝录入：{dirname}")
-            for filename in files:
-                full = os.path.join(root, filename)
-                if os.path.islink(full):
-                    raise IngestError(f"来源文件夹包含符号链接文件，拒绝录入：{filename}")
-                rel = os.path.relpath(full, base).replace(os.sep, "/")
-                try:
-                    size = os.path.getsize(full)
-                except OSError as exc:
-                    raise IngestError(f"无法读取来源文件大小：{rel}: {exc}") from exc
-                items.append((rel, Path(full), int(size)))
+        stack: list[tuple[Path, str]] = [(source, "")]
+        while stack:
+            current, prefix = stack.pop()
+            with os.scandir(long_path(current)) as it:
+                entries = sorted(list(it), key=lambda entry: entry.name)
+            for entry in entries:
+                full = Path(entry.path)
+                rel = f"{prefix}{entry.name}"
+                if is_link_like(full):
+                    raise IngestError(
+                        f"来源文件夹包含符号链接、联接点或重解析点（junction），拒绝录入：{rel}"
+                    )
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((full, rel + "/"))
+                elif entry.is_file(follow_symlinks=False):
+                    try:
+                        size = int(entry.stat(follow_symlinks=False).st_size)
+                    except OSError:
+                        try:
+                            size = int(os.path.getsize(long_path(full)))
+                        except OSError as exc:
+                            raise IngestError(f"无法读取来源文件大小：{rel}: {exc}") from exc
+                    items.append((rel, full, size))
+                else:
+                    raise IngestError(
+                        f"来源文件夹包含不支持的条目类型（符号链接或联接点等），拒绝录入：{rel}"
+                    )
     except OSError as exc:
         raise IngestError(f"无法遍历来源文件夹：{source}: {exc}") from exc
     if not items:
@@ -85,30 +101,16 @@ def _active_job_for_component(
     dataset_id: str,
     component_id: str,
 ) -> str | None:
-    jobs_dir = local_data_dir(home) / "download-jobs"
-    if not jobs_dir.is_dir():
+    job = find_active_download_job(
+        home,
+        lib_root,
+        dataset_id,
+        component_ids=[component_id],
+        statuses=ACTIVE_DOWNLOAD_STATUSES | {"failed"},
+    )
+    if job is None:
         return None
-    for path in sorted(jobs_dir.glob("*.json")):
-        try:
-            job = read_json(path, default=None)
-        except Exception:
-            continue
-        if not isinstance(job, dict):
-            continue
-        if str(job.get("dataset_id") or "") != dataset_id:
-            continue
-        root = job.get("library_root")
-        if root:
-            try:
-                if Path(str(root)).expanduser().resolve() != lib_root:
-                    continue
-            except OSError:
-                continue
-        if str(job.get("status") or "") not in {"queued", "running", "paused", "failed"}:
-            continue
-        if component_id in [str(item) for item in (job.get("component_ids") or [])]:
-            return str(job.get("id") or path.stem)
-    return None
+    return str(job.get("id") or "未知任务")
 
 
 def ingest_downloaded_component(
@@ -155,6 +157,8 @@ def ingest_downloaded_component(
             f"组件 {cid} 存在未完成的下载任务（{active_job}）；请先完成、取消或移除该任务后再录入"
         )
     source_path = Path(source).expanduser()
+    if is_link_like(source_path):
+        raise IngestError(f"来源路径是符号链接或联接点（junction），拒绝录入：{source_path}")
     try:
         resolved_source = source_path.resolve(strict=True)
     except OSError as exc:

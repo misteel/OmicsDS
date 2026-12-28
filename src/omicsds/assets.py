@@ -9,8 +9,8 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .transfer import TransferError, _copy_source, _write_manifest
-from .util import dump_yaml, long_path, new_id, now_iso, remove_tree
+from .transfer import TransferError, _copy_source, _write_manifest, refresh_dataset_readme
+from .util import dump_yaml, is_link_like, long_path, new_id, now_iso, remove_tree
 
 
 def add_derived_asset(
@@ -48,8 +48,8 @@ def add_derived_asset(
     src = Path(source_path).expanduser().resolve(strict=False)
     if not src.exists():
         raise TransferError(f"source path not found: {src}")
-    if src.is_symlink():
-        raise TransferError(f"symlink sources are not supported: {src}")
+    if is_link_like(src):
+        raise TransferError(f"symlink or junction sources are not supported: {src}")
     if asset_id is None:
         while True:
             asset_id = new_id("ART")
@@ -111,6 +111,24 @@ def add_derived_asset(
         )
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         os.replace(long_path(tmp_dir), long_path(final_dir))
+        readme_warnings: list[str] = []
+        for dataset_id in derived:
+            ds_dir = None
+            for origin in ("public", "own"):
+                candidate = lib / "datasets" / origin / dataset_id
+                if candidate.is_dir():
+                    ds_dir = candidate
+                    break
+            if ds_dir is None:
+                continue
+            try:
+                from .removal import _scan_derived_assets
+
+                _, readme_assets, asset_warnings = _scan_derived_assets(lib, dataset_id)
+                refresh_dataset_readme(ds_dir, assets=readme_assets)
+                readme_warnings.extend(asset_warnings)
+            except Exception as exc:
+                readme_warnings.append(f"无法重建数据集 {dataset_id} 的 README：{exc}")
         return {
             "asset_id": asset_id,
             "library": str(lib),
@@ -120,6 +138,7 @@ def add_derived_asset(
             "sha256_verified": bool(verify),
             "status": status,
             "derived_from": derived,
+            "warnings": readme_warnings,
         }
     except Exception as exc:
         if tmp_dir.exists():

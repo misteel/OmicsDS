@@ -30,7 +30,7 @@ import io
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .util import atomic_write_text
+from .util import atomic_write_text, fs_path_key
 
 COMPONENT_FILES_NAME = "component_files.tsv"
 COMPONENT_FILES_FIELDS = ["component_id", "bundle_id", "path"]
@@ -87,37 +87,48 @@ def derive_component_root(paths: Iterable[Any]) -> dict[str, str]:
     normalized = [normalize_component_file_path(value) for value in paths]
     if not normalized:
         raise ComponentFilesError("无法推导组件内容根：归属文件为空")
-    unique = sorted(set(normalized))
-    if len(unique) != len(normalized):
-        raise ComponentFilesError("组件内容根包含重复文件路径")
+    # Keep the first original spelling for display, but compare paths with the
+    # filesystem equivalence key (case-insensitive on Windows).
+    by_key: dict[str, str] = {}
+    for value in normalized:
+        key = fs_path_key(value)
+        if key in by_key:
+            raise ComponentFilesError(
+                f"组件内容根包含重复文件路径（大小写等价）：{by_key[key]} 与 {value}"
+            )
+        by_key[key] = value
+    unique_keys = sorted(by_key)
     # Check ancestors through a set instead of comparing every pair. Large
     # components can own tens of thousands of files; the previous quadratic
     # scan made a routine catalog refresh take about a minute.
-    path_set = set(unique)
-    for child in unique:
+    key_set = set(unique_keys)
+    for child in unique_keys:
         parts = child.split("/")
         for cut in range(1, len(parts)):
             parent = "/".join(parts[:cut])
-            if parent in path_set:
+            if parent in key_set:
                 raise ComponentFilesError(
-                    f"同一组件的文件路径不能互相嵌套：{parent} 是 {child} 的上级路径"
+                    f"同一组件的文件路径不能互相嵌套：{by_key[parent]} 是 {by_key[child]} 的上级路径"
                 )
-    if len(unique) == 1:
-        return {"path": unique[0], "kind": "file"}
-    common = unique[0].split("/")[:-1]
-    for value in unique[1:]:
-        parts = value.split("/")[:-1]
+    if len(unique_keys) == 1:
+        return {"path": by_key[unique_keys[0]], "kind": "file"}
+    common = unique_keys[0].split("/")[:-1]
+    for key in unique_keys[1:]:
+        parts = key.split("/")[:-1]
         length = 0
         while length < len(common) and length < len(parts) and common[length] == parts[length]:
             length += 1
         common = common[:length]
-    return {"path": "/".join(common), "kind": "dir"}
+    if not common:
+        return {"path": "", "kind": "dir"}
+    display_parts = by_key[unique_keys[0]].split("/")
+    return {"path": "/".join(display_parts[: len(common)]), "kind": "dir"}
 
 
 def content_roots_overlap(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
     """True when two content roots are equal or one contains the other."""
-    first_path = str(first.get("path") or "").strip("/")
-    second_path = str(second.get("path") or "").strip("/")
+    first_path = fs_path_key(first.get("path"))
+    second_path = fs_path_key(second.get("path"))
     if first_path == second_path:
         return True
     if not first_path or not second_path:
@@ -138,29 +149,34 @@ def _validate_grouping(rows: list[dict[str, str]]) -> None:
     """Enforce one content root per component and non-overlapping roots per bundle."""
     component_bundles: dict[str, str] = {}
     groups: dict[tuple[str, str], list[str]] = {}
+    bundle_display: dict[str, str] = {}
     for row in rows:
         component_id = row["component_id"]
         bundle_id = row["bundle_id"]
         previous_bundle = component_bundles.setdefault(component_id, bundle_id)
-        if previous_bundle != bundle_id:
+        if fs_path_key(previous_bundle) != fs_path_key(bundle_id):
             raise ComponentFilesError(
                 f"{COMPONENT_FILES_NAME}：组件 {component_id} 同时归属多个 bundle"
                 f"（{previous_bundle}、{bundle_id}）；一个组件只能包含一个文件或文件夹，"
                 "不能跨 bundle 归属。"
             )
-        groups.setdefault((bundle_id, component_id), []).append(row["path"])
+        bundle_key = fs_path_key(bundle_id)
+        bundle_display.setdefault(bundle_key, bundle_id)
+        groups.setdefault((bundle_key, component_id), []).append(row["path"])
 
     roots_by_bundle: dict[str, dict[str, dict[str, str]]] = {}
-    for (bundle_id, component_id), paths in groups.items():
+    for (bundle_key, component_id), paths in groups.items():
+        bundle_id = bundle_display.get(bundle_key, bundle_key)
         try:
             root = derive_component_root(paths)
         except ComponentFilesError as exc:
             raise ComponentFilesError(
                 f"{COMPONENT_FILES_NAME} 组件 {component_id}（bundle {bundle_id}）：{exc}"
             ) from exc
-        roots_by_bundle.setdefault(bundle_id, {})[component_id] = root
+        roots_by_bundle.setdefault(bundle_key, {})[component_id] = root
 
-    for bundle_id, roots in roots_by_bundle.items():
+    for bundle_key, roots in roots_by_bundle.items():
+        bundle_id = bundle_display.get(bundle_key, bundle_key)
         items = sorted(roots.items())
         for index, (first_id, first_root) in enumerate(items):
             for second_id, second_root in items[index + 1 :]:
@@ -195,7 +211,7 @@ def read_component_files(dataset_dir: str | Path) -> list[dict[str, str]]:
         component_id = _clean_identifier(raw.get("component_id"), "component_id", line_number)
         bundle_id = _clean_identifier(raw.get("bundle_id"), "bundle_id", line_number)
         rel_path = normalize_component_file_path(raw.get("path"), row_number=line_number)
-        key = (bundle_id, rel_path)
+        key = (fs_path_key(bundle_id), fs_path_key(rel_path))
         if key in seen_files:
             raise ComponentFilesError(
                 f"{COMPONENT_FILES_NAME} 第 {line_number} 行：文件 {rel_path} 重复归属或重复行"
@@ -215,7 +231,7 @@ def write_component_files(dataset_dir: str | Path, rows: Iterable[Mapping[str, A
         component_id = _clean_identifier(row.get("component_id"), "component_id", index + 1)
         bundle_id = _clean_identifier(row.get("bundle_id"), "bundle_id", index + 1)
         rel_path = normalize_component_file_path(row.get("path"), row_number=index + 1)
-        key = (bundle_id, rel_path)
+        key = (fs_path_key(bundle_id), fs_path_key(rel_path))
         if key in seen:
             raise ComponentFilesError(
                 f"{COMPONENT_FILES_NAME} 文件重复归属或重复行：{bundle_id} / {rel_path}（每个文件只能归属一个组件）"
@@ -241,7 +257,7 @@ def files_for_component(
         if str(row.get("component_id") or "").strip() != ident:
             continue
         row_bundle = str(row.get("bundle_id") or "").strip()
-        if wanted_bundle is not None and row_bundle != wanted_bundle:
+        if wanted_bundle is not None and fs_path_key(row_bundle) != fs_path_key(wanted_bundle):
             continue
         result.append({"component_id": ident, "bundle_id": row_bundle, "path": normalize_component_file_path(row.get("path"))})
     return result
