@@ -1,8 +1,8 @@
 # OmicsDS 关于页面设计（极简版）
 
 - 日期：2026-12-28
-- 状态：第二轮实现中（按钮布局、隐私声明、问题反馈与GitHub 仓库已实现；版本更新功能按用户决定暂不实施，保留后续方案）
-- 范围：OmicsDS DSH 插件主页的「关于」入口、关于页面、版本信息来源、测试与文档；不涉及发布、版本号调整或推送。
+- 状态：已实现（2026-12-29 增补：版本按钮现打开「版本与更新」子页；新增不可跳过的首次使用门禁、同版本 CLI/Skill 自动安装与按 DSH 兼容性筛选的更新检查，纳入 1.0.0）
+- 范围：OmicsDS DSH 插件主页的「关于」入口、关于页面、首次使用门禁、版本信息来源、版本与更新子页、组件自动安装与本机兼容性检查、测试与文档；版本号统一与发布准备见 [1.0.0 发行说明](../../release-notes-1.0.0.md)。
 
 ## 1. 目标与原则
 
@@ -54,7 +54,7 @@
 
 ### 4.1 标题区
 
-- 首页弹窗标题：`关于 OmicsDS`；子页面标题分别为 `产品介绍`/`使用教程`、`版本与许可`、`隐私声明`、`问题反馈`（后续还有版本与更新）；均为 `h2.od-modal-title` 且 `id="od-about-title"`。
+- 首页弹窗标题：`关于 OmicsDS`；子页面标题分别为 `产品介绍`/`使用教程`、`版本与许可`、`版本与更新`、`隐私声明`、`问题反馈`；均为 `h2.od-modal-title` 且 `id="od-about-title"`。
 - 弹窗语义：`role="dialog"`、`aria-modal="true"`、`aria-labelledby="od-about-title"`。
 - 右上角关闭按钮沿用 `od-closebtn`，`aria-label="关闭"`。
 
@@ -70,7 +70,7 @@
 在定位下方展示紧凑按钮列，容器宽度 **`min(176px, 100%)`**（第二轮由 240px 收窄），纵向间距 8px，居中。
 
 - 所有按钮均为无边框、常亮背景块 `var(--od-surface-subtle)`、圆角 8px、文字居中；悬停/按下使用主题混合色，保留 `focus-visible` 焦点环。
-- 第一行：`Version <version>` 版本按钮（主入口）与 `许可` 按钮并排。版本按钮保留版本/更新用途，当前点击仍提示「内容稍后补充」，有更新时的下载/安装方案见第 6 节（待实现）；当前版本来自 `/omicsds/api/health` 的 `plugin_version`。`许可` 按钮打开「版本与许可」子页，展示当前版本、Copyright (C) 2026 misteel、GNU GPLv3 自由软件声明、无担保声明与许可证全文链接。
+- 第一行：`Version <version>` 版本按钮（主入口）与 `许可` 按钮并排。当前版本来自 `/omicsds/api/health` 的 `plugin_version`；点击版本按钮打开「版本与更新」子页，并立即重新读取组件状态与更新清单；发现兼容当前 DSH 的新版本时，版本按钮文字前的向上箭头（`.od-about-version-arrow`）与品牌色强调、关于按钮上的小更新点（`.od-about-update-dot`）同时出现（见第 6 节）。`许可` 按钮打开「版本与许可」子页，展示当前版本、Copyright (C) 2026 misteel、GNU GPLv3 自由软件声明、无担保声明与许可证全文链接。
 - 第二行：`产品介绍` 与 `GitHub 仓库` 并排一行，各占一半宽度（`gap: 8px`，文字左右内边距 6px，文字不换行）；前者打开产品介绍/使用教程页，后者在新标签页打开仓库。
 - 第三行：`隐私声明` 与 `问题反馈` 并排一行，各占一半宽度；分别切换到隐私声明子页和问题反馈表单。
 - 第四行：左侧为“联系开发者”按钮（`flex: 1`），文字前显示 15px 信封图标；点击只把编码保存的专用反馈邮箱复制到本机剪贴板，并提示「开发者邮箱已复制」，不打开邮件客户端、不联网。右侧为 32×32px 彩蛋赞赏按钮（无可见文字与悬停提示，`aria-label="赞赏支持"` 仅供辅助技术；深色宝石底、静态虹彩光环、裁切在按钮内部且不溢出的扫光、图标内圣诞老人与雪橇微动画（两只驯鹿、圣诞树、月亮星空、雪地与飘雪背景；雪橇从按钮一侧进入并在中央短暂停留后从另一侧离开，驯鹿腿部奔跑动画随行进与停顿同步，动画裁切在图标范围内）、探出按钮边界的星芒装饰；按钮与装饰均不使用旋转动画），点击进入「赞赏支持」子页。
@@ -170,29 +170,38 @@
 - 响应式：`min(420px, 100%)` 宽度，按钮列保持紧凑单列；窄宽度下仅压缩内边距，不出现横向滚动或文字裁切。
 - 语义：标题层级正确；图标装饰元素对读屏隐藏；Version 动态内容不使用打断式实时区域；错误提示使用 `role="alert"`；链接与按钮均有可读名称。
 
-## 6. 版本与更新（方案，待确认后实现）
+## 6. 版本与更新、首次使用门禁（已实现，纳入 1.0.0）
 
-用户当前选择：**暂不做在线更新**。以下保留为后续发布工程确定后的设计方案，不在本轮实现范围；当前版本按钮仍提示「内容稍后补充」（保留版本入口用途），其右侧 `许可` 按钮打开「版本与许可」子页（显示版本、版权、无担保声明与 GPLv3 许可证链接）。
+### 6.1 首次使用门禁与组件自动安装
 
-目标：点击版本按钮时同时检测插件、CLI 与 Skill 版本；发现更新时在版本按钮前显示更新箭头并强调，同时在关于按钮上显示更新标记；首次点击下载适配当前 DSH 版本的整套工具到暂存区，下载完成后再次点击才安装，绝不自动安装。
+- **不可跳过**：当 CLI 或 Skill 缺失、版本与插件不一致时，`Panel` 只渲染 `OnboardingGate`，不渲染主界面、关于弹窗、下载浮层或雪景层；门禁页没有「跳过」「稍后再说」「关闭」按钮，也不响应 Esc 关闭，只有 `GET /omicsds/api/components/status` 返回 `ready: true`（CLI 与 Skill 均存在且版本严格等于插件版本）后才进入主界面。Host 状态读取失败或安装失败时门禁保持，仅提供「重新检查已安装状态」与重试安装。
+- **欢迎页内容**：OMICSDS 标识、首次使用向导标题、插件 + CLI + Skill 三部分介绍、Python 运行环境（未检测到 / 版本过低 / 已检测到版本）、CLI、Skill 与 DSH 版本状态行；底部提供 Python 下载与 GPLv3 链接；无「跳过」入口。安装期间显示当前阶段（检查环境 / 创建隔离环境 / 安装 CLI / 校验版本 / 安装 Skill）并禁用安装按钮；失败时显示 Host 中文错误并允许重试。
+- **按钮按需显示**：CLI 与 Skill 都缺 → `安装 CLI 与 Skill <插件版本>`；仅缺 Skill（已有匹配的可编辑/自定义/PATH/托管 CLI）→ `安装 Skill <版本>`；仅缺 CLI → `安装 CLI <版本>`。已有匹配 CLI 时不要求系统 Python，也不重建托管环境；CLI 需要安装但系统没有 Python 3.10+ 时按钮禁用并提示先安装 Python；显式自定义 CLI 版本不一致时按钮禁用并显示「自定义 CLI 版本不一致」，Host 同样拒绝自动替换。
+- **托管 CLI**：Host 在 `<home>/runtime/cli-venv` 创建隔离 venv，使用 `config.python`/`OMICSDS_PYTHON`（若显式指定则只尝试它）或平台默认候选查找 Python 3.10+；以 `omicsds==<插件版本>` 安装，允许 `config.cliWheel`/`OMICSDS_CLI_WHEEL` 使用本地 wheel、`config.pipIndexUrl`/`OMICSDS_PIP_INDEX_URL` 使用镜像源；安装后必须用 `--version` 校验版本等于插件版本。
+- **内置 Skill**：插件包 `packages/dsh-plugin/skill/omicsds/` 与仓库 `skills/omicsds/` 字节一致，Skill frontmatter 带 `version: <插件版本>`；npm 打包通过 `files` 包含 `skill/`。Host 安装前校验内置 Skill 版本；把旧技能目录复制备份到 `<home>/runtime/backups/skill-<时间戳>` 后，原地覆盖目标目录（`config.skillDir`/`OMICSDS_SKILL_DIR`，默认 `~/.agents/skills/omicsds`）中的同名文件并清理旧目录中多出的条目；校验安装后的 Skill 版本，失败时用备份恢复。**不先删除技能目录再重建**：实机验证发现 DSH/文件监视仍持有旧目录句柄时，Windows 上删除后立即重建同一路径会报 `EPERM: operation not permitted, mkdir`，并曾导致回滚也失败；改为原地覆盖后实机安装成功。复制使用显式逐文件复制并跳过符号链接/特殊文件，不使用在 Windows 非 ASCII 路径上崩溃的 `fs.cpSync`，也避免跟随技能目录外的链接。
+- **安装任务接口**：`POST /omicsds/api/components/install` 不读取前端传入的 URL、路径或命令，只按插件自身版本与 Host 配置安装；任务单飞（运行中重复请求返回同一任务），`GET /omicsds/api/components/status` 同时返回 `install_job`（stage / message / status / error / result）。状态接口在探测期间任务刚好结束时重新探测，避免把「done」与旧的「未就绪」状态配在一起。安装任务与阶段保存在 Host 内存中，不跨插件重载持久化。
+- **开发 / 自定义保护**：显式 `config.cli`/`OMICSDS_CLI` 指向的自定义路径始终优先且不自动替换；版本不一致时 Host 抛错并提示更新该 CLI 或移除自定义路径配置。仓库 `.venv` 可编辑安装与 PATH 中的 CLI 不覆盖；版本落后时用户点击安装会创建托管 CLI，托管路径优先于可编辑安装与 PATH，但不删除原安装。这三类 CLI 在状态中均标记 `auto_update_skipped: true`，版本与更新页显示「开发/自定义安装，自动更新已跳过」；只有托管 CLI 会在用户确认的同步安装中升级。
 
-推荐结构：
+### 6.2 版本同步与更新检查
 
-- **更新源**：发布者在 GitHub Releases 等静态渠道发布 `release.json` 清单与一个整套工具归档。清单包含发布版本、适配的 `engines.dsh` 范围、插件/CLI/Skill 各自版本，以及归档 URL 与 SHA-256。
-- **检测**：Host 读取本机三组件版本（插件 `package.json`；CLI `--version`；Skill frontmatter 的版本字段），依据当前 DSH 版本选择匹配变体并比较版本。客户端只在用户打开面板/关于页或点击版本按钮时触发检测，不后台静默高频请求。
-- **提示**：版本按钮文字仍保持 `Version x.x.x` 形态；有更新时前面显示箭头并使用品牌色强调；关于按钮增加小箭头角标。无更新时点击版本按钮打开“版本与更新”子页，显示三个组件当前版本/目标版本。
-- **下载与确认安装**：第一次点击仅下载归档到暂存目录，显示进度；校验 SHA-256 后按钮变为“确认安装更新”；第二次点击才执行安装，安装前再次校验版本与清单，失败时保留回滚信息。插件更新后需重启 DSH 生效。
-- **安全边界**：仅 HTTPS；不执行下载文件中的脚本；不自动覆盖不匹配的安装布局；开发链接安装、可编辑 CLI 等非发布布局不自动替换，需给出明确说明。
-- **当前阻塞**：远程仓库目录返回 404（匿名不可访问）且没有 Release/标签；当前 DSH 插件以 `link:` 指向开发工作树；CLI 为可编辑安装；Skill 尚无版本字段。需要先确定公开更新源、发布产物格式与插件安装模型。
+- **版本源**：根目录 `release.json`（`schema: omicsds-release/v1`）列出每个发布版本的 `version`、`engines.dsh` 与 `python`；1.0.0 起插件、CLI、Skill 必须同版本发布，发布前由测试断言 `pyproject.toml`、`src/omicsds/__init__.py`、插件 `package.json`、Skill frontmatter、内置 Skill 字节与 `release.json` 当前条目一致。插件默认读取 `https://raw.githubusercontent.com/misteel/OmicsDS/main/release.json`，可用 `config.releaseUrl`/`OMICSDS_RELEASE_URL` 覆盖。
+- **兼容性筛选**：`GET /omicsds/api/updates/check` 读取当前运行的 DSH 版本（`config.dshVersion`/`OMICSDS_DSH_VERSION` 覆盖，或 DSH 安装目录 `package.json`，校验包名与 SemVer）；只保留带 `engines.dsh` 字符串且满足当前 DSH 版本的 release，按 SemVer 降序取最高兼容版本。范围解析支持 `||`、空格 AND、比较运算符、`^`/`~`；`^`/`~` 上界使用 `-0`，并遵循 SemVer 预发布规则（仅同主/次/修订元组的比较器含预发布时才接受该预发布版本），避免 `^0.3.0-rc.3` 误收 `0.4.0-rc.1` 或 `^0.4.0-alpha.2` 误收 `0.4.1-rc.1`。
+- **网络与安全**：Host 发起 HTTPS 请求（仅本机回环地址允许 HTTP 供本地测试），8 秒默认超时（`config.updateTimeoutMs` 可调），校验响应状态、大小（≤1 MiB）、JSON 结构、版本语义与 `engines.dsh` 类型；重定向后的最终地址也必须满足 HTTPS/回环规则。客户端仅在门禁通过后自动检查一次，并在点击版本按钮时重新检查；不后台轮询，不向客户端暴露清单拉取细节或任意代理。
+- **提示与子页**：`updateCheck.data.plugin_update_available` 为真时，版本按钮前显示 `↑` 并使用品牌色强调（`od-about-versionbtn-update`），关于按钮加小圆点（`.od-about-update-dot`，`data-update="true"`）与提示文案；不改变按钮原有 `aria-label` 主体。点击版本按钮打开「版本与更新」子页：说明插件/CLI/Skill 同版本政策；卡片列出插件当前版本与可更新目标、当前 DSH、CLI（含开发/自定义安装、版本不一致提示）、Skill；显示「发现兼容当前 DSH x 的新版本 vY，请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新」或当前为最新兼容版本（CLI/Skill 未同步时明确说明不会谎称已同步）；显示检查失败原因并提供「重新检查更新」；同时重新读取组件状态与更新清单。插件自身不下载、不覆盖运行文件，更新交由 DSH 插件管理器：npm/registry 安装的副本在打开 Plugins → Installed 时由 DSH 检查 registry 并显示更新，Git 安装的副本通过 Discover 的 Git 版本更新，本地目录/链接/tarball 安装需重新安装或重链接。插件升级后首次打开，门禁会要求把 CLI 与 Skill 同步到新版本。
+- **当前发布前提**：默认更新清单位于仓库 `main` 分支，仓库未公开或未发布清单时检查会返回失败提示，不影响本地功能；PyPI 的 `omicsds` 与 npm 的 `omicsds-dsh-plugin` 需由维护者发布后，普通用户的欢迎门禁一键安装与更新才会走公开源。插件包当前仍为 `private: true`，正式 npm 发布前需由发布流程移除并补齐面向市场的说明。
 
 ## 7. 实现范围（本轮增量）
 
 - `packages/dsh-plugin/client.js`：176px 按钮列、产品介绍/GitHub 仓库并排、隐私声明/问题反馈并排、联系开发者与右侧圣诞雪橇赞赏彩蛋按钮（无爱心、无悬停提示，保留静态虹彩光环、按钮内裁切扫光与星芒动画，内部为图标内圣诞老人与雪橇（两只驯鹿奔跑腿部动画、圣诞树、月亮星空、雪地与飘雪）横穿并在中央短暂停留的微动画，减少动态效果下禁用）、「致用户」子页（左上角不显示标题，原标题位置为「返回关于」及右侧默认关闭的下雪彩蛋开关（`role="switch"`，开启为冰蓝样式）；整窗圣诞冬夜主题，含花环彩灯、铃铛吊饰、两侧大型精致圣诞树、波纹雪丘、左侧雪堆上的雪人、双礼物盒、44 片更大更密的飘雪（含虚化大雪花）、极光、星芒，以及整屏裁切、从整个界面最左边缘驶入右边缘驶出并穿过画面中部的大圣诞老人双驯鹿雪橇；两个主按钮顶部有积雪帽；树/雪堆/礼物/花环等装饰可跨出窗口边界；THANKS_CREDITS 致谢词双段头尾相接无缝循环滚动、署名为 OmicsDS 开发者、减少动态效果下改为可手动滚动；圣诞风 GitHub Star 新标签页打开仓库、打赏开发者进入赞赏支持；返回链路为 赞赏支持→致用户→关于）、插件页下雪彩蛋（`SnowLayer` 画布覆盖 `.od-root` 且不拦截指针事件；`localStorage` 持久化开关与累积下雪时长，切出插件再切回仍保持下雪与原有积雪，关闭即清除；雪花随时间在卡片之外的按钮、标签页、搜索框、筛选器、标题与文字行等缓慢堆积；卡片类容器（`.od-dossier`/`.od-list`/`.od-empty`/`.od-notice`/`.od-download-pop`/`.od-menu-pop`）只在其最外顶边积雪且内部子元素不参与积雪；约 30fps、像素比上限 1.5、`MutationObserver` 驱动下一帧与 240ms 补扫、1.5 秒兜底重扫，减少动态效果时停用）、赞赏支持子页（支付宝/微信平台切换条居中，支付宝在前；微信直接展示二维码；支付宝二维码居中、左侧绝对定位避让四个定额按钮与「其他金额」按钮及定额/通用收款码切换；二维码本地内嵌与待配置占位）、产品介绍页内“产品介绍/使用教程”按钮切换、隐私声明子页、问题反馈表单与 GitHub Issue/邮件双出口、子页焦点管理、`aboutGithubUrls`/`aboutFeedbackEmail`/`feedbackIssueUrl`/`feedbackEmailUrl`/`tipQrSelection` 可测试辅助函数；邮件按钮调用 Host 的 `open-mailto` 路由；反馈邮箱以编码形式存储。
 - `packages/dsh-plugin/index.js`：健康检查返回 `repository_url` / `issues_url`；保留 `plugin_version`；新增 `POST /omicsds/api/open-mailto`，只接受专用邮箱前缀且不超过 1900 字符的 `mailto:` 链接，再调用系统默认邮件处理程序（Windows 使用 `rundll32.exe url.dll,FileProtocolHandler`，macOS 使用 `open`，Linux 使用 `xdg-open`）。
-- `packages/dsh-plugin/package.json`：声明 `repository` 与 `bugs`；1.0.0 起插件版本与 CLI 统一为 `1.0.0`（此前开发版分别为 `0.5.15` 与 `0.2.11`）。
-- `packages/dsh-plugin/docs/DETAIL.md`、`README.md`：同步说明。
-- 测试：客户端契约覆盖按钮宽度、标签、隐私声明、表单字段/校验/URL 生成、GitHub 仓库、许可按钮与赞赏支持页面（平台顺序、固定金额选择、定额/通用码选择、布局稳定性与页面文案）；Host 冒烟校验健康检查仓库字段。
-- 不修改 CLI 版本、不打标签、不改真实库；推送按用户指令执行。
+- `packages/dsh-plugin/package.json`：声明 `repository` 与 `bugs`；`files` 纳入 `skill/` 以随 npm 包分发内置 Skill；1.0.0 起插件、CLI 与 Skill 版本统一为 `1.0.0`（此前开发版分别为 `0.5.15` 与 `0.2.11`）。当前包仍为 `private: true`，正式 npm 发布前由发布流程处理。
+- `packages/dsh-plugin/skill/omicsds/`、`skills/omicsds/SKILL.md`、`release.json`：Skill frontmatter 新增 `version: 1.0.0`；插件内置与仓库 Skill 字节一致；根目录发布清单包含 1.0.0 的 `engines.dsh` 与 Python 要求。
+- **首次使用门禁与版本更新（2026-12-29 增补）**：
+  - `packages/dsh-plugin/client.js`：新增 `OnboardingGate`、`VersionUpdatePanel`、组件状态/安装任务/更新检查状态与轮询、门禁早退（不渲染主界面/关于/雪景）、`openUpdateView`、版本按钮与关于按钮更新标记、`data-update`/`data-about-view` 属性及 `.od-gate-*`/`.od-update-*` 响应式样式；`__test` 暴露 `OnboardingGate` 与 `VersionUpdatePanel` 供渲染契约测试。
+  - `packages/dsh-plugin/index.js`：新增组件状态/安装/更新检查 3 条路由（总 27 条）、托管 CLI 虚拟环境与安装校验、内置 Skill 备份/替换/回滚、显式自定义 CLI 保护、安全 Skill 目录复制、SemVer 与 `engines.dsh` 兼容筛选、`release.json` 拉取与校验；更新任务单飞并在状态接口中避免「done + 未就绪」竞态。
+  - 测试：新增 `tests/test_dsh_plugin_components.mjs`（真实本地 HTTP 清单、SemVer/预发布筛选、超时与错误输入、自定义/可编辑 CLI 保护、Python 缺失错误、仅补装 Skill、隔离 venv 全新安装、0.9.0→1.0.0 托管 CLI 升级与 Skill 备份）；`test_dsh_plugin.mjs` 路由数更新为 27；`test_client_ui_contract.mjs` 增加门禁/更新面板静态与渲染断言；`test_skill_contract.mjs` 校验 Skill/CLI/插件版本与内置 Skill 字节一致。
+- `packages/dsh-plugin/docs/DETAIL.md`、`README.md`、`docs/release-notes-1.0.0.md`、`docs/implementation-plan.md`、`docs/release-readiness-plan.md`：同步说明。
+- 不创建 Git 标签、不创建 GitHub Release、不发布 npm/PyPI、不改真实库；推送按用户指令执行。
 
 ## 8. 失败处理与边界
 
@@ -216,15 +225,20 @@
 7. 反馈邮箱不出现在客户端明文中；契约测试校验邮箱编码与两个出口的生成逻辑；不实际提交公开 Issue 或发送测试邮件。
 8. 点击“产品介绍”进入介绍页，首段显示用户给定目的；可用页面内按钮在“产品介绍”和“使用教程”间切换，标题同步变化；返回后焦点回到首页“产品介绍”按钮；首页没有独立的“使用教程”按钮。
 9. 回归：Node 与 Python 测试通过；现有下载、删除、恢复、待处理写任务等行为不变。
-10. 点击 `许可` 按钮打开「版本与许可」子页，显示 `Copyright (C) 2026 misteel`、GNU GPLv3 自由软件声明、无担保声明和许可证全文链接；返回后焦点回到 `许可` 按钮；版本按钮点击仍提示「内容稍后补充」。
+10. 点击 `许可` 按钮打开「版本与许可」子页，显示 `Copyright (C) 2026 misteel`、GNU GPLv3 自由软件声明、无担保声明和许可证全文链接；返回后焦点回到 `许可` 按钮；点击版本按钮不再提示占位文案，而是打开「版本与更新」子页并重新检查组件状态与更新。
 11. 点击圣诞雪橇彩蛋赞赏按钮（含两只驯鹿、奔跑腿部动画、圣诞树、月亮星空、雪地与飘雪）先打开「致用户」子页：弹窗左上角不再显示「致用户」标题，原标题位置为「返回关于」按钮，其右侧为默认关闭的下雪彩蛋开关（开启后回到插件页即开始飘雪并随时间在按钮、文字、标签与卡片顶边缓慢积雪，数据集列表内部不积雪；开关与累积时长本地持久化，切出插件再切回仍保持下雪与原有积雪，关闭开关即清除）；整窗被圣诞冬夜主题装饰（花环彩灯与吊饰、铃铛、两侧大型精致圣诞树且允许按钮遮住部分树身、柔和波纹雪丘、左侧雪堆上的雪人、双礼物盒、44 片更大更密的飘雪（含虚化大雪花）、极光、星芒、两个主按钮顶部的白色积雪帽，以及从整个界面最左边缘驶入、最右边缘驶出并穿过画面中部的整屏裁切大圣诞老人双驯鹿雪橇，装饰可跨出窗口边界），中部「致用户」致谢词双段头尾相接无缝向上循环滚动（不含“圣诞快乐/Merry Christmas”与“圣诞彩蛋”，不含“一直使用”，署名为“—— OmicsDS 开发者”，上下边缘渐隐），下方圣诞风「去 GitHub 给我 Star」在新标签页打开仓库、「打赏开发者」进入「赞赏支持」子页，返回链路为 赞赏支持→致用户→关于且最终焦点回到圣诞按钮；减少动态效果时致谢窗口可手动滚动。
 12. 「赞赏支持」子页：平台标签顺序为支付宝/微信，默认显示支付宝；微信页直接显示微信赞赏码且不显示金额控件，二维码下方只显示“赞赏支持 OmicsDS”；支付宝页二维码水平居中，左侧绝对定位避让纵向显示 ¥1/¥5/¥10/¥20 四个定额按钮与「其他金额」按钮，不再提供自定义输入与骰子；未选中金额或选中「其他金额」时使用通用码且二维码下方显示“赞赏支持 OmicsDS”，选中定额时使用对应定额码且二维码下方只显示金额“¥X”；页面显示“赞赏用于版本更新与新项目开发，以及购买番茄味乐事薯片。”；6 张二维码均已作为本地内嵌图片，不发起网络请求；切换支付宝/微信时弹窗尺寸保持不变。
 13. 下雪彩蛋：在「致用户」页打开下雪开关（默认关闭）并关闭关于弹窗回到插件页后，插件区域内开始缓慢飘雪，卡片之外的按钮、标签页、搜索框、筛选器、标签与标题/文字行随停留时间逐渐出现并加厚白色积雪；所有卡片类容器（详情/编辑大卡片 `.od-dossier`、数据集列表 `.od-list`、空态、提示条、弹层）只在其最外顶边积雪，内部所有子元素（分段标题、字段、标签、链接、标签页、按钮、列表行与行内文字/标签等）不参与积雪；雪层不阻挡点击和输入；打开下载目录或下拉菜单时，浮层盖住雪景，雪不会穿到弹层内部。滚动致谢文案末尾包含对下雪彩蛋开关的介绍（位置、飘雪与积雪效果、不挡操作、关掉开关放晴）。切换列表/详情/标签页等界面时，积雪在下一帧立即重扫并在 0.18s 位移动画结束后（240ms）补扫贴合，不出现明显滞后。切出插件页或其他 DSH 页面再切回后仍保持开启并继续下雪与既有积雪，重新打开关于弹窗时雪景暂停隐藏、关闭后继续；关闭开关后雪景与积雪立即清除，本地记录同步移除。减少动态效果时隐藏雪景层。
+14. 首次使用门禁：当 CLI 或 Skill 缺失、版本与插件不一致时，只显示欢迎/安装页，不显示主界面、关于弹窗和雪景层；无跳过、稍后或关闭按钮，Esc 不关闭；展示插件/CLI/Skill 三部分介绍与 Python、CLI、Skill、DSH 状态；CLI 与 Skill 都缺时主按钮为「安装 CLI 与 Skill 1.0.0」。安装成功（两者版本均等于插件版本）后才进入主界面；状态读取失败或安装失败时保持门禁并给出错误与重试。
+15. 组件状态与更新检查：`GET /omicsds/api/components/status` 返回 `plugin_version`、`dsh_version`、`python`、`cli`（found/mode/version/matches/auto_update_skipped/hint）、`skill`、`bundled_skill`、`ready` 与 `install_job`；`GET /omicsds/api/updates/check` 按运行中的 DSH 版本与 `engines.dsh` 过滤 `release.json`，只返回兼容版本并按 SemVer 降序取最高；`^0.3.0-rc.3` 不接受 `0.4.0-rc.1`，`^0.4.0-alpha.2` 不接受 `0.4.1-rc.1`；非 HTTPS（回环测试除外）、超时、HTTP 错误、无效 JSON/engines 与缺失 DSH 版本均返回明确错误。
+16. 更新标记与子页：发现兼容更新时版本按钮前显示向上箭头并强调、关于按钮显示更新点；版本与更新子页列出插件/DSH/CLI/Skill 状态，提示前往 DSH Plugins → Installed 或 Discover 更新插件；CLI/Skill 未同步时不谎称已同步；点击版本按钮会重新检查组件状态和更新；`VersionUpdatePanel` 不引用 Panel 作用域变量，返回按钮由 Panel 的 `updateView` 提供并正确回到关于页。
+17. 自动安装与保护：无 CLI 时在 `<home>/runtime/cli-venv` 创建隔离 venv 并安装同版本 CLI（本地 wheel 测试使用无依赖合成包，校验 `--version`），随后备份旧 Skill 并复制内置 Skill、校验版本；已有匹配的可编辑/自定义/PATH CLI 时只补装缺少的 Skill、不创建托管 venv、不覆盖原 CLI；显式自定义 CLI 版本不一致时拒绝自动替换；可编辑或 PATH 中的 CLI 落后时创建并使用托管 CLI 但不覆盖原安装；0.9.0 托管 CLI 可升级到 1.0.0 并备份旧 Skill；缺 Python 3.10+ 时给出明确错误且不留下空 venv。
+18. 发布一致性与打包：`pyproject.toml`、`src/omicsds/__init__.py`、插件 `package.json`、Skill frontmatter 与 `release.json` 当前条目版本/引擎一致；插件内置 Skill 与 `skills/omicsds/` 字节一致；`npm pack --dry-run` 包含 `skill/omicsds/SKILL.md` 与 `LICENSE`；全套 Python 与 Node 测试（12 个 Node 套件，含新增 `test_dsh_plugin_components.mjs`）通过；未创建标签、未发布 npm/PyPI、未改动真实库。
 
 ## 10. 明确不做（当前）
 
 - 不做独立路由或可收藏 URL。
 - 不在插件内嵌入令牌、私有凭据或后台上传反馈。
 - 不实现第三方表单服务；当前以 GitHub Issue 与邮件双出口替代。
-- 不修改产品版本号、引擎范围、发布配置或 Git 远程状态。
-- 版本检查、下载与安装需在发布源与安装边界确认后实现。
+- 不实现自动发布流水线或在插件内发布 npm/PyPI 包；1.0.0 版本统一、`release.json` 与实际发包由发布流程维护。
+- 不实现 DSH 插件自身下载或热替换；插件更新交由 DSH 插件管理器，只有 CLI 与 Skill 由本插件在用户确认后同步安装。

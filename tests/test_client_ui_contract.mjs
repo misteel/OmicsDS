@@ -303,6 +303,60 @@ assert.ok(source.includes('开发者邮箱已复制'), 'Copying the developer ma
 assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
 assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(source), 'Feedback mailbox must not be stored as plaintext in the client bundle');
 
+// First-run gate: CLI and Skill must match the plugin version before the panel opens.
+const gateSource = source.slice(source.indexOf('function OnboardingGate('), source.indexOf('function VersionUpdatePanel('));
+assert.ok(gateSource.includes("className: 'od-gate'") && gateSource.includes("className: 'od-btn od-btn-primary od-gate-install'")
+  && gateSource.includes('od-gate-recheck') && gateSource.includes("'重新检查已安装状态'"),
+  'First-run gate should present the install action and a recheck action');
+assert.ok(!/稍后再说|暂不安装|od-closebtn|closeAbout|Escape/.test(gateSource)
+  && !/['"`](跳过|稍后)/.test(gateSource)
+  && (gateSource.match(/type: 'button'/g) || []).length === 2,
+  'First-run gate must not offer a skip, later, or close escape and should only expose install and recheck actions');
+assert.ok(gateSource.includes('安装会创建一个用户目录下的独立 Python 运行环境并安装同版本 OmicsDS CLI')
+  && gateSource.includes('同时把随插件打包的 Skill'),
+  'First-run gate should explain the managed CLI environment and bundled Skill install');
+assert.ok(source.includes("if (!gateReady) {") && source.includes('h(OnboardingGate, {')
+  && source.includes('const gateReady = Boolean(componentStatus.data?.ready);'),
+  'Panel must switch to the onboarding gate until CLI and Skill match the plugin');
+{
+  const gateReturn = source.slice(source.indexOf('if (!gateReady) {'), source.indexOf('const totalSize ='));
+  assert.ok(!gateReturn.includes('aboutModal') && !gateReturn.includes('SnowLayer') && !gateReturn.includes('h(\'div\', { className: \'od-head\' }')
+    && !gateReturn.includes('head,'), 'Gate must replace the main panel, About modal and snow layer entirely');
+}
+assert.ok(source.includes("api('/components/status')") && source.includes("api('/components/install', { method: 'POST' })")
+  && source.includes("api('/updates/check')"), 'Client should query Host component status, install, and update routes');
+assert.ok(source.includes('React.useEffect(() => { refreshComponentStatus(); }, [refreshComponentStatus]);')
+  && source.includes("if (!componentJobRunning) return undefined;")
+  && source.includes("if (!gateReady || updateCheck.status !== 'idle') return;"),
+  'Client should check component status on mount, poll a running install job, and check updates once ready');
+assert.ok(!source.includes('内容稍后补充'), 'Version button must no longer show the placeholder toast');
+assert.ok(source.includes('onClick: openUpdateView') && source.includes("openAboutView('update')"),
+  'Version button should open the version-and-update subpage');
+{
+  const openUpdateSource = source.slice(source.indexOf('const openUpdateView = React.useCallback'), source.indexOf('const openThanksEgg = React.useCallback'));
+  assert.ok(openUpdateSource.includes('refreshComponentStatus();') && openUpdateSource.includes('refreshUpdateCheck();'),
+    'Opening the version-and-update view should re-check component versions and available updates');
+}
+assert.ok(source.includes("'data-update': updateAvailable ? 'true' : undefined")
+  && source.includes("className: 'od-about-update-dot'")
+  && source.includes("className: 'od-about-version-arrow'") && source.includes('od-about-versionbtn-update')
+  && source.includes('const updateAvailable = updateCheck.status !== \'idle\' && Boolean(updateCheck.data?.plugin_update_available);'),
+  'About button and version button should show an update marker when a compatible plugin release is newer');
+{
+  const updatePanelSource = source.slice(source.indexOf('function VersionUpdatePanel('), source.indexOf('function Panel('));
+  assert.ok(!updatePanelSource.includes('aboutBackRef') && !updatePanelSource.includes('backToAbout'),
+    'VersionUpdatePanel must not reference Panel-scoped back navigation');
+  assert.ok(source.includes("const updateView = h(React.Fragment, null,\n        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),\n        h(VersionUpdatePanel, { updateCheck, componentStatus, onRefresh: refreshUpdateCheck }),"),
+    'Update view should render its own back button inside Panel scope');
+}
+assert.ok(source.includes("aboutView === 'update' ? '版本与更新'") && source.includes("aboutView === 'update' ? updateView"),
+  'Version and update subpage should have a title and body');
+assert.ok(source.includes('.od-gate-root { align-items: center; justify-content: center; overflow-y: auto;')
+  && source.includes('.od-gate-card { display: flex; flex-direction: column;')
+  && source.includes('.od-gate-install, .od-gate-recheck {')
+  && source.includes('.od-update-panel {') && source.includes('.od-about-update-dot {'),
+  'Gate and update views need dedicated responsive styles');
+
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
 globalThis.window = { __ModuleLoader__: { load(definition) { factory = definition.factory; } } };
@@ -315,7 +369,7 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection,
+    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, VersionUpdatePanel,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -388,6 +442,124 @@ try {
   assert.ok(!emailBody.includes('---'));
   assert.equal(feedbackEmailUrl('not-an-email', feedbackForm), '');
   assert.ok(source.includes("api('/open-mailto'") && source.includes('body: JSON.stringify({ url: emailUrl })'), 'Email action should use the Host native mailto opener');
+
+  const collectNodes = (node, out = []) => {
+    if (Array.isArray(node)) {
+      if (node[1] && typeof node[1] === 'object' && !Array.isArray(node[1]) && typeof node[1].className === 'string') out.push(node);
+      for (const child of node) {
+        if (Array.isArray(child)) collectNodes(child, out);
+      }
+    }
+    return out;
+  };
+  const allText = (node) => {
+    if (typeof node === 'string') return node;
+    if (Array.isArray(node)) return node.slice(2).map((child) => allText(child)).join('');
+    return '';
+  };
+  const gateData = {
+    plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', platform: 'win32',
+    python: { found: true, supported: true, version: '3.12.14' },
+    cli: { found: false, path: '', mode: 'missing', version: '', matches: false, auto_update_skipped: false, hint: '' },
+    skill: { found: false, path: '', version: '', matches: false },
+    bundled_skill: { found: true, path: '', version: '1.0.0' }, ready: false,
+  };
+  const loadingGate = OnboardingGate({ status: { status: 'loading', data: null, error: '' }, job: null, onInstall() {}, onRetry() {} });
+  const loadingInstall = collectNodes(loadingGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(loadingInstall && loadingInstall[1].disabled === true && allText(loadingGate).includes('正在检查本机组件状态'),
+    'Gate should show a checking state with installation disabled while Host status loads');
+  const readyGate = OnboardingGate({ status: { status: 'ready', data: gateData, error: '' }, job: null, onInstall() {}, onRetry() {} });
+  const installButton = collectNodes(readyGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(installButton && installButton[1].disabled === false && allText(readyGate).includes('安装 CLI 与 Skill 1.0.0'),
+    'Gate should install CLI and Skill with the plugin version when components are missing');
+  assert.ok(!/跳过|稍后再说|暂不安装/.test(allText(readyGate)), 'Gate should not offer a skip path');
+  const runningGate = OnboardingGate({
+    status: { status: 'ready', data: gateData, error: '' },
+    job: { status: 'running', message: '正在创建隔离的 CLI 运行环境…' },
+    onInstall() {}, onRetry() {},
+  });
+  const runningButton = collectNodes(runningGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(runningButton[1].disabled === true && runningButton[1]['aria-busy'] === 'true'
+    && allText(runningGate).includes('正在安装…') && allText(runningGate).includes('正在创建隔离的 CLI 运行环境…'),
+    'Gate should show install progress and lock the action while the Host job runs');
+  const failedGate = OnboardingGate({
+    status: { status: 'ready', data: gateData, error: '' },
+    job: { status: 'failed', message: '安装失败', error: '未检测到 Python 3.10+' },
+    onInstall() {}, onRetry() {},
+  });
+  const failedButton = collectNodes(failedGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(failedButton[1].disabled === false && allText(failedGate).includes('重试安装') && allText(failedGate).includes('未检测到 Python 3.10+'),
+    'Gate should expose a retry after a failed install and show the Host error');
+  const customBlockedGate = OnboardingGate({
+    status: {
+      status: 'ready', error: '',
+      data: {
+        ...gateData,
+        cli: { found: true, path: 'custom-cli', mode: 'custom', version: '0.9.0', matches: false, auto_update_skipped: true, hint: '自定义 CLI 路径' },
+        skill: { found: true, version: '1.0.0', matches: true },
+      },
+    },
+    job: null, onInstall() {}, onRetry() {},
+  });
+  const customBlockedButton = collectNodes(customBlockedGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(customBlockedButton[1].disabled === true && allText(customBlockedGate).includes('自定义 CLI 版本不一致'),
+    'Gate should not pretend a mismatched custom CLI can be auto-replaced');
+  const pythonMissingGate = OnboardingGate({
+    status: { status: 'ready', error: '', data: { ...gateData, python: { found: false, supported: false, version: '', error: '未检测到 Python 3.10+' } } },
+    job: null, onInstall() {}, onRetry() {},
+  });
+  const pythonMissingButton = collectNodes(pythonMissingGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(pythonMissingButton[1].disabled === true && allText(pythonMissingGate).includes('请先安装 Python 3.10+'),
+    'Gate should block CLI installation until Python 3.10+ is available and say why');
+  const skillOnlyGate = OnboardingGate({
+    status: {
+      status: 'ready', error: '',
+      data: {
+        ...gateData,
+        python: { found: false, supported: false, version: '' },
+        cli: { found: true, path: 'dev-cli', mode: 'editable', version: '1.0.0', matches: true, auto_update_skipped: true },
+        skill: { found: false, path: '', version: '', matches: false },
+      },
+    },
+    job: null, onInstall() {}, onRetry() {},
+  });
+  const skillOnlyButton = collectNodes(skillOnlyGate).find((node) => node[1].className.includes('od-gate-install'));
+  assert.ok(skillOnlyButton[1].disabled === false && allText(skillOnlyGate).includes('安装 Skill 1.0.0'),
+    'Gate should only install the missing Skill when a matching editable CLI is already available');
+  const syncedStatus = { status: 'ready', data: { ...gateData, ready: true, cli: { found: true, mode: 'managed', version: '1.0.0', matches: true }, skill: { found: true, version: '1.0.0', matches: true } } };
+  const updatePanel = VersionUpdatePanel({
+    componentStatus: syncedStatus,
+    updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: true, latest: { version: '1.2.0' } } },
+    onRefresh() {},
+  });
+  {
+    const panelText = allText(updatePanel);
+    assert.ok(panelText.includes('v1.0.0 → 可更新至 v1.2.0')
+      && panelText.includes('发现兼容当前 DSH 0.4.0-rc.1 的新版本 v1.2.0')
+      && panelText.includes('Plugins → Installed') && panelText.includes('重新检查更新'),
+      'Update panel should list versions and direct plugin updates through DSH Plugins or Discover');
+  }
+  const latestPanel = VersionUpdatePanel({
+    componentStatus: syncedStatus,
+    updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false, latest: { version: '1.0.0' } } },
+    onRefresh() {},
+  });
+  assert.ok(allText(latestPanel).includes('已是最新兼容版本') && allText(latestPanel).includes('CLI 与 Skill 版本与插件一致'),
+    'Update panel should confirm synced components and the latest compatible release');
+  const unsyncedPanel = VersionUpdatePanel({
+    componentStatus: { status: 'ready', data: gateData },
+    updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false } },
+    onRefresh() {},
+  });
+  assert.ok(allText(unsyncedPanel).includes('但 CLI 或 Skill 尚未与插件版本同步'),
+    'Update panel should not claim CLI and Skill are synced when they are missing');
+  const errorPanel = VersionUpdatePanel({
+    componentStatus: syncedStatus,
+    updateCheck: { status: 'error', error: '检查更新超时', data: null },
+    onRefresh() {},
+  });
+  assert.ok(allText(errorPanel).includes('检查更新失败：检查更新超时'),
+    'Update panel should surface update-check failures with a retry action');
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},

@@ -122,24 +122,585 @@ function findExecutableOnPath(command) {
   return null;
 }
 
-function resolveCli(config = {}) {
-  const candidates = [];
-  if (config && typeof config.cli === 'string' && config.cli.trim()) candidates.push(config.cli.trim());
-  if (process.env.OMICSDS_CLI) candidates.push(process.env.OMICSDS_CLI);
-  // Development convenience: the plugin lives at <repo>/packages/dsh-plugin.
-  const repoRoot = path.resolve(here, '..', '..');
-  if (process.platform === 'win32') candidates.push(path.join(repoRoot, '.venv', 'Scripts', 'omicsds.exe'));
-  else candidates.push(path.join(repoRoot, '.venv', 'bin', 'omicsds'));
-  candidates.push('omicsds');
-  for (const c of candidates) {
-    if (path.isAbsolute(c) || c.includes(path.sep) || c.includes('/') || c.includes('\\')) {
-      if (isExecutableFile(c)) return c;
-    } else {
-      const found = findExecutableOnPath(c);
-      if (found) return found;
+const DEFAULT_RELEASE_MANIFEST_URL = 'https://raw.githubusercontent.com/misteel/OmicsDS/main/release.json';
+const MIN_PYTHON_MINOR = 10;
+
+function managedVenvDir(home) {
+  return path.join(home, 'runtime', 'cli-venv');
+}
+
+function managedCliPath(home) {
+  return process.platform === 'win32'
+    ? path.join(managedVenvDir(home), 'Scripts', 'omicsds.exe')
+    : path.join(managedVenvDir(home), 'bin', 'omicsds');
+}
+
+function managedVenvPython(home) {
+  return process.platform === 'win32'
+    ? path.join(managedVenvDir(home), 'Scripts', 'python.exe')
+    : path.join(managedVenvDir(home), 'bin', 'python');
+}
+
+function resolveSkillDir(config = {}) {
+  const configured = (config && typeof config.skillDir === 'string' && config.skillDir.trim())
+    || process.env.OMICSDS_SKILL_DIR
+    || '';
+  if (configured) return path.resolve(configured);
+  return path.join(os.homedir(), '.agents', 'skills', 'omicsds');
+}
+
+function readSkillVersion(dir) {
+  const skillFile = path.join(dir, 'SKILL.md');
+  try {
+    const text = fs.readFileSync(skillFile, 'utf8');
+    const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const versionMatch = frontmatter ? frontmatter[1].match(/^version:\s*["']?([^"'\s]+)["']?\s*$/m) : null;
+    return { found: true, path: skillFile, version: versionMatch ? versionMatch[1] : '' };
+  } catch {
+    return { found: false, path: skillFile, version: '' };
+  }
+}
+
+// Copy regular files and directories explicitly. Beyond containing the copy to
+// the Skill package, this avoids fs.cpSync, which crashed Node on Windows when
+// the source path contained non-ASCII characters. Symbolic links and special
+// files are intentionally skipped so a Skill install never follows a path out
+// of its own directory.
+function ensureRealDirectory(dir) {
+  try {
+    const existing = fs.lstatSync(dir);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  } catch { /* missing directory */ }
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function copySkillTree(source, destination) {
+  const stat = fs.lstatSync(source);
+  if (stat.isDirectory()) {
+    ensureRealDirectory(destination);
+    for (const name of fs.readdirSync(source)) {
+      copySkillTree(path.join(source, name), path.join(destination, name));
+    }
+    return;
+  }
+  if (stat.isFile()) {
+    ensureRealDirectory(path.dirname(destination));
+    try {
+      const existing = fs.lstatSync(destination);
+      if (existing.isSymbolicLink() || !existing.isFile()) {
+        fs.rmSync(destination, { recursive: true, force: true });
+      }
+    } catch { /* missing destination file */ }
+    fs.copyFileSync(source, destination);
+  }
+}
+
+function syncSkillDirectory(source, destination) {
+  copySkillTree(source, destination);
+  // After the expected files are in place, remove stale entries from an older
+  // Skill directory. Extra files are best-effort cleanup and never fail install.
+  const keep = new Set(fs.readdirSync(source));
+  for (const name of fs.readdirSync(destination)) {
+    if (keep.has(name)) continue;
+    try {
+      fs.rmSync(path.join(destination, name), { recursive: true, force: true });
+    } catch { /* locked extra entries may remain; versions are already verified */ }
+  }
+}
+
+function parseSemver(value) {
+  const match = String(value || '').trim().replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    pre: match[4] ? match[4].split('.') : [],
+  };
+}
+
+function compareSemverParts(a, b) {
+  if (a.major !== b.major) return Math.sign(a.major - b.major);
+  if (a.minor !== b.minor) return Math.sign(a.minor - b.minor);
+  if (a.patch !== b.patch) return Math.sign(a.patch - b.patch);
+  const ap = a.pre || [];
+  const bp = b.pre || [];
+  if (!ap.length && !bp.length) return 0;
+  if (!ap.length) return 1;
+  if (!bp.length) return -1;
+  const length = Math.max(ap.length, bp.length);
+  for (let i = 0; i < length; i += 1) {
+    const x = ap[i];
+    const y = bp[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      if (Number(x) !== Number(y)) return Math.sign(Number(x) - Number(y));
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
     }
   }
-  return null;
+  return 0;
+}
+
+function compareSemver(left, right) {
+  const a = parseSemver(left);
+  const b = parseSemver(right);
+  if (!a || !b) return null;
+  return compareSemverParts(a, b);
+}
+
+function satisfiesDshRange(version, range) {
+  const current = parseSemver(version);
+  if (!current) return false;
+  const clauses = String(range || '').split('||').map((part) => part.trim()).filter(Boolean);
+  if (!clauses.length) return false;
+  return clauses.some((clause) => {
+    if (clause === '*') return current.pre.length === 0;
+    const comparators = [];
+    for (const part of clause.split(/\s+/).filter(Boolean)) {
+      const match = part.match(/^(>=|<=|>|<|=|\^|~)?(.+)$/);
+      if (!match) return false;
+      const op = match[1] || '=';
+      const target = parseSemver(match[2]);
+      if (!target) return false;
+      if (op === '^') {
+        const upper = target.major > 0
+          ? `${target.major + 1}.0.0-0`
+          : target.minor > 0
+            ? `0.${target.minor + 1}.0-0`
+            : `0.0.${target.patch + 1}-0`;
+        comparators.push({ op: '>=', target });
+        comparators.push({ op: '<', target: parseSemver(upper) });
+      } else if (op === '~') {
+        comparators.push({ op: '>=', target });
+        comparators.push({ op: '<', target: parseSemver(`${target.major}.${target.minor + 1}.0-0`) });
+      } else {
+        comparators.push({ op, target });
+      }
+    }
+    for (const { op, target } of comparators) {
+      const cmp = compareSemverParts(current, target);
+      let satisfied = false;
+      if (op === '=') satisfied = cmp === 0;
+      else if (op === '>') satisfied = cmp > 0;
+      else if (op === '>=') satisfied = cmp >= 0;
+      else if (op === '<') satisfied = cmp < 0;
+      else if (op === '<=') satisfied = cmp <= 0;
+      if (!satisfied) return false;
+    }
+    if (!current.pre.length) return true;
+    // SemVer prereleases only match when a comparator in the same tuple
+    // explicitly opts into prereleases (the rule npm and DSH's range matching use).
+    return comparators.some(({ target }) => target.pre.length > 0
+      && target.major === current.major && target.minor === current.minor && target.patch === current.patch);
+  });
+}
+
+function readDshVersion(config = {}) {
+  const override = (config && typeof config.dshVersion === 'string' && config.dshVersion.trim())
+    || process.env.OMICSDS_DSH_VERSION
+    || '';
+  if (override) {
+    const trimmed = override.trim();
+    return parseSemver(trimmed) ? trimmed : '';
+  }
+  const candidates = [];
+  if (process.env.DSH_INSTALL_DIR) candidates.push(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
+  try {
+    candidates.push(path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'));
+  } catch { /* best effort */ }
+  for (const file of candidates) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (manifest && manifest.name === '@deepseek-ai/dsh' && typeof manifest.version === 'string' && manifest.version.trim()) {
+        const version = manifest.version.trim();
+        if (parseSemver(version)) return version;
+      }
+    } catch { /* try next candidate */ }
+  }
+  return '';
+}
+
+function detectCliCandidate(config = {}) {
+  const home = resolveHome(config);
+  const explicit = (config && typeof config.cli === 'string' && config.cli.trim()) || process.env.OMICSDS_CLI || '';
+  const resolveSpec = (spec) => {
+    if (path.isAbsolute(spec) || spec.includes(path.sep) || spec.includes('/') || spec.includes('\\')) {
+      return isExecutableFile(spec) ? spec : '';
+    }
+    return findExecutableOnPath(spec) || '';
+  };
+  if (explicit) {
+    const found = resolveSpec(explicit);
+    if (found) {
+      const managed = managedCliPath(home);
+      return { found: true, path: found, mode: path.resolve(found) === path.resolve(managed) ? 'managed' : 'custom' };
+    }
+  }
+  const managed = managedCliPath(home);
+  if (isExecutableFile(managed)) return { found: true, path: managed, mode: 'managed' };
+  const repoRoot = path.resolve(here, '..', '..');
+  const dev = process.platform === 'win32'
+    ? path.join(repoRoot, '.venv', 'Scripts', 'omicsds.exe')
+    : path.join(repoRoot, '.venv', 'bin', 'omicsds');
+  if (isExecutableFile(dev)) return { found: true, path: dev, mode: 'editable' };
+  const onPath = findExecutableOnPath('omicsds');
+  if (onPath) return { found: true, path: onPath, mode: 'path' };
+  return { found: false, path: '', mode: 'missing' };
+}
+
+function resolveCli(config = {}) {
+  return detectCliCandidate(config).path || null;
+}
+
+async function probeCliVersion(cli) {
+  if (!cli) return '';
+  try {
+    const result = await execFileAsync(cli, ['--version'], {
+      timeout: 8000,
+      windowsHide: true,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONUTF8: '1' },
+      maxBuffer: 1024 * 1024,
+    });
+    const match = `${result.stdout || ''}\n${result.stderr || ''}`.match(/omicsds\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i);
+    return match ? match[1] : '';
+  } catch {
+    return '';
+  }
+}
+
+function parsePythonVersion(text) {
+  const match = String(text || '').match(/Python\s+(\d+)\.(\d+)\.(\d+)/i);
+  return match ? `${match[1]}.${match[2]}.${match[3]}` : '';
+}
+
+function pythonVersionSupported(version) {
+  const parsed = parseSemver(version);
+  return Boolean(parsed && (parsed.major > 3 || (parsed.major === 3 && parsed.minor >= MIN_PYTHON_MINOR)));
+}
+
+async function findPythonRuntime(config = {}) {
+  const explicit = (config && typeof config.python === 'string' && config.python.trim()) || process.env.OMICSDS_PYTHON || '';
+  const candidates = [];
+  if (explicit) {
+    candidates.push({ command: explicit, argsPrefix: [] });
+  } else if (process.platform === 'win32') {
+    candidates.push({ command: 'py', argsPrefix: ['-3'] });
+    candidates.push({ command: 'python', argsPrefix: [] });
+    candidates.push({ command: 'python3', argsPrefix: [] });
+  } else {
+    candidates.push({ command: 'python3', argsPrefix: [] });
+    candidates.push({ command: 'python', argsPrefix: [] });
+  }
+  let bestFound = null;
+  for (const candidate of candidates) {
+    try {
+      const result = await execFileAsync(candidate.command, [...candidate.argsPrefix, '--version'], {
+        timeout: 6000,
+        windowsHide: true,
+        encoding: 'utf8',
+        env: { ...process.env, PYTHONUTF8: '1' },
+        maxBuffer: 256 * 1024,
+      });
+      const version = parsePythonVersion(`${result.stdout || ''}\n${result.stderr || ''}`);
+      if (version && pythonVersionSupported(version)) {
+        return { found: true, supported: true, command: candidate.command, argsPrefix: candidate.argsPrefix, version };
+      }
+      if (version && !bestFound) {
+        bestFound = { command: candidate.command, argsPrefix: candidate.argsPrefix, version };
+      }
+    } catch { /* try next candidate */ }
+  }
+  if (bestFound) {
+    return {
+      found: true,
+      supported: false,
+      command: bestFound.command,
+      argsPrefix: bestFound.argsPrefix,
+      version: bestFound.version,
+      error: `检测到 Python ${bestFound.version}，但 OmicsDS 需要 Python 3.10 或更高版本。`,
+    };
+  }
+  return {
+    found: false,
+    supported: false,
+    command: '',
+    argsPrefix: [],
+    version: '',
+    error: explicit
+      ? '无法运行指定的 Python（config.python 或 OMICSDS_PYTHON）；请修正路径或将其移除后重试。'
+      : '未检测到可用的 Python 3.10+；请先安装 Python 后再重试。',
+  };
+}
+
+function commandFailureText(err) {
+  const text = [err?.message, err?.stderr, err?.stdout]
+    .filter(Boolean)
+    .map((value) => String(value).trim())
+    .filter(Boolean)
+    .join('\n');
+  return (text || '未知错误').slice(-1200);
+}
+
+async function getComponentStatus(config = {}) {
+  const meta = readPluginMeta();
+  const cliCandidate = detectCliCandidate(config);
+  const cliVersion = cliCandidate.found ? await probeCliVersion(cliCandidate.path) : '';
+  const skillDir = resolveSkillDir(config);
+  const skill = readSkillVersion(skillDir);
+  const bundledDir = path.join(here, 'skill', 'omicsds');
+  const bundled = readSkillVersion(bundledDir);
+  const python = await findPythonRuntime(config);
+  const pluginVersion = meta.version;
+  const dshVersion = readDshVersion(config);
+  const cliMatches = Boolean(cliCandidate.found && cliVersion && cliVersion === pluginVersion);
+  const skillMatches = Boolean(skill.found && skill.version && skill.version === pluginVersion);
+  return {
+    ok: true,
+    plugin_version: pluginVersion,
+    dsh_version: dshVersion,
+    platform: process.platform,
+    arch: process.arch,
+    python: {
+      found: python.found,
+      version: python.version || '',
+      supported: Boolean(python.supported),
+      error: python.found ? '' : (python.error || ''),
+    },
+    cli: {
+      found: cliCandidate.found,
+      path: cliCandidate.path,
+      mode: cliCandidate.mode,
+      version: cliVersion,
+      matches: cliMatches,
+      auto_update_skipped: Boolean(cliCandidate.found && cliCandidate.mode !== 'managed'),
+      hint: cliCandidate.mode === 'editable'
+        ? (cliMatches
+          ? '检测到开发用可编辑 CLI，版本与插件一致；不会修改原安装，仅补齐缺少的 Skill。'
+          : '检测到开发用可编辑 CLI，不会修改原安装；点击安装会创建并使用插件托管的 CLI。')
+        : cliCandidate.mode === 'custom'
+          ? (cliMatches
+            ? '检测到自定义 CLI 路径，版本与插件一致；不会修改它，仅补齐缺少的 Skill。'
+            : '检测到自定义 CLI 路径，不会修改它；自定义路径仍优先，请更新该 CLI，或移除 config.cli / OMICSDS_CLI 配置后改用托管 CLI。')
+          : cliCandidate.mode === 'path'
+            ? (cliMatches
+              ? '检测到系统 PATH 中的 CLI，版本与插件一致；不会修改原环境，仅补齐缺少的 Skill。'
+              : '检测到系统 PATH 中的 CLI；点击安装会创建插件托管的 CLI 并优先使用，不覆盖原环境。')
+            : '',
+    },
+    skill: { found: skill.found, path: skill.path, version: skill.version || '', matches: skillMatches },
+    bundled_skill: { found: bundled.found, path: bundled.path, version: bundled.version || '' },
+    ready: Boolean(cliMatches && skillMatches),
+  };
+}
+
+function releaseManifestUrl(config = {}) {
+  return (config && typeof config.releaseUrl === 'string' && config.releaseUrl.trim())
+    || process.env.OMICSDS_RELEASE_URL
+    || DEFAULT_RELEASE_MANIFEST_URL;
+}
+
+async function fetchReleaseManifest(config = {}) {
+  const rawUrl = releaseManifestUrl(config);
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error('发布清单地址无效');
+  }
+  const isLocalTest = url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !isLocalTest) throw new Error('发布清单地址必须使用 HTTPS');
+  const controller = new AbortController();
+  const timeoutMs = Number(config?.updateTimeoutMs) > 0 ? Number(config.updateTimeoutMs) : 8000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url.toString(), {
+      signal: controller.signal,
+      headers: { accept: 'application/json', 'user-agent': 'OmicsDS-Plugin' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const finalUrl = new URL(res.url || url.toString());
+    const finalIsLocalTest = finalUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(finalUrl.hostname);
+    if (finalUrl.protocol !== 'https:' && !finalIsLocalTest) throw new Error('发布清单被重定向到不安全的地址');
+    if (Number(res.headers.get('content-length') || 0) > 1024 * 1024) throw new Error('发布清单过大');
+    const text = await res.text();
+    if (text.length > 1024 * 1024) throw new Error('发布清单过大');
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('发布清单不是有效 JSON');
+    }
+    if (!data || !Array.isArray(data.releases)) throw new Error('发布清单缺少 releases');
+    for (const release of data.releases) {
+      if (!release || !parseSemver(release.version)) throw new Error('发布清单包含无效版本');
+      if (release.engines && release.engines.dsh !== undefined && typeof release.engines.dsh !== 'string') {
+        throw new Error('发布清单 engines.dsh 无效');
+      }
+    }
+    return { url: url.toString(), data };
+  } catch (err) {
+    if (err?.name === 'AbortError') throw new Error('检查更新超时');
+    throw new Error(`无法获取发布清单：${err?.message || err}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkForUpdates(config = {}) {
+  const dshVersion = readDshVersion(config);
+  if (!dshVersion) throw new Error('无法确定当前 DSH 版本，暂时无法检查兼容更新');
+  const manifest = await fetchReleaseManifest(config);
+  const pluginVersion = readPluginMeta().version;
+  const compatible = manifest.data.releases
+    .filter((release) => release.engines && typeof release.engines.dsh === 'string' && satisfiesDshRange(dshVersion, release.engines.dsh))
+    .slice()
+    .sort((a, b) => compareSemverParts(parseSemver(b.version), parseSemver(a.version)));
+  const latest = compatible[0] || null;
+  return {
+    ok: true,
+    checked_at: new Date().toISOString(),
+    manifest_url: manifest.url,
+    plugin_version: pluginVersion,
+    dsh_version: dshVersion,
+    compatible_releases: compatible.map((release) => release.version),
+    latest: latest ? { version: latest.version, engines: latest.engines || null } : null,
+    plugin_update_available: Boolean(latest && compareSemver(latest.version, pluginVersion) > 0),
+  };
+}
+
+async function installPluginComponents({ home, config = {}, targetVersion, onStage = () => {} }) {
+  const stage = (name, message) => {
+    try { onStage(name, message); } catch { /* ignore progress callback errors */ }
+  };
+  const pluginVersion = targetVersion || readPluginMeta().version;
+  if (!pluginVersion || !parseSemver(pluginVersion)) throw new Error('无法确定插件版本');
+  const bundledDir = path.join(here, 'skill', 'omicsds');
+  const bundled = readSkillVersion(bundledDir);
+  if (!bundled.found || bundled.version !== pluginVersion) {
+    throw new Error(`内置 Skill 版本（${bundled.version || '缺失'}）与插件版本（${pluginVersion}）不一致，无法安装`);
+  }
+  stage('checking', '正在检查 CLI 与安装环境…');
+  const existingCli = detectCliCandidate(config);
+  const existingVersion = existingCli.found ? await probeCliVersion(existingCli.path) : '';
+  if (existingCli.found && existingCli.mode === 'custom' && existingVersion !== pluginVersion) {
+    throw new Error('检测到自定义 CLI 路径，无法自动替换。请更新该 CLI，或移除 config.cli / OMICSDS_CLI 配置后重试以改用托管 CLI。');
+  }
+  let cliPath = '';
+  if (existingCli.found && existingVersion === pluginVersion) {
+    cliPath = existingCli.path;
+    stage('cli-ready', `已检测到 OmicsDS CLI ${pluginVersion}，保留现有安装`);
+  } else {
+    stage('checking', '正在检查 Python 与安装环境…');
+    const python = await findPythonRuntime(config);
+    if (!python.found || !python.supported) throw new Error(python.error || '未检测到可用的 Python 3.10+，请先安装 Python 后再重试。');
+    const venvDir = managedVenvDir(home);
+    const venvPython = managedVenvPython(home);
+    if (!isExecutableFile(venvPython)) {
+      stage('creating-env', '正在创建隔离的 CLI 运行环境…');
+      try { fs.mkdirSync(path.dirname(venvDir), { recursive: true }); } catch { /* best effort */ }
+      if (fs.existsSync(venvDir)) {
+        try { fs.rmSync(venvDir, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
+      try {
+        await execFileAsync(python.command, [...python.argsPrefix, '-m', 'venv', venvDir], {
+          timeout: 180000,
+          windowsHide: true,
+          encoding: 'utf8',
+          env: { ...process.env, PYTHONUTF8: '1' },
+          maxBuffer: 8 * 1024 * 1024,
+        });
+      } catch (err) {
+        throw new Error(`创建 CLI 虚拟环境失败：${commandFailureText(err)}`);
+      }
+      if (!isExecutableFile(venvPython)) throw new Error('CLI 虚拟环境创建后未找到 Python 解释器');
+    }
+    stage('installing-cli', `正在安装 OmicsDS CLI ${pluginVersion}…`);
+    const wheel = ((config && typeof config.cliWheel === 'string' && config.cliWheel.trim())
+      || process.env.OMICSDS_CLI_WHEEL
+      || '').trim();
+    let sourceSpec = `omicsds==${pluginVersion}`;
+    if (wheel) {
+      const wheelPath = path.resolve(wheel);
+      if (!fs.existsSync(wheelPath)) throw new Error('指定的 CLI 安装包不存在');
+      sourceSpec = wheelPath;
+    }
+    const pipArgs = ['-m', 'pip', 'install', '--no-input', '--disable-pip-version-check', '--upgrade'];
+    const indexUrl = ((config && typeof config.pipIndexUrl === 'string' && config.pipIndexUrl.trim())
+      || process.env.OMICSDS_PIP_INDEX_URL
+      || '').trim();
+    if (indexUrl) {
+      if (!/^https?:\/\//i.test(indexUrl)) throw new Error('pip 源地址必须以 http(s):// 开头');
+      pipArgs.push('--index-url', indexUrl);
+    }
+    pipArgs.push(sourceSpec);
+    try {
+      await execFileAsync(venvPython, pipArgs, {
+        timeout: 600000,
+        windowsHide: true,
+        encoding: 'utf8',
+        env: { ...process.env, PYTHONUTF8: '1' },
+        maxBuffer: 16 * 1024 * 1024,
+      });
+    } catch (err) {
+      throw new Error(`安装 OmicsDS CLI 失败：${commandFailureText(err)}`);
+    }
+    stage('verifying', '正在校验 CLI 版本…');
+    cliPath = managedCliPath(home);
+    if (!isExecutableFile(cliPath)) throw new Error('CLI 安装完成后未找到可执行文件');
+    const cliVersion = await probeCliVersion(cliPath);
+    if (cliVersion !== pluginVersion) throw new Error(`CLI 安装后版本为 ${cliVersion || '未知'}，与目标版本 ${pluginVersion} 不一致`);
+  }
+  stage('installing-skill', `正在安装 Skill ${pluginVersion}…`);
+  const skillTarget = resolveSkillDir(config);
+  const backupDir = path.join(home, 'runtime', 'backups');
+  let backupPath = '';
+  const hadSkill = fs.existsSync(skillTarget);
+  if (hadSkill) {
+    try {
+      fs.mkdirSync(backupDir, { recursive: true });
+      backupPath = path.join(backupDir, `skill-${Date.now()}`);
+      copySkillTree(skillTarget, backupPath);
+    } catch (err) {
+      throw new Error(`备份旧 Skill 失败：${err?.message || err}`);
+    }
+  }
+  const restoreSkillBackup = () => {
+    try {
+      if (backupPath) {
+        syncSkillDirectory(backupPath, skillTarget);
+      } else if (!hadSkill) {
+        fs.rmSync(skillTarget, { recursive: true, force: true });
+      }
+    } catch { /* best effort rollback */ }
+  };
+  // Update the Skill directory in place instead of deleting it first. On
+  // Windows a directory just deleted can stay in a delete-pending state while
+  // a watcher still holds a handle; recreating the same path then fails with
+  // EPERM. Overwriting regular files inside the existing directory avoids
+  // that window entirely, and a missing first-install directory is still
+  // created normally.
+  try {
+    syncSkillDirectory(bundledDir, skillTarget);
+  } catch (err) {
+    restoreSkillBackup();
+    throw new Error(`安装 Skill 失败：${err?.message || err}`);
+  }
+  stage('verifying', '正在校验 Skill 版本…');
+  const installedSkill = readSkillVersion(skillTarget);
+  if (!installedSkill.found || installedSkill.version !== pluginVersion) {
+    restoreSkillBackup();
+    throw new Error('Skill 安装后版本校验失败');
+  }
+  return { version: pluginVersion, cli_path: cliPath, skill_path: skillTarget };
 }
 
 function callCli(cli, args, home, timeout = 120000, onStart = null) {
@@ -395,9 +956,53 @@ export function apply(ctx, config = {}) {
   const DESTRUCTIVE_WRITE_KINDS = new Set(['delete-dataset', 'delete-content', 'trash-purge']);
   const recoveredWrites = new Map();
   const autoRefreshScheduled = new Set();
+  let componentInstallJob = null;
 
   function nowIso() {
     return new Date().toISOString();
+  }
+
+  function publicComponentJob() {
+    return componentInstallJob ? { ...componentInstallJob } : null;
+  }
+
+  function startComponentInstall() {
+    if (componentInstallJob && ['queued', 'running'].includes(componentInstallJob.status)) return componentInstallJob;
+    const targetVersion = readPluginMeta().version;
+    const job = {
+      id: `components-${Date.now()}-${randomBytes(3).toString('hex')}`,
+      status: 'running',
+      stage: 'checking',
+      message: '正在准备安装…',
+      target_version: targetVersion,
+      started_at: nowIso(),
+      updated_at: nowIso(),
+      error: null,
+      result: null,
+    };
+    componentInstallJob = job;
+    const update = (stage, message) => {
+      job.stage = stage;
+      job.message = message;
+      job.updated_at = nowIso();
+    };
+    (async () => {
+      try {
+        const result = await installPluginComponents({ home, config, targetVersion, onStage: update });
+        job.result = result;
+        job.status = 'done';
+        job.stage = 'done';
+        job.message = `OmicsDS ${targetVersion} 的 CLI 与 Skill 已安装完成`;
+      } catch (err) {
+        job.status = 'failed';
+        job.stage = 'failed';
+        job.error = String(err?.message || err);
+        job.message = '安装失败';
+      } finally {
+        job.updated_at = nowIso();
+      }
+    })();
+    return job;
   }
 
   function downloadsDir() {
@@ -1647,6 +2252,29 @@ export function apply(ctx, config = {}) {
         cli: { found: !!cli, path: cli || '' },
         catalog_cached: fs.existsSync(path.join(home, 'catalog.json')),
       });
+    });
+
+    route('GET', `${API}/components/status`, async (_req, res) => {
+      let jobSnapshot = publicComponentJob();
+      let status = await getComponentStatus(config);
+      const currentJob = publicComponentJob();
+      // An install can finish while the CLI/Skill probes are awaiting. Re-probe
+      // in that case so a "done" job is never paired with stale "not ready" data.
+      if ((jobSnapshot?.id || '') !== (currentJob?.id || '') || (jobSnapshot?.status || '') !== (currentJob?.status || '')) {
+        jobSnapshot = currentJob;
+        status = await getComponentStatus(config);
+      }
+      sendJson(res, 200, { ...status, install_job: jobSnapshot });
+    });
+
+    route('POST', `${API}/components/install`, async (_req, res) => {
+      const job = startComponentInstall();
+      sendJson(res, 200, { ok: true, job: publicComponentJob() });
+    });
+
+    route('GET', `${API}/updates/check`, async (_req, res) => {
+      const result = await checkForUpdates(config);
+      sendJson(res, 200, result);
     });
 
     route('GET', `${API}/catalog`, async (_req, res) => {

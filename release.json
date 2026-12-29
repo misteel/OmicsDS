@@ -1,0 +1,12 @@
+{
+  "schema": "omicsds-release/v1",
+  "releases": [
+    {
+      "version": "1.0.0",
+      "engines": {
+        "dsh": "^0.3.0-rc.3 || ^0.4.0-alpha.2"
+      },
+      "python": ">=3.10"
+    }
+  ]
+}

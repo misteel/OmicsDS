@@ -3416,6 +3416,129 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function GateStatusRow({ label, ok, detail }) {
+      return h('div', {
+        className: `od-gate-row${ok === true ? ' od-gate-row-ok' : ok === false ? ' od-gate-row-warn' : ''}`,
+      },
+        h('span', { className: 'od-gate-row-k' }, label),
+        h('span', { className: 'od-gate-row-v' }, detail),
+      );
+    }
+
+    function OnboardingGate({ status, job, onInstall, onRetry }) {
+      const loading = status.status === 'loading' || status.status === 'idle';
+      const data = status.status === 'ready' ? status.data : null;
+      const pluginVersion = data?.plugin_version || '';
+      const cli = data?.cli || {};
+      const skill = data?.skill || {};
+      const python = data?.python || {};
+      const running = Boolean(job && ['running', 'queued'].includes(job.status));
+      const failed = Boolean(job && job.status === 'failed');
+      const pythonSupported = Boolean(python.found && python.supported);
+      const needsCli = !(cli.found && cli.matches);
+      const needsSkill = !(skill.found && skill.matches);
+      const customCliBlocked = Boolean(cli.found && cli.mode === 'custom' && !cli.matches);
+      const pythonBlocked = Boolean(needsCli && !pythonSupported);
+      const canInstall = Boolean(data && status.status === 'ready' && !running && !customCliBlocked && !pythonBlocked);
+      const cliText = cli.found
+        ? `${cli.version ? `v${cli.version}` : '版本未知'}${cli.matches ? ' · 与插件一致' : ` · 需要 v${pluginVersion}`}${cli.auto_update_skipped ? ' · 自动更新已跳过（开发/自定义安装）' : ''}`
+        : '未安装';
+      const skillText = skill.found
+        ? `${skill.version ? `v${skill.version}` : '版本未知'}${skill.matches ? ' · 与插件一致' : ` · 需要 v${pluginVersion}`}`
+        : '未安装';
+      const pythonText = loading ? '检查中…'
+        : pythonSupported ? `已检测到 Python ${python.version}`
+          : python.found ? `Python ${python.version} 版本过低（需要 3.10+）`
+            : '未检测到 Python 3.10+';
+      const dshText = data?.dsh_version ? `${data.dsh_version} · 插件 v${pluginVersion}` : '未能读取版本（插件已由 DSH 加载）';
+      const installLabel = needsCli && needsSkill ? `安装 CLI 与 Skill ${pluginVersion}`
+        : needsSkill ? `安装 Skill ${pluginVersion}`
+          : needsCli ? `安装 CLI ${pluginVersion}`
+            : `同步组件 ${pluginVersion}`;
+      const actionLabel = running ? '正在安装…'
+        : customCliBlocked ? '自定义 CLI 版本不一致'
+          : pythonBlocked ? '请先安装 Python 3.10+'
+            : failed ? '重试安装' : installLabel;
+      return h('div', { className: 'od-gate' },
+        h('div', { className: 'od-gate-card' },
+          h('div', { className: 'od-gate-hero' },
+            h(AboutMark),
+            h('div', { className: 'od-gate-eyebrow' }, 'OMICSDS · 首次使用向导'),
+            h('h1', { className: 'od-gate-title' }, data ? `安装 OmicsDS ${pluginVersion}` : '欢迎使用 OmicsDS'),
+            h('p', { className: 'od-gate-lead' }, 'OmicsDS 是本地优先的组学数据管理工具，由三部分组成：DSH 插件提供界面与桥接，Python CLI 负责数据读写、下载与元数据管理，Skill 负责指导 Agent 按同一套规范操作数据。三者版本必须保持同步，完成本步骤前不会进入主界面。'),
+          ),
+          loading ? h('div', { className: 'od-gate-progress', role: 'status' }, '正在检查本机组件状态…')
+            : status.status === 'error' ? h('div', { className: 'od-gate-error', role: 'alert' }, `无法检测组件状态：${status.error || '未知错误'}`)
+              : h('div', { className: 'od-gate-status' },
+                h(GateStatusRow, { label: 'Python 运行环境', ok: pythonSupported, detail: pythonText }),
+                h(GateStatusRow, { label: 'OmicsDS CLI', ok: Boolean(cli.found && cli.matches), detail: cliText }),
+                h(GateStatusRow, { label: 'OmicsDS Skill', ok: Boolean(skill.found && skill.matches), detail: skillText }),
+                h(GateStatusRow, { label: 'DSH 版本', ok: undefined, detail: dshText }),
+                cli.hint ? h('p', { className: 'od-gate-note' }, cli.hint) : null,
+              ),
+          running ? h('div', { className: 'od-gate-progress', role: 'status', 'aria-live': 'polite' }, job?.message || '正在安装…') : null,
+          failed ? h('div', { className: 'od-gate-error', role: 'alert' }, job?.error || '安装失败，请重试') : null,
+          h('div', { className: 'od-gate-actions' },
+            h('button', {
+              type: 'button', className: 'od-btn od-btn-primary od-gate-install',
+              disabled: !canInstall,
+              'aria-busy': running ? 'true' : undefined,
+              onClick: onInstall,
+            }, actionLabel),
+            h('button', {
+              type: 'button', className: 'od-btn od-gate-recheck',
+              disabled: running,
+              onClick: onRetry,
+            }, '重新检查已安装状态'),
+          ),
+          h('p', { className: 'od-gate-note' }, needsCli
+            ? '安装会创建一个用户目录下的独立 Python 运行环境并安装同版本 OmicsDS CLI，同时把随插件打包的 Skill 备份旧目录后复制到用户技能目录；无需管理员权限，不会改动你的本地数据。需要系统已安装 Python 3.10 或更高版本。'
+            : '安装会把随插件打包的 Skill 备份旧目录后复制到用户技能目录；无需管理员权限，不会改动你的本地数据或现有 CLI。'),
+          h('div', { className: 'od-gate-links' },
+            h('a', { href: 'https://www.python.org/downloads/', target: '_blank', rel: 'noreferrer noopener' }, '安装 Python'),
+            h('a', { href: 'https://www.gnu.org/licenses/gpl-3.0.html', target: '_blank', rel: 'noreferrer noopener' }, 'GNU GPLv3 许可'),
+          ),
+        ),
+      );
+    }
+
+    function VersionUpdatePanel({ updateCheck, componentStatus, onRefresh }) {
+      const statusData = componentStatus.data || {};
+      const cli = statusData.cli || {};
+      const skill = statusData.skill || {};
+      const loading = updateCheck.status === 'loading' || updateCheck.status === 'idle';
+      const data = updateCheck.status === 'ready' ? updateCheck.data : null;
+      const pluginVersion = statusData.plugin_version || data?.plugin_version || '—';
+      const componentsReady = Boolean(statusData.ready);
+      const cliDetail = cli.found
+        ? `v${cli.version || '未知'}${cli.matches ? ' · 与插件一致' : ` · 与插件 v${pluginVersion} 不一致`}${cli.auto_update_skipped ? ' · 开发/自定义安装，自动更新已跳过' : ''}`
+        : '未安装';
+      const skillDetail = skill.found
+        ? `v${skill.version || '未知'}${skill.matches ? ' · 与插件一致' : ` · 与插件 v${pluginVersion} 不一致`}`
+        : '未安装';
+      return h('div', { className: 'od-update-panel' },
+        h('p', { className: 'od-update-sub' }, '插件、CLI 与 Skill 使用同一版本号发布。点击版本按钮时会检查一次更新；插件本身的更新由 DSH 插件列表完成，CLI 与 Skill 由本插件在确认后同步安装。'),
+        h('div', { className: 'od-update-cards' },
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS 插件'), h('span', { className: 'od-update-card-v' }, `v${pluginVersion}${data?.latest && data.plugin_update_available ? ` → 可更新至 v${data.latest.version}` : ''}`)),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, '当前 DSH'), h('span', { className: 'od-update-card-v' }, data?.dsh_version || statusData.dsh_version || '版本未知')),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS CLI'), h('span', { className: 'od-update-card-v' }, cliDetail)),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS Skill'), h('span', { className: 'od-update-card-v' }, skillDetail)),
+        ),
+        loading ? h('p', { className: 'od-update-result' }, '正在检查更新…')
+          : updateCheck.status === 'error' ? h('p', { className: 'od-update-result od-update-result-error', role: 'alert' }, `检查更新失败：${updateCheck.error || '未知错误'}`)
+            : data ? (data.plugin_update_available && data.latest
+              ? h('p', { className: 'od-update-result od-update-result-update' }, `发现兼容当前 DSH ${data.dsh_version} 的新版本 v${data.latest.version}。请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新 OmicsDS 插件；插件更新后，首次打开会要求把 CLI 与 Skill 同步更新到新版本。`)
+              : componentsReady
+                ? h('p', { className: 'od-update-result' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），CLI 与 Skill 版本与插件一致。`)
+                : h('p', { className: 'od-update-result od-update-result-update' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），但 CLI 或 Skill 尚未与插件版本同步；请返回主界面按提示完成安装。`))
+              : h('p', { className: 'od-update-result' }, '尚未检查更新。'),
+        h('div', { className: 'od-update-actions' },
+          h('button', { type: 'button', className: 'od-btn', onClick: onRefresh, disabled: loading }, loading ? '正在检查…' : '重新检查更新'),
+        ),
+        h('p', { className: 'od-gate-note' }, '插件本身的更新请在 DSH 的 Plugins → Installed（npm 安装副本会在打开列表时检查 registry 更新）或 Discover 中完成，本插件不会替换自己的运行文件；CLI 与 Skill 不会自动替换，只有你确认后才会安装。'),
+      );
+    }
+
     function Panel({ pickDirectory }) {
       const [state, setState] = React.useState(() => ({ loading: !catalogMemory, error: null, catalog: catalogMemory }));
       const [libraryScope, setLibraryScope] = React.useState(() => savedView?.libraryScope || 'all');
@@ -3479,12 +3602,51 @@ window.__ModuleLoader__.load({
       const [feedbackError, setFeedbackError] = React.useState('');
       const [snowEggOn, setSnowEggOn] = React.useState(readSnowEggOn);
       const [aboutEggClicked, setAboutEggClicked] = React.useState(readAboutEggClicked);
+      const [componentStatus, setComponentStatus] = React.useState({ status: 'loading', data: null, error: '' });
+      const [componentJob, setComponentJob] = React.useState(null);
+      const [updateCheck, setUpdateCheck] = React.useState({ status: 'idle', data: null, error: '' });
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
       const aboutButtonRef = React.useRef(null);
       const aboutBackRef = React.useRef(null);
       const aboutReturnFocusRef = React.useRef('privacy');
+      const gateReady = Boolean(componentStatus.data?.ready);
+      const componentJobRunning = Boolean(componentJob && ['running', 'queued'].includes(componentJob.status));
+      const componentJobId = componentJob?.id || '';
+      const updateAvailable = updateCheck.status !== 'idle' && Boolean(updateCheck.data?.plugin_update_available);
+      const refreshComponentStatus = React.useCallback(async () => {
+        setComponentStatus((s) => ({ status: 'loading', data: s.data, error: '' }));
+        try {
+          const data = await api('/components/status');
+          setComponentStatus({ status: 'ready', data, error: '' });
+          if (data && data.install_job) setComponentJob(data.install_job);
+          return data;
+        } catch (err) {
+          setComponentStatus((s) => ({ status: 'error', data: s.data, error: err?.message || String(err) }));
+          return null;
+        }
+      }, []);
+      const startComponentInstall = React.useCallback(async () => {
+        try {
+          const result = await api('/components/install', { method: 'POST' });
+          if (result?.job) setComponentJob(result.job);
+          else setComponentJob({ status: 'failed', error: 'Host 未返回安装任务', message: '安装失败' });
+        } catch (err) {
+          setComponentJob({ status: 'failed', error: err?.message || String(err), message: '安装失败' });
+        }
+      }, []);
+      const refreshUpdateCheck = React.useCallback(async () => {
+        setUpdateCheck((s) => ({ status: 'loading', data: s.data, error: '' }));
+        try {
+          const data = await api('/updates/check');
+          setUpdateCheck({ status: 'ready', data, error: '' });
+          return data;
+        } catch (err) {
+          setUpdateCheck((s) => ({ status: 'error', data: s.data, error: err?.message || String(err) }));
+          return null;
+        }
+      }, []);
       const closeAbout = React.useCallback(() => {
         setAboutOpen(false);
         setAboutView('home');
@@ -3518,13 +3680,20 @@ window.__ModuleLoader__.load({
         if (view === 'tip') { setTipPlatform('alipay'); setTipAmount(null); }
         setAboutView(view);
       }, []);
+      const openUpdateView = React.useCallback(() => {
+        openAboutView('update');
+        refreshComponentStatus();
+        refreshUpdateCheck();
+      }, [openAboutView, refreshComponentStatus, refreshUpdateCheck]);
       const openThanksEgg = React.useCallback(() => {
         writeAboutEggClicked();
         setAboutEggClicked(true);
         openAboutView('thanks');
       }, [openAboutView]);
       const backToAbout = React.useCallback(() => {
-        const returnTo = aboutReturnFocusRef.current === 'thanks' ? 'tip' : aboutReturnFocusRef.current;
+        const returnTo = aboutReturnFocusRef.current === 'thanks' ? 'tip'
+          : aboutReturnFocusRef.current === 'update' ? 'version'
+            : aboutReturnFocusRef.current;
         setFeedbackError('');
         setAboutView('home');
         requestAnimationFrame(() => {
@@ -3781,6 +3950,43 @@ window.__ModuleLoader__.load({
       }, [rememberCatalog]);
 
       React.useEffect(() => { load(false); }, [load]);
+      React.useEffect(() => { refreshComponentStatus(); }, [refreshComponentStatus]);
+      React.useEffect(() => {
+        if (!componentJobRunning) return undefined;
+        let cancelled = false;
+        let timer = null;
+        const poll = async () => {
+          try {
+            const data = await api('/components/status');
+            if (cancelled) return;
+            setComponentStatus({ status: 'ready', data, error: '' });
+            if (data && data.install_job) {
+              setComponentJob(data.install_job);
+              if (!['running', 'queued'].includes(data.install_job.status)) return;
+            }
+            timer = setTimeout(poll, 700);
+          } catch {
+            if (!cancelled) timer = setTimeout(poll, 1200);
+          }
+        };
+        timer = setTimeout(poll, 500);
+        return () => {
+          cancelled = true;
+          clearTimeout(timer);
+        };
+      }, [componentJobRunning, componentJobId]);
+      React.useEffect(() => {
+        if (!gateReady || updateCheck.status !== 'idle') return;
+        refreshUpdateCheck();
+      }, [gateReady, updateCheck.status, refreshUpdateCheck]);
+      React.useEffect(() => {
+        if (gateReady || !aboutOpen) return;
+        setAboutOpen(false);
+        setAboutView('home');
+        setIntroTab('concept');
+        setTipPlatform('alipay');
+        setTipAmount(null);
+      }, [gateReady, aboutOpen]);
       React.useEffect(() => {
         let stopped = false;
         let timer = null;
@@ -3930,6 +4136,16 @@ window.__ModuleLoader__.load({
           setEditOpen(false);
         }
       }, [state.catalog, selectedKey, selected]);
+      if (!gateReady) {
+        return h('div', { className: 'od-root od-gate-root' },
+          h(OnboardingGate, {
+            status: componentStatus,
+            job: componentJob,
+            onInstall: startComponentInstall,
+            onRetry: refreshComponentStatus,
+          }),
+        );
+      }
       const totalSize = datasets.reduce((n, d) => n + (Number(d.size_gib) || 0), 0);
       const onlineCount = libraries.filter((l) => l.online).length;
       const offline = libraries.filter((l) => !l.online);
@@ -4606,10 +4822,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-title-row' },
             h('h1', { className: 'od-title' }, 'OmicsDS'),
             h('button', {
-              type: 'button', ref: aboutButtonRef, className: 'od-aboutbtn',
+              type: 'button', ref: aboutButtonRef,
+              className: 'od-aboutbtn',
+              'data-update': updateAvailable ? 'true' : undefined,
               onClick: openAbout,
-              'aria-label': '关于 OmicsDS', title: '关于 OmicsDS', 'aria-haspopup': 'dialog',
-            }, h(InfoIcon), aboutEggClicked ? null : h(AboutSantaHat)),
+              'aria-label': '关于 OmicsDS',
+              title: updateAvailable ? '关于 OmicsDS · 有可用更新' : '关于 OmicsDS', 'aria-haspopup': 'dialog',
+            }, h(InfoIcon), aboutEggClicked ? null : h(AboutSantaHat),
+              updateAvailable ? h('span', { className: 'od-about-update-dot', 'aria-hidden': true }) : null,
+            ),
           ),
           h('div', { className: 'od-sub' }, hud),
         ),
@@ -4664,7 +4885,8 @@ window.__ModuleLoader__.load({
             : aboutView === 'license' ? '版本与许可'
               : aboutView === 'tip' ? '赞赏支持'
                 : aboutView === 'thanks' ? '致用户'
-                  : '关于 OmicsDS';
+                  : aboutView === 'update' ? '版本与更新'
+                    : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
@@ -4716,9 +4938,16 @@ window.__ModuleLoader__.load({
         h('div', { className: 'od-about-links' },
           h('div', { className: 'od-about-pair od-about-versionrow' },
             h('button', {
-              type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'version',
-              onClick: () => setToast('内容稍后补充'),
-            }, aboutVersion),
+              type: 'button',
+              className: `od-about-linkbtn od-about-versionbtn${updateAvailable ? ' od-about-versionbtn-update' : ''}`,
+              'data-about-action': 'version',
+              'aria-label': updateAvailable ? `${aboutVersion}，发现可用更新，查看版本与更新` : `${aboutVersion}，查看版本与更新`,
+              title: updateAvailable ? '发现可用更新，查看版本与更新' : '查看版本与更新',
+              onClick: openUpdateView,
+            },
+              updateAvailable ? h('span', { className: 'od-about-version-arrow', 'aria-hidden': true }, '↑') : null,
+              aboutVersion,
+            ),
             h('button', {
               type: 'button', className: 'od-about-linkbtn od-about-licensebtn', 'data-about-action': 'license',
               'aria-label': '许可声明', title: '查看 GNU GPLv3 许可声明',
@@ -4836,6 +5065,10 @@ window.__ModuleLoader__.load({
             href: 'https://www.gnu.org/licenses/gpl-3.0.html', target: '_blank', rel: 'noreferrer noopener',
           }, 'GNU GPLv3 全文'), '；完整许可文本也包含在项目的 LICENSE 文件中。'),
         ),
+      );
+      const updateView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h(VersionUpdatePanel, { updateCheck, componentStatus, onRefresh: refreshUpdateCheck }),
       );
       const thanksView = h(React.Fragment, null,
         h(ThanksDecor),
@@ -4961,6 +5194,7 @@ window.__ModuleLoader__.load({
         onMouseDown: (e) => { if (e.target === e.currentTarget) closeAbout(); },
       }, h('div', {
         className: `od-modal od-modal-about${aboutView === 'thanks' ? ' od-modal-thanks' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-about-title',
+        'data-about-view': aboutView,
         ref: aboutDialogRef,
       },
         h('div', { className: aboutView === 'thanks' ? 'od-modal-head od-thanks-head' : 'od-modal-head' },
@@ -4989,7 +5223,8 @@ window.__ModuleLoader__.load({
                 : aboutView === 'license' ? licenseView
                   : aboutView === 'tip' ? tipView
                     : aboutView === 'thanks' ? thanksView
-                      : aboutHome,
+                      : aboutView === 'update' ? updateView
+                        : aboutHome,
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -6056,6 +6291,45 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .od-modal-actions-split { justify-content: space-between; }
 .od-toast { position: fixed; right: 24px; bottom: 24px; z-index: 60; max-width: min(360px, calc(100vw - 48px)); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--od-border-strong); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: var(--od-shadow-sm); font-size: 12.5px; line-height: 1.5; pointer-events: none; }
+.od-aboutbtn[data-update="true"] { color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--od-surface-subtle)); }
+.od-about-update-dot { position: absolute; bottom: -2px; right: -2px; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; background: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px var(--dsw-alias-bg-base); pointer-events: none; }
+.od-about-version-arrow { display: inline-block; margin-right: 4px; font-weight: 700; line-height: 1; }
+.od-about-versionbtn-update { color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.od-about-versionbtn-update:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-base)); }
+.od-modal-about[data-about-view="update"] { width: min(500px, 100%); }
+.od-update-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.od-update-sub { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.6; }
+.od-update-cards { display: flex; flex-direction: column; gap: 6px; }
+.od-update-card { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--od-surface-subtle); }
+.od-update-card-k { flex: none; font-size: 12px; font-weight: 550; color: var(--od-label-secondary); }
+.od-update-card-v { min-width: 0; font-size: 12px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.od-update-result { margin: 0; padding: 9px 11px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--dsw-alias-bg-base); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.od-update-result-update { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 46%, var(--od-border-subtle)); color: var(--dsw-alias-brand-primary); }
+.od-update-result-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, var(--od-border-subtle)); color: var(--od-text-error); }
+.od-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.od-gate-root { align-items: center; justify-content: center; overflow-y: auto; padding: 28px; box-sizing: border-box; }
+.od-gate { width: min(580px, 100%); margin: auto; }
+.od-gate-card { display: flex; flex-direction: column; gap: 16px; padding: 26px 28px 22px; border: 1px solid var(--od-border-strong); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--od-shadow-lg); box-sizing: border-box; }
+.od-gate-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.od-gate-hero .od-about-mark { width: 56px; height: 56px; margin-bottom: 4px; }
+.od-gate-eyebrow { font-size: 10.5px; font-weight: 600; line-height: 1.4; letter-spacing: .12em; color: var(--od-label-secondary); }
+.od-gate-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35; letter-spacing: 0; }
+.od-gate-lead { margin: 2px 0 0; max-width: 460px; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.65; }
+.od-gate-status { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.od-gate-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 11px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--od-surface-subtle); }
+.od-gate-row-k { flex: none; font-size: 12.5px; font-weight: 550; line-height: 1.5; }
+.od-gate-row-v { min-width: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.od-gate-row-ok .od-gate-row-v { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 72%, var(--dsw-alias-label-primary)); }
+.od-gate-row-warn .od-gate-row-v { color: var(--od-text-warn); }
+.od-gate-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.od-gate-install, .od-gate-recheck { min-height: 34px; padding: 7px 16px; box-sizing: border-box; justify-content: center; }
+.od-gate-install { font-weight: 600; }
+.od-gate-progress { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, var(--od-border-subtle)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.od-gate-error { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, var(--od-border-subtle)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent); color: var(--od-text-error); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.od-gate-note { margin: 0; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.6; }
+.od-gate-links { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; }
+.od-gate-links a { color: var(--dsw-alias-label-primary); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+.od-gate-links a:hover { color: var(--dsw-alias-brand-primary); }
 @media (max-width: 1000px) {
   .od-table .od-listhead, .od-table .od-row, .od-table.od-table-with-lib .od-listhead, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(0, 1fr) minmax(112px, .68fr) minmax(166px, .9fr) 76px; column-gap: 14px; }
   .od-col-species, .od-cell-species, .od-col-lib, .od-cell-lib { display: none; }
@@ -6078,6 +6352,16 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 @media (max-width: 560px) {
   .od-title { font-size: 18px; }
   .od-modal-about { padding: 16px 18px 14px; }
+  .od-gate-root { padding: 12px; justify-content: flex-start; }
+  .od-gate { margin: auto; }
+  .od-gate-card { padding: 20px 16px 18px; gap: 13px; }
+  .od-gate-title { font-size: 18px; }
+  .od-gate-row { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .od-gate-row-v { text-align: left; }
+  .od-gate-actions { flex-direction: column; align-items: stretch; }
+  .od-gate-install, .od-gate-recheck { width: 100%; }
+  .od-update-card { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .od-update-card-v { text-align: left; }
   .od-about-links { gap: 7px; }
   .od-tip-amounts { right: calc(50% + 92px); width: 60px; }
   .od-tip-amount { padding: 6px 2px; font-size: 11.5px; }
@@ -6169,6 +6453,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,
           tipQrSelection,
+          OnboardingGate, VersionUpdatePanel,
         },
         enumerable: false,
       });

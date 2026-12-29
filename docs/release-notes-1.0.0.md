@@ -1,10 +1,10 @@
 # OmicsDS 1.0.0 发行说明
 
-- 版本：`omicsds 1.0.0`（CLI / Python）与 `omicsds-dsh-plugin 1.0.0`（DSH 插件）
-- 状态：**发布候选（Release Candidate，2026-12-29）**。最终 Git 标签、GitHub Release 与发布分发由维护者确认后执行。
+- 版本：`omicsds 1.0.0`（CLI / Python）、`omicsds-dsh-plugin 1.0.0`（DSH 插件）与 `omicsds` Skill `1.0.0`（仓库与插件内置副本）
+- 状态：**发布候选（Release Candidate，2026-12-29）**。最终 Git 标签、GitHub Release、npm/PyPI 发布与插件索引分发由维护者确认后执行。
 - 许可证：GPL-3.0-or-later
 - 环境要求：Python `>=3.10`；DSH `^0.3.0-rc.3 || ^0.4.0-alpha.2`
-- 版本统一：此前开发版 CLI `0.2.11` 与插件 `0.5.15` 的版本号自 1.0.0 起统一为 `1.0.0`。
+- 版本统一：此前开发版 CLI `0.2.11` 与插件 `0.5.15` 的版本号自 1.0.0 起统一为 `1.0.0`；Skill 自 1.0.0 起在 frontmatter 声明 `version: 1.0.0`，后续每次发布三个组件保持同版本。
 
 ## 本版内容
 
@@ -12,22 +12,35 @@ OmicsDS 是面向个人与小型团队的本地组学数据资产管理工具：
 
 - **CLI 与库管理**：多库注册表、新建/登记/重命名库、`search` / `show`、`refresh` / `verify`、迁移计划与执行、可复用资产晋升、下载与内容删除、回收站恢复/永久清空，以及 `dataset.yaml`、`components.tsv`、`downloads.tsv`、`component_files.tsv`、`manifest.tsv` 等一致化写入与索引重建。
 - **数据安全与恢复**：跨进程状态锁与库锁、提交前并发编辑合并保护、Windows junction 非递归删除、下载/ingest 提交临界保护、下载停止与暂存清理、写任务持久化与待处理操作确认、下载完成后的目录刷新补偿、重定向逐跳限制、内容大小口径统一等。
-- **DSH 插件**：原生风格的数据集列表、详情、编辑、下载/暂停/继续/取消、回收站、添加库与库重命名；下载目录面板、批量下载确认、焦点陷阱与键盘页签；「关于」弹窗与「版本与许可」「产品介绍 / 使用教程」「隐私声明」「问题反馈」等子页；「联系开发者」与反馈双出口（GitHub Issue / 本机邮件客户端）。
+- **DSH 插件**：原生风格的数据集列表、详情、编辑、下载/暂停/继续/取消、回收站、添加库与库重命名；下载目录面板、批量下载确认、焦点陷阱与键盘页签；「关于」弹窗与「版本与许可」「版本与更新」「产品介绍 / 使用教程」「隐私声明」「问题反馈」等子页；「联系开发者」与反馈双出口（GitHub Issue / 本机邮件客户端）。
+- **首次使用门禁与一键安装**：CLI 或 Skill 缺失、版本与插件不一致时，插件只显示欢迎/安装页，不进入主界面；页面不提供「跳过」「稍后再说」或关闭入口，Esc 也不关闭，并列出插件、CLI、Skill 三部分介绍与 Python、CLI、Skill、DSH 状态。用户点击「安装 CLI 与 Skill 1.0.0」（或仅缺一项时的对应按钮）后，Host 单飞安装：检查插件内置 Skill 版本、查找 Python 3.10+、在 `<home>/runtime/cli-venv` 创建隔离 venv 并安装 `omicsds==1.0.0`（支持 `config.cliWheel`/`OMICSDS_CLI_WHEEL` 本地 wheel 与 `config.pipIndexUrl`/`OMICSDS_PIP_INDEX_URL` 镜像），备份旧 Skill 后原地覆盖 `~/.agents/skills/omicsds/` 中的同名文件并清理旧目录多出的条目（不先删除技能目录，避免 Windows 上目录被占用时重建报 EPERM），最后校验 CLI 与 Skill 版本都等于插件版本。匹配的可编辑/自定义/PATH CLI 不会被覆盖，只补装缺少的 Skill；显式自定义 CLI 版本不一致时拒绝自动替换并提示更新或移除自定义配置；可编辑或 PATH 中的 CLI 落后时会创建并使用托管 CLI，但保留原安装；只有托管 CLI 会在用户确认的同步安装中更新。缺少 Python 3.10+ 时按钮禁用或安装失败并给出明确错误；失败时门禁保持、旧 Skill 保留，可重试。
+- **版本与更新检查**：点击关于页版本按钮不再显示占位提示，而是打开「版本与更新」子页并重新读取组件状态与 `release.json`；发现兼容当前 DSH 的新版本时，版本按钮前显示向上箭头并强调，关于按钮上显示更新标记。`release.json` 位于仓库根目录（`schema: omicsds-release/v1`），每项含 `version`、`engines.dsh` 与 `python`；Host 按运行中的 DSH 版本与 SemVer 规则筛选兼容 release（`^0.3.0-rc.3` 不接受 `0.4.0-rc.1`，`^0.4.0-alpha.2` 不接受 `0.4.1-rc.1` 等），取最高兼容版本。更新请求仅由 Host 发起，默认 HTTPS、8 秒超时（可配置）、校验响应大小/JSON/版本/engines 与重定向最终地址；仓库未公开或清单不可达时只显示检查失败提示，不影响本地功能。插件本身不在运行时替换自己：发现新版本后引导用户前往 DSH 的 Plugins → Installed（npm 安装副本会在打开列表时检查 registry 更新）或 Discover 插件市场更新；插件升级后首次打开，门禁会要求把 CLI 与 Skill 同步到新版本。
 - **关于页彩蛋与「致用户」子页**：主页「关于」按钮缩为 21×21px（原 28px 的 3/4），正上方戴直立红白圣诞帽（仅首次点击圆角矩形彩蛋按钮前显示，点击后隐藏并持久记录）；关于页底部圣诞雪橇彩蛋按钮打开全窗口圣诞冬夜主题的「致用户」页，致谢词头尾相接无缝循环，并含「去 GitHub 给我 Star」与「打赏开发者」两个入口。
 - **赞赏支持子页**：平台切换居中排列「支付宝 / 微信」，默认支付宝；微信直接展示赞赏码，支付宝二维码水平居中，左侧绝对定位避让 ¥1、¥5、¥10、¥20 定额按钮与「其他金额」按钮（不提供自定义金额输入与骰子随机）；未选择/「其他金额」展示通用收款码并显示“赞赏支持 OmicsDS”，定额展示对应固定金额码并只显示“¥X”；6 张二维码均为本地内嵌 data URL，不联网加载。
 - **下雪彩蛋**：「致用户」页「返回关于」右侧的开关（默认关闭）开启并回到插件页后，插件区域内飘雪并随时间在按钮、标签页、搜索框、筛选器、标题/文字行等独立元素顶边缓慢积雪；所有卡片类容器（详情/编辑大卡片、数据集列表、空态、提示条、下载/菜单弹层）只在最外顶边积雪，内部不积雪；下载目录与下拉菜单浮层盖住雪景。开关状态与累积下雪时长写入 `localStorage`，切出插件页再切回或重新加载后仍保持下雪与原有积雪；关闭开关立即清除；`prefers-reduced-motion` 下停用。滚动致谢文案含下雪彩蛋介绍。
-- **数据管理 Skill**：本地数据核查、复用检查、元数据与并发写约束、收尾建议；仓库 `skills/omicsds/` 与本机安装副本保持一致。
+- **数据管理 Skill**：本地数据核查、复用检查、元数据与并发写约束、收尾建议；frontmatter 声明 `version: 1.0.0`，与 CLI/插件同版本。仓库 `skills/omicsds/`、插件包内置的 `packages/dsh-plugin/skill/omicsds/` 与本机安装副本保持一致；普通用户经欢迎门禁自动安装，无需手工复制。
 
 ## 验证基线（2026-12-29）
 
 - Python 3.12.14：`python -m unittest discover -s tests` 全量 **167 项通过**。
-- Node 24.13.1：`tests/test_*.mjs` 共 **11 个测试文件全部通过**（插件 Host/Client、安全、队列、写恢复、下载刷新、文件策略、License/Skill 契约、客户端 UI 契约等）。
-- 静态与发布前检查：`node --check packages/dsh-plugin/client.js`、`node --check packages/dsh-plugin/index.js`、`git diff --check` 通过；当前跟踪树隐私扫描无真实后端口令/本机路径命中；`npm pack --dry-run` 结构检查通过（9 个文件）；Skill 仓库与安装副本哈希一致。
+- Node 24.13.1：`tests/test_*.mjs` 共 **12 个测试文件全部通过**（插件 Host/Client、安全、队列、写恢复、下载刷新、文件策略、License/Skill 契约、客户端 UI 契约，以及新增的组件状态/更新检查/托管安装与升级测试）。
+- 静态与发布前检查：`node --check packages/dsh-plugin/client.js`、`node --check packages/dsh-plugin/index.js`、`git diff --check` 通过；当前跟踪树隐私扫描无真实后端口令/本机路径命中；`npm pack --dry-run` 结构检查通过（11 个文件，含 `skill/omicsds/SKILL.md` 与 `LICENSE`）；Skill 仓库与插件内置副本哈希一致，`release.json`、`pyproject.toml`、`src/omicsds/__init__.py`、插件 `package.json` 与 Skill frontmatter 版本均为 `1.0.0`。
+- 新增测试覆盖：本地 HTTP 清单的 `engines.dsh` 兼容筛选（含预发布版本元组与 `^`/`~` 上界规则）、HTTP 错误/无效 JSON/无效 engines/超时/非本机 HTTP 与缺失 DSH 版本、显式自定义与可编辑 CLI 保护、Python 缺失错误、仅补装 Skill、无 CLI 时隔离 venv 全新安装（合成 wheel）与 0.9.0→1.0.0 托管 CLI 升级及旧 Skill 备份；界面门禁与版本面板通过静态契约和渲染断言检查。
 - 关于页/致谢页/下雪彩蛋已通过契约测试与系统级即时截图走查；历史完整审计证据（数据安全、协助测试、DSH 兼容性、可访问性等）保存在维护者本地 `audit/release/1.0.0/`，不随公开仓库分发。
+- 实机走查（2026-12-29，Windows 11 + DSH `0.4.0-rc.1`，真实本地库全程只读）：首次打开插件显示不可跳过的欢迎门禁（检测到 Python 3.14.5、版本一致的可编辑 CLI 1.0.0、缺少版本的旧 Skill）；点击「安装 Skill 1.0.0」后真实写入 `version: 1.0.0` 的 Skill 并自动进入主界面；「关于 → Version 1.0.0 → 版本与更新」子页正常显示插件/DSH/CLI/Skill 状态与「重新检查更新」。默认 GitHub raw `release.json` 因仓库尚未公开返回 HTTP 404，子页如实显示「检查更新失败：无法获取发布清单：HTTP 404」。实机过程中发现并修复：Windows 上先删除技能目录再立即重建会被仍持有旧目录句柄的进程阻塞（`EPERM: operation not permitted, mkdir`），且回滚同样失败；安装器改为**备份后原地覆盖同名文件并清理旧目录多出的条目**，不再删除技能目录，门禁/更新自动测试与真实界面安装复测均通过，旧 Skill 已保留在 `<home>/runtime/backups/`。
 
-## 安装（干净环境）
+## 安装
 
-DSH 插件不包含 Python CLI、依赖与 Skill，需要分别安装：
+### 普通用户（发布后的目标流程）
+
+1. 在 DSH 中安装 `omicsds-dsh-plugin@1.0.0`：当插件发布到 npm/插件索引后，可通过 **Plugins → Discover** 添加维护者提供的索引并安装，或由 DSH 插件管理器从 npm 安装；当前候选尚未发布到 npm/PyPI，可先以本地目录 `packages/dsh-plugin` 安装。
+2. 打开左侧栏「OmicsDS」。若本机还没有匹配版本的 CLI 与 Skill，会先进入不可跳过的欢迎门禁；页面显示 Python/CLI/Skill/DSH 状态。
+3. 系统需已安装 **Python 3.10+**。点击「安装 CLI 与 Skill 1.0.0」，插件会创建 `<home>/runtime/cli-venv` 隔离环境、从 PyPI 安装 `omicsds==1.0.0`（或配置的 wheel/镜像源），并写入随包内置的 Skill；等待显示完成并自动进入主界面。
+4. 新开一个 DSH 会话后，Agent 即可使用 `omicsds` Skill。插件后续有新版本时，按「版本与更新」提示在 DSH 的 Plugins → Installed 或 Discover 中更新插件，再次打开时门禁会引导同步 CLI 与 Skill。
+
+> 发布前提：`omicsds` 尚未发布到 PyPI，`omicsds-dsh-plugin` 尚未发布到 npm，仓库默认更新清单地址也要求仓库可公开访问。当前候选的自动安装/更新用本地合成 wheel 与本地 HTTP 清单验证；真实公开源安装需在发布后复核。DSH 插件包已包含内置 Skill，但不包含 Python 及其依赖，因此仍然要求系统已有 Python 3.10+。
+
+### 开发 / 手动安装（当前候选可用）
 
 ```powershell
 # 1) CLI（在仓库根目录）
@@ -41,19 +54,20 @@ python -m venv .venv
 # 3) 插件：在 DSH 的 Plugins 页面以本地目录安装/启用
 #    目录：packages/dsh-plugin（或经由 plugin_manager 安装该目录）
 
-# 4) Skill：复制到 Agent 的 skills 目录（例如 ~/.agents/skills/omicsds/）
+# 4) Skill：通常由欢迎门禁自动写入；也可手动复制 skills/omicsds/ 到 ~/.agents/skills/omicsds/
 ```
 
-安装说明与完整命令示例另见 [README](../README.md)；插件使用与路由说明见 [插件 DETAIL](../packages/dsh-plugin/docs/DETAIL.md)。
+开发用可编辑 CLI（仓库 `.venv`）会被识别为「开发/自定义安装」：版本匹配时门禁只补装 Skill、不创建托管 venv；若版本落后，点击安装会创建并使用托管 CLI，但不会删除仓库 `.venv`。显式 `config.cli`/`OMICSDS_CLI` 指定的自定义 CLI 版本不一致时不会自动替换，需先更新该 CLI 或移除自定义路径配置。可用 `config.cliWheel`/`OMICSDS_CLI_WHEEL` 指向本地 wheel 进行离线测试。
+
+安装说明与完整命令示例另见 [README](../README.md)；插件使用、组件安装与 27 条路由说明见 [插件 DETAIL](../packages/dsh-plugin/docs/DETAIL.md)。
 
 ## 从开发版升级到 1.0.0
 
-1. **先备份并停止写入**：结束或取消正在进行的下载、删除、编辑与待处理写任务；按需备份 `%LOCALAPPDATA%\OmicsDS`（或自定义 `OMICSDS_HOME`）中的注册表、缓存、任务目录，以及库内元数据与数据文件。
-2. **更新代码**：切换到 1.0.0 对应标签或提交（见维护者最终发布）。
-3. **更新 CLI**：在 `.venv` 中重新执行 `pip install -e .`（或安装新的 wheel）；确认 `omicsds --version` 为 `1.0.0`。
-4. **更新插件**：在 DSH 中重新启用插件（或停用后启用/重新加载）；关于页应显示 `Version 1.0.0`。
-5. **更新 Skill**：将最新 `skills/omicsds/` 复制到 Agent 的 skills 目录并覆盖旧副本。
-6. 本次版本仅统一版本号与文档/插件界面，不改变 `dataset.yaml`、`registry.yaml`、缓存与任务文件的格式，无需额外数据迁移；首次打开时如存在旧待处理写任务，按界面提示逐条确认继续或取消。
+1. **先备份并停止写入**：结束或取消正在进行的下载、删除、编辑与待处理写任务；按需备份 `%LOCALAPPDATA%\OmicsDS`（或自定义 `OMICSDS_HOME`）中的注册表、缓存、任务目录，以及库内元数据与数据文件。旧 Skill 目录会在门禁安装时自动备份到 `<home>/runtime/backups/skill-<时间戳>/`；插件升级也建议先保留一份旧 Skill 副本。
+2. **更新插件**：发布后通过 DSH 的 Plugins → Installed（npm 安装副本）或 Discover（Git/索引安装副本）更新，或由维护者以本地目录重新安装/停用再启用。本地目录/link/tarball 安装没有自动更新，需要手动重新安装或重链接；关于页应显示 `Version 1.0.0`。
+3. **同步 CLI 与 Skill**：更新后的插件首次打开会进入门禁。普通用户点击安装即可：已有托管 CLI 会被升级到 1.0.0，Skill 会备份旧目录后替换为内置 1.0.0；仅缺 Skill 时只安装 Skill。开发用可编辑 CLI 可用 `.venv\Scripts\python -m pip install -e .` 手动更新后，再让门禁只补装 Skill；显式自定义 CLI 需自行升级或移除自定义路径配置。确认 CLI 与 Skill 的版本都为 `1.0.0` 后才进入主界面。
+4. **验证**：关于页显示 `Version 1.0.0`；点击版本按钮打开「版本与更新」，可「重新检查更新」；`GET /omicsds/api/components/status` 返回 `ready: true`；新 DSH 会话中可调用 `omicsds` Skill。
+5. 本次版本不改变 `dataset.yaml`、`registry.yaml`、缓存与任务文件的格式，无需额外数据迁移；首次打开时如存在旧待处理写任务，按界面提示逐条确认继续或取消。升级后如需回退，参见下一节。
 
 ## 回滚
 
@@ -61,16 +75,20 @@ python -m venv .venv
 2. 回滚前再次停止下载/写任务并备份当前 `OMICSDS_HOME` 与库元数据；切勿在提交写入或后台删除进行中切换版本。
 3. 切回旧提交并在 `.venv` 中重新 `pip install -e .`；在 DSH 中重新安装/启用旧插件目录并重载；恢复旧 Skill 副本。
 4. 如旧版本写入后出现异常，按升级前备份恢复 `OMICSDS_HOME` 与库元数据；数据文件仍保持原目录结构。插件 `localStorage` 中的下雪彩蛋开关/圣诞帽记录仅为界面偏好，回滚不会影响数据，可按需清除。
+5. 1.0.0 新增的托管 CLI 位于 `<home>/runtime/cli-venv`，旧 Skill 备份位于 `<home>/runtime/backups/`；回滚后它们默认保留。若需完全回到开发布局，可移除托管目录；若需旧 Skill，可从备份目录恢复。旧插件不识别 Skill `version` 字段也没关系，它只读取 `name`/`description`。
 
 ## 已知限制与未验证范围
 
-- **平台**：完整实测环境为 Windows 11 + DSH `0.4.0-rc.1`；Windows 10 未做兼容性测试；macOS/Linux 尚未适配与验证（npm 分发插件不等于可运行）。
+- **平台**：完整实测环境为 Windows 11 + DSH `0.4.0-rc.1`；Windows 10 未做兼容性测试；macOS/Linux 尚未适配与验证。插件包已内置 Skill，但不包含 Python CLI 与依赖；自动安装代码含 POSIX 分支（`bin/` 路径、`python3` 候选）但本轮只在 Windows 实测，macOS/Linux 用户即使安装了插件也不能仅靠下载插件运行。
+- **分发状态（当前候选）**：`omicsds` 尚未发布到 PyPI，`omicsds-dsh-plugin` 尚未发布到 npm，仓库对匿名访问不可见，插件包仍为 `private: true`；因此普通用户的一键安装尚不能从公网 PyPI 拉取 `omicsds==1.0.0`，默认更新清单地址在仓库公开前也会返回失败提示。插件索引（`index.json`）尚未生成/托管，当前只能以本地目录安装或开发挂载方式使用。发布后需在干净环境复核 PyPI/npm/索引与真实更新流程。
+- **版本与更新检查的边界**：更新清单只做兼容筛选与提示，不下载、校验哈希或替换插件自身；DSH 插件更新依赖 DSH 插件管理器（npm 安装副本在打开 Plugins → Installed 时检查 registry 更新，Git 安装副本走 Discover 的 Git 更新，本地目录/link/tarball 安装无自动更新）。`release.json` 缺失 `engines.dsh` 的条目不会被推荐；更新检查失败不会阻止本地功能。组件安装任务保存在 Host 内存中，插件重载后不保留上一次任务的进度/错误，只保留已经写入磁盘的 CLI、Skill 与备份。
+- **自动安装边界**：需要系统已有 Python 3.10+ 和可用的 pip 包源（PyPI 或自定义镜像/本地 wheel）；插件不安装 Python，也不使用管理员权限。托管环境创建、pip 安装或版本校验失败时门禁保持并可重试；CLI 升级成功但 Skill 失败时不会回滚已升级的 CLI，重试即可补齐。显式自定义 CLI 版本不一致时不会自动替换。旧 Skill 备份只保留常规文件与目录，不复制符号链接/特殊文件。
 - **DSH 版本**：`0.3.0-rc.5` 仅完成隔离 web profile 轻量实机验证（版本检查、`/omicsds/api/health`、面板与添加库弹窗）；`0.3.0-rc.3`/`rc.4` 未单独实测；0.3.x 的完整数据流程、桌面版打开文件夹与原生目录选择器未端到端验收。
 - **Python**：`>=3.10`；3.10.20、3.11.15、3.12.14 在 2026-12-28 基线上全量通过；3.14.5 仅完成隔离安装验证；1.0.0 版本统一后的全量回归在 Python 3.12.14 上执行。
-- **未执行的专项验证**：真实 SOCKS/HTTPS CONNECT 代理、真实外置盘/U 盘拔插与休眠重连、干净新机安装、真实机器上的升级/回滚演练、Narrator、125%/150% 缩放、窄窗/超长文本、真实触屏与高对比度矩阵。
+- **未执行的专项验证**：真实 SOCKS/HTTPS CONNECT 代理、真实外置盘/U 盘拔插与休眠重连、真实干净新机与公开 PyPI/npm 源安装、真实机器上的升级/回滚演练、Narrator、125%/150% 缩放、窄窗/超长文本、真实触屏与高对比度矩阵。托管 CLI 的全新安装与 0.9.0→1.0.0 升级已用隔离 venv 与合成无依赖 wheel 自动验证；真实 PyPI 网络、代理环境与大下载量未覆盖。
 - **残余行为边界**：下载提交最后阶段被 `taskkill /F`、断电等强杀时无法延迟停止，未实现 WAL 自动回滚半提交；下载完成后目录刷新补偿每个 Host 会话当前最多一次，必要时手动刷新；K7 本地状态核实只核对内容根存在性；真实库全程只读，删除/恢复/回滚等破坏性演练在临时合成库或隔离副本完成。
 - **仓库历史**：早期开发期提交可能包含示例路径/编号等历史内容；如将仓库公开或分享，请先由维护者决定历史处理方式（重写历史、保持私有等）。
-- **本版不含**：在线更新/安装器、下载限速、代理设置弹窗、压缩包自动解包、SRA/ENA 等原始 reads 一键下载、macOS/Linux 适配。
+- **本版不含**：独立安装器、DSH 插件自身热替换（插件更新交由 DSH 插件管理器）、下载限速、代理设置弹窗、压缩包自动解包、SRA/ENA 等原始 reads 一键下载、macOS/Linux 适配。
 
 ## 反馈与支持
 

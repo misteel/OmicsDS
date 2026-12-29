@@ -65,6 +65,9 @@ const ctx = {
 plugin.apply(ctx, {});
 const expected = [
   'exact /omicsds/api/health',
+  'exact /omicsds/api/components/status',
+  'exact /omicsds/api/components/install',
+  'exact /omicsds/api/updates/check',
   'exact /omicsds/api/catalog',
   'exact /omicsds/api/catalog/poll',
   'exact /omicsds/api/catalog/refresh',

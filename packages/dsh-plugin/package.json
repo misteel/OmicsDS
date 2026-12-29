@@ -30,6 +30,7 @@
     "locale/*.json",
     "icon.svg",
     "docs",
+    "skill",
     "LICENSE"
   ],
   "dsh": {
