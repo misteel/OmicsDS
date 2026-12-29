@@ -53,7 +53,9 @@ assert.ok(!source.includes('并让不再需要的本地文件能够安全释放'
 assert.ok(source.includes("'解放工作区："), 'Management philosophy should include freeing the workspace');
 assert.ok(!source.includes('以“库”为单位'), 'Running logic should no longer include the removed library-unit bullet');
 assert.ok(source.includes("'使用场景'") && source.includes("'整理已有的大量杂乱数据：") && source.includes("'基本流程'"), 'Tutorial should include usage scenarios for existing messy accumulated data and the basic workflow');
-assert.ok(source.includes('新数据规范化入库：分析过程中下载或产生的大容量数据，在对话中调用 Skill（/omics-data-steward）即可让 Agent 做规范整理和登记，再进入库中管理。'), 'Tutorial should show the skill invocation command for normalized ingestion');
+assert.ok(source.includes('新数据规范化入库：分析过程中下载或产生的大容量数据，在对话中调用 Skill（/omicsds）即可让 Agent 做规范整理和登记，再进入库中管理。'), 'Tutorial should show the renamed skill invocation command for normalized ingestion');
+assert.ok(source.includes('omicsds Skill 约束流程'), 'Product introduction should refer to the renamed skill');
+assert.ok(!source.includes('omics-data-steward'), 'About page should not reference the old skill name');
 assert.ok(source.includes("introTab === 'tutorial' ? introTutorial : introConcept") && source.includes("setIntroTab('tutorial')") && source.includes("setIntroTab('concept')"), 'Product introduction and tutorial should be switchable with buttons');
 assert.ok(!source.includes("openAboutView('tutorial')"), 'Tutorial should live inside the product introduction page, not as a separate About entry');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');

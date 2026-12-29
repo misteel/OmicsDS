@@ -21,7 +21,7 @@ OmicsDS（中文说明：组学数据管理）是面向个人与小型团队的�
 - **安全删除与回收站（按组件内容根）**：一个组件只能是一个文件或一个文件夹，不同组件的内容根不能相等、嵌套或重叠；`component_files.tsv` 拒绝同一文件重复归属、同一组件跨 bundle 或嵌套/重叠的内容根。`delete content` 物理删除归属于该组件的全部文件并释放空间；组件条目仍保留在数据集中，状态改为未下载，`downloads.tsv` 与来源链接保留以便之后重新下载，其他组件状态与文件不动。旧数据无文件归属时，仅当组件目录与同 bundle 其他活跃组件目录/内容根不重叠才按独占文件夹推断；目录相等、嵌套或包含其他组件内容时拒绝整目录删除，需先拆分到互不重叠的独立文件夹或独立 bundle。`delete dataset` 永久删除 `bundles/` 内容文件并清除失效文件归属，将数据集壳子（`dataset.yaml`、`components.tsv`、`downloads.tsv`、`README.md`）移入库内 `.omics-library/trash/`，保留 `derived/` 并提示引用它的资产；`trash list` / `trash restore` 可查看并恢复到列表，恢复后组件为未下载状态，可重新下载内容；`trash purge` 可在明确确认后永久清空回收站壳子（不影响已删除的内容文件或库内其他数据）。破坏性命令均支持 `--dry-run` 预览，实际删除/清空必须显式传 `--yes`。
 - `verify`：检查在线库的 dataset bundle、references、legacy 与 derived manifest；加 `--hash` 时重算并校验 SHA-256
 - **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「OmicsDS」原生风格页面，以缓存优先加载并保持视图，支持顶部并列切换所有库/单个库、全部/公共数据/私有数据分类、常驻的数据类型与物种筛选、分列列表、详情页签、受控的数据集信息编辑、从详情直达数据/组件文件目录、库显示名重命名、按数据集归属的可复用资产、离线库提示和带原生文件夹选择的「添加库」（弹窗内切换新建空库或登记已有库）；主页标题旁提供更小的无描边「关于」按钮，打开极简关于页展示产品定位、`Version x.x.x - MIT`、并排的产品介绍/GitHub 仓库、并排的隐私声明/问题反馈与带邮件图标的联系开发者按钮；产品介绍页可通过按钮在产品介绍与使用教程之间切换；隐私声明说明本地数据不上传、Skill/CLI 协助 Agent 进行本地查询/下载/整理/规范录入、API 来源方的隐私政策，以及插件下载链接由 Agent 在录入时整理、OmicsDS 只负责解析和下载；问题反馈提供 GitHub Issue 与开发者邮件两个预填出口（无自建服务器，由用户确认提交/发送；邮件按钮由 Host 调起系统默认邮件客户端），GitHub 仓库入口在新标签页打开仓库；联系开发者按钮点击复制专用反馈邮箱，其右侧保留更多入口占位按钮，版本更新功能暂不实施；轻量写入只等待小文件与缓存，全库扫描和索引重建在后台单飞任务中完成，不阻塞界面操作
-- **数据管理 Skill**（`skills/omics-data-steward/`）：本地数据核查、复用检查、面向界面的短文案约定与项目收尾建议（不负责联网找候选数据集）
+- **数据管理 Skill**（`skills/omicsds/`）：本地数据核查、复用检查、面向界面的短文案约定与项目收尾建议（不负责联网找候选数据集）
 
 ## 快速开始（开发版）
 
@@ -170,7 +170,7 @@ component_id | bundle_id | path
 
 ## 数据管理 Skill
 
-把 `skills/omics-data-steward/` 复制到 Agent 的 skills 目录（本机为 `~/.agents/skills/omics-data-steward/`），新会话即可在技能目录中看到 `omics-data-steward`。它会指导 Agent 使用 `omicsds` 做本地核查、复用检查、按主题式标题与短文案规范写元数据、统一用英文/拉丁学名记录物种、登记完整的未下载内容、运行时批量来源与静态直链清单、录入后刷新目录以及给出收尾建议。Skill 同时写明并发写入与锁的约束（同库写操作排队，不要用多个子代理/终端/DSH 窗口并行写同一库或同一数据集）、迁移自动归属与状态核实口径、K2/K3 下载停止与刷新状态行为、K6 重定向限制，以及重启后待处理写任务需用户确认的流程。下载支持 `bulk_source` 运行时批量来源优先、`downloads.tsv` 静态逐文件直链兜底；SRA/ENA 等超限、受控、私有或未纳入运行时模式的来源不提供一键下载，需从来源页面手动下载或由 Agent 协助下载后通过 `omicsds ingest` 录入；联网核对直接地址属于单独的数据核查任务。删除数据集、删除本地内容、恢复回收站、永久清空回收站前都必须先展示预览或条目并经用户明确确认，实际执行时才使用 `--yes`。数据集标题只保留简洁研究主题，不照搬论文标题，也不把 accession、样本数、交付编号或文件清单写进标题；这些细节分别保留在 `study`、`accession`、`summary` 与组件字段中。
+把 `skills/omicsds/` 复制到 Agent 的 skills 目录（本机为 `~/.agents/skills/omicsds/`），新会话即可在技能目录中看到 `omicsds`，在对话中输入 `/omicsds` 即可调用。它会指导 Agent 使用 `omicsds` 做本地核查、复用检查、按主题式标题与短文案规范写元数据、统一用英文/拉丁学名记录物种、登记完整的未下载内容、运行时批量来源与静态直链清单、录入后刷新目录以及给出收尾建议。Skill 同时写明并发写入与锁的约束（同库写操作排队，不要用多个子代理/终端/DSH 窗口并行写同一库或同一数据集）、迁移自动归属与状态核实口径、K2/K3 下载停止与刷新状态行为、K6 重定向限制，以及重启后待处理写任务需用户确认的流程。下载支持 `bulk_source` 运行时批量来源优先、`downloads.tsv` 静态逐文件直链兜底；SRA/ENA 等超限、受控、私有或未纳入运行时模式的来源不提供一键下载，需从来源页面手动下载或由 Agent 协助下载后通过 `omicsds ingest` 录入；联网核对直接地址属于单独的数据核查任务。删除数据集、删除本地内容、恢复回收站、永久清空回收站前都必须先展示预览或条目并经用户明确确认，实际执行时才使用 `--yes`。数据集标题只保留简洁研究主题，不照搬论文标题，也不把 accession、样本数、交付编号或文件清单写进标题；这些细节分别保留在 `study`、`accession`、`summary` 与组件字段中。Skill 还要求 Agent 在需要与用户讨论或请用户决定时优先调用选择框（DSH 中为 `ask_user_question`）给出选项与推荐，而不是用开放式文字反复询问；可复用资产（derived 资产）由 Agent 主动判断并给出推荐，实际晋升（`omicsds asset add`）必须经用户明确确认。
 
 ## 仓库边界
 
@@ -187,6 +187,7 @@ node tests/test_dsh_plugin_write_recovery.mjs
 node tests/test_dsh_plugin_download_refresh.mjs
 node tests/test_dsh_plugin_client_recovery.mjs
 node tests/test_dsh_plugin_workflow.mjs
+node tests/test_skill_contract.mjs
 ```
 
 ## License
