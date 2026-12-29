@@ -125,7 +125,7 @@
 ### 4.9 赞赏支持子页面
 
 - 点击“联系开发者”右侧的心形按钮进入，标题为「赞赏支持」，顶部有「返回关于」按钮；返回后焦点回到心形按钮。
-- 平台切换：`支付宝` / `微信` 两个分段按钮（`aria-pressed` 标识选中态），默认显示支付宝。
+- 平台切换：`支付宝` / `微信` 两个分段按钮（`aria-pressed` 标识选中态），在内容区水平居中，默认显示支付宝。
 - **微信**：直接展示微信赞赏码；不显示金额选项或输入控件。二维码下方只显示“赞赏支持 OmicsDS”，不显示“微信扫一扫”前缀。
 - **支付宝**：在二维码左侧纵向排列 `¥1`、`¥5`、`¥10`、`¥20` 四个固定金额按钮和「其他金额」按钮；不提供自定义金额输入与骰子随机。未选中金额时展示支付宝通用收款码，二维码下方不显示说明小字。
   - 选择 `¥1`/`¥5`/`¥10`/`¥20` 时展示对应的固定金额收款码，二维码下方只显示金额“¥X”。
@@ -168,7 +168,7 @@
 
 ## 7. 实现范围（本轮增量）
 
-- `packages/dsh-plugin/client.js`：176px 按钮列、产品介绍/GitHub 仓库并排、隐私声明/问题反馈并排、联系开发者与右侧心形赞赏按钮、赞赏支持子页（支付宝/微信平台切换，支付宝在前；微信直接展示二维码；支付宝左侧纵向四个定额按钮、其他金额按钮与定额/通用收款码切换；二维码本地内嵌与待配置占位）、产品介绍页内“产品介绍/使用教程”按钮切换、隐私声明子页、问题反馈表单与 GitHub Issue/邮件双出口、子页焦点管理、`aboutGithubUrls`/`aboutFeedbackEmail`/`feedbackIssueUrl`/`feedbackEmailUrl`/`tipQrSelection` 可测试辅助函数；邮件按钮调用 Host 的 `open-mailto` 路由；反馈邮箱以编码形式存储。
+- `packages/dsh-plugin/client.js`：176px 按钮列、产品介绍/GitHub 仓库并排、隐私声明/问题反馈并排、联系开发者与右侧心形赞赏按钮、赞赏支持子页（支付宝/微信平台切换条居中，支付宝在前；微信直接展示二维码；支付宝左侧纵向四个定额按钮、其他金额按钮与定额/通用收款码切换；二维码本地内嵌与待配置占位）、产品介绍页内“产品介绍/使用教程”按钮切换、隐私声明子页、问题反馈表单与 GitHub Issue/邮件双出口、子页焦点管理、`aboutGithubUrls`/`aboutFeedbackEmail`/`feedbackIssueUrl`/`feedbackEmailUrl`/`tipQrSelection` 可测试辅助函数；邮件按钮调用 Host 的 `open-mailto` 路由；反馈邮箱以编码形式存储。
 - `packages/dsh-plugin/index.js`：健康检查返回 `repository_url` / `issues_url`；保留 `plugin_version`；新增 `POST /omicsds/api/open-mailto`，只接受专用邮箱前缀且不超过 1900 字符的 `mailto:` 链接，再调用系统默认邮件处理程序（Windows 使用 `rundll32.exe url.dll,FileProtocolHandler`，macOS 使用 `open`，Linux 使用 `xdg-open`）。
 - `packages/dsh-plugin/package.json`：声明 `repository` 与 `bugs`；当前开发版插件版本 `0.5.15`（CLI 保持 `0.2.11`，稳定分发时统一为 `1.0.0`）。
 - `packages/dsh-plugin/docs/DETAIL.md`、`README.md`：同步说明。

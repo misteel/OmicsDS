@@ -3880,7 +3880,7 @@ window.__ModuleLoader__.load({
           : '';
       const tipView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
-        h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '赞赏平台' },
+        h('div', { className: 'od-mode-switch od-about-kinds od-tip-platforms', role: 'group', 'aria-label': '赞赏平台' },
           h('button', {
             type: 'button', className: `od-mode-tab${tipPlatform === 'alipay' ? ' od-mode-tab-on' : ''}`,
             'aria-pressed': tipPlatform === 'alipay', onClick: () => setTipPlatform('alipay'),
@@ -4861,6 +4861,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
     .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
     .od-tip-stage { display: flex; align-items: flex-start; justify-content: center; gap: 18px; width: 100%; }
+    .od-tip-platforms { align-self: center; }
     .od-tip-amounts { display: flex; flex-direction: column; gap: 8px; width: 72px; flex: none; }
     .od-tip-amount { width: 100%; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 6px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums; }
     .od-tip-amount:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }

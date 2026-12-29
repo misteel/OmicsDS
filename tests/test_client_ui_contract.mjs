@@ -93,6 +93,8 @@ assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'a
 assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
 const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf('const feedbackView ='));
 assert.ok(tipSource.includes("'aria-label': '赞赏平台'") && tipSource.includes("tipPlatform === 'wechat'") && tipSource.includes("tipPlatform === 'alipay'"), 'Tip page should offer 支付宝 and 微信 platform switches');
+assert.ok(tipSource.includes("className: 'od-mode-switch od-about-kinds od-tip-platforms'"), 'Tip platform switch should use its centered modifier');
+assert.match(source, /\.od-tip-platforms \{[^}]*align-self: center;/, 'Tip platform switch should be centered');
 assert.ok(tipSource.includes("}, '支付宝')") && tipSource.includes("}, '微信')")
   && tipSource.indexOf("}, '支付宝')") < tipSource.indexOf("}, '微信')"), 'Alipay tab should come before the WeChat tab');
 const tipCaptionSource = source.slice(source.indexOf('const tipQrCaption ='), source.indexOf('const tipView ='));
