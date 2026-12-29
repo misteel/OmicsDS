@@ -95,8 +95,8 @@ try {
   assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version … - MIT');
   assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version — - MIT');
   assert.equal(
-    aboutVersionLabel({ status: 'ready', data: { plugin_version: '0.5.14' } }),
-    'Version 0.5.14 - MIT',
+    aboutVersionLabel({ status: 'ready', data: { plugin_version: '0.5.15' } }),
+    'Version 0.5.15 - MIT',
   );
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version — - MIT');
   assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {

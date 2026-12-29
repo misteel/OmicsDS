@@ -40,9 +40,6 @@ function readPluginMeta() {
     return { version: '', repositoryUrl: '', issuesUrl: '' };
   }
 }
-const pluginMeta = readPluginMeta();
-const pluginVersion = pluginMeta.version;
-
 // The feedback mailbox is stored XOR-encoded, matching client.js, so it is
 // not discoverable by a plain email regex in the published plugin sources.
 const FEEDBACK_EMAIL_DATA = [101, 71, 67, 73, 89, 110, 121, 106, 27, 28, 25, 4, 73, 69, 71];
@@ -1640,11 +1637,12 @@ export function apply(ctx, config = {}) {
 
     route('GET', `${API}/health`, async (_req, res) => {
       const cli = getCli();
+      const meta = readPluginMeta();
       sendJson(res, 200, {
         ok: true,
-        plugin_version: pluginVersion,
-        repository_url: pluginMeta.repositoryUrl,
-        issues_url: pluginMeta.issuesUrl,
+        plugin_version: meta.version,
+        repository_url: meta.repositoryUrl,
+        issues_url: meta.issuesUrl,
         home,
         cli: { found: !!cli, path: cli || '' },
         catalog_cached: fs.existsSync(path.join(home, 'catalog.json')),
