@@ -167,11 +167,13 @@ assert.ok(snowLayerSource.includes('new MutationObserver(') && snowLayerSource.i
   && snowLayerSource.includes('if (mutationObserver) mutationObserver.disconnect();'),
   'Snow surfaces should rescan on the next frame and again after the 0.18s reveal animation settles, so caps track view switches immediately and stay aligned');
 assert.ok((source.match(/snowEggOn \? h\(SnowLayer, \{ paused: aboutOpen \}\) : null/g) || []).length === 2, 'Plugin root should mount the snow layer only while the easter egg switch is on and pause it behind About');
-assert.ok(source.includes('.od-snow-layer { position: absolute; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; }')
+assert.ok(source.includes('.od-snow-layer { position: absolute; inset: 0; z-index: 30; overflow: hidden; pointer-events: none; }')
   && source.includes('.od-snow-paused { opacity: 0; visibility: hidden; }')
   && source.includes('.od-snow-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }')
+  && /\.od-menu-pop \{[^}]*z-index: 35;/.test(source) && /\.od-download-pop \{[^}]*z-index: 40;/.test(source)
+  && /\.od-head \{[^}]*position: relative;[^}]*z-index: auto;/.test(source)
   && /\.od-root \{[^}]*position: relative;[^}]*display: flex;/.test(source),
-  'Snow overlay should be clipped to the plugin root, sit above plugin UI, ignore pointer events and pause cleanly');
+  'Snow overlay should be clipped to the plugin root, sit above plugin UI but below dropdown/download popovers so snow never shows through them, ignore pointer events and pause cleanly');
 assert.ok(snowLayerSource.includes("window.matchMedia('(prefers-reduced-motion: reduce)').matches") && source.includes('.od-snow-layer { display: none; }'), 'Reduced motion should disable the snow simulation');
 assert.ok(source.includes('.od-thanks-headtools { display: flex; align-items: center; gap: 8px; min-width: 0; }')
   && /\.od-thanks-switch \{[^}]*width: 34px;[^}]*height: 20px;/.test(source)
@@ -217,6 +219,8 @@ assert.ok(thanksCreditsSource.includes("kind: 'title', text: '致用户'") && th
   && thanksCreditsSource.includes('仍有不足') && thanksCreditsSource.includes('不断进步、持续更新') && thanksCreditsSource.includes('离不开你的支持')
   && thanksCreditsSource.includes('联系开发者') && thanksCreditsSource.includes('GitHub 上提交 Issue')
   && thanksCreditsSource.includes('点上一颗星') && thanksCreditsSource.includes('打赏开发者')
+  && thanksCreditsSource.includes('下雪彩蛋开关') && thanksCreditsSource.includes('会有一场雪为你慢慢落下')
+  && thanksCreditsSource.includes('渐渐堆积') && thanksCreditsSource.includes('关掉开关便会放晴')
   && thanksCreditsSource.includes('—— OmicsDS 开发者'), 'Thanks copy should cover the 致用户 message and sign as OmicsDS 开发者');
 assert.ok(!source.includes('圣诞快乐') && !source.includes('Merry Christmas'), 'Thanks page should use 致用户 instead of Christmas greeting');
 assert.match(source, /@keyframes od-thanks-roll \{ from \{ transform: translateY\(0\); \} to \{ transform: translateY\(-50%\); \} \}/, 'Credits should scroll seamlessly by exactly one duplicated segment');

@@ -1154,6 +1154,8 @@ window.__ModuleLoader__.load({
       { kind: 'line', text: '我们知道，这个管理工具可能还不够完美，仍有不足；但我们会不断进步、持续更新，努力带来更好的体验——这一切都离不开你的支持。' },
       { kind: 'line', text: '如果使用中遇到任何困难或建议，欢迎随时联系开发者，或在 GitHub 上提交 Issue。' },
       { kind: 'line', text: '如果你喜欢这个工具插件，欢迎去 GitHub 为我们点上一颗星，或打赏开发者。' },
+      { kind: 'line', text: '「返回关于」右侧还藏着一个下雪彩蛋开关——打开它再回到插件页，会有一场雪为你慢慢落下。' },
+      { kind: 'line', text: '雪花会悄悄落在按钮、文字与卡片上并渐渐堆积；它不会挡住操作，关掉开关便会放晴。' },
       { kind: 'sign', text: '感谢一路同行' },
       { kind: 'sign', text: '—— OmicsDS 开发者' },
     ];
@@ -5457,10 +5459,10 @@ window.__ModuleLoader__.load({
 }
 .od-root { color-scheme: light; }
 body[data-ds-dark-theme] .od-root { color-scheme: dark; }
-.od-snow-layer { position: absolute; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; }
+    .od-snow-layer { position: absolute; inset: 0; z-index: 30; overflow: hidden; pointer-events: none; }
 .od-snow-paused { opacity: 0; visibility: hidden; }
 .od-snow-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
-.od-head { position: relative; z-index: 10; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
+.od-head { position: relative; z-index: auto; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
