@@ -1149,13 +1149,13 @@ window.__ModuleLoader__.load({
     const THANKS_CREDITS = [
       { kind: 'title', text: '致用户' },
       { kind: 'subtitle', text: '致每一位发现彩蛋的你' },
-      { kind: 'line', text: '恭喜你发现了这个隐藏的圣诞彩蛋！' },
-      { kind: 'line', text: '感谢你选择并一直使用 OmicsDS。' },
+      { kind: 'line', text: '恭喜你发现了这个隐藏的彩蛋！' },
+      { kind: 'line', text: '感谢你选择 OmicsDS。' },
       { kind: 'line', text: '我们知道，这个管理工具可能还不够完美，仍有不足；但我们会不断进步、持续更新，努力带来更好的体验——这一切都离不开你的支持。' },
       { kind: 'line', text: '如果使用中遇到任何困难或建议，欢迎随时联系开发者，或在 GitHub 上提交 Issue。' },
       { kind: 'line', text: '如果你喜欢这个工具插件，欢迎去 GitHub 为我们点上一颗星，或打赏开发者。' },
       { kind: 'sign', text: '感谢一路同行' },
-      { kind: 'sign', text: '—— OmicsDS' },
+      { kind: 'sign', text: '—— OmicsDS 开发者' },
     ];
 
     function StarIcon() {
@@ -1499,11 +1499,21 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function ThanksButtonSnow() {
+      return h('svg', { className: 'od-thanks-btn-snow', viewBox: '0 0 200 22', preserveAspectRatio: 'none', 'aria-hidden': true },
+        h('path', { d: 'M4 15 C3 9 12 6 22 8 C28 3 42 2 50 6 C58 2 72 2 80 6 C88 2 102 2 110 7 C118 3 132 3 140 7 C148 3 162 3 170 7 C178 4 191 5 195 10 C198 13 195 17 188 17 L180 17 C176 21 168 22 164 18 L150 18 C144 22 134 22 130 18 L116 18 C110 22 100 22 96 18 L82 18 C76 22 66 22 62 18 L48 18 C42 22 32 22 28 18 L15 18 C8 18 4 18 4 15 Z', fill: '#ffffff', opacity: '0.97' }),
+        h('path', { d: 'M8 13 C16 10 30 11 42 13 C56 9 72 9 86 12 C102 9 120 9 136 12 C152 9 170 9 188 12', fill: 'none', stroke: '#cde9ff', strokeWidth: '2.2', strokeLinecap: 'round', opacity: '0.85' }),
+        h('path', { d: 'M24 10 C28 7 36 7 40 9 M104 9 C110 6 120 6 126 9', fill: 'none', stroke: '#ffffff', strokeWidth: '1.6', strokeLinecap: 'round', opacity: '0.9' }),
+        h('circle', { cx: '144', cy: '14.5', r: '1.1', fill: '#eaf7ff', opacity: '0.9' }),
+        h('circle', { cx: '72', cy: '15', r: '0.9', fill: '#eaf7ff', opacity: '0.9' }),
+      );
+    }
+
     function ThanksDecor() {
-      const flakes = [[-4, 4, 7.2, -0.5, 0.9, 0], [2, 6, 9.2, -5.2, 0.35, 1], [6, 3, 6.4, -2.1, 0.75, 0], [10, 5.5, 8.4, -1.3, 0.75, 0], [15, 2.5, 5.8, -3.2, 0.65, 0], [20, 4.5, 7.4, -0.8, 0.85, 0], [25, 3.5, 6.8, -2.6, 0.8, 0], [30, 2, 4.8, -2.7, 0.6, 0], [34, 5, 8.0, -4.1, 0.8, 0], [39, 6.5, 9.6, -4.2, 0.3, 1], [44, 2.8, 5.6, -1.9, 0.7, 0], [49, 4, 6.6, -3.5, 0.85, 0], [54, 3, 5.9, -0.3, 0.65, 0], [59, 5.5, 8.2, -2.8, 0.8, 0], [64, 2.4, 5.2, -1.5, 0.6, 0], [69, 4.8, 7.6, -3.8, 0.85, 0], [74, 3.2, 6.2, -0.9, 0.75, 0], [79, 6, 9.2, -5.0, 0.35, 1], [84, 3.6, 7.0, -2.3, 0.8, 0], [89, 5, 8.4, -3.1, 0.8, 0], [94, 2.6, 5.4, -4.5, 0.65, 0], [99, 4.4, 7.8, -1.7, 0.8, 0], [104, 3, 6.0, -2.9, 0.7, 0], [108, 5.2, 8.6, -4.0, 0.45, 1]];
+      const flakes = [[-4, 6, 8.4, -1.2, 0.9, 0], [1, 13, 11.2, -7.4, 0.55, 1], [5, 4, 6.8, -2.6, 0.8, 0], [9, 9, 9.4, -5.3, 0.85, 0], [13, 3, 5.8, -4.1, 0.7, 0], [17, 16, 12.5, -9.8, 0.5, 1], [21, 7, 8.6, -3.2, 0.85, 0], [25, 11, 10.2, -8.1, 0.8, 1], [29, 4.5, 7.0, -5.9, 0.8, 0], [33, 8, 9.0, -0.8, 0.85, 0], [37, 14, 11.8, -6.2, 0.55, 1], [41, 5.5, 7.6, -2.2, 0.85, 0], [45, 10, 9.8, -7.7, 0.75, 0], [49, 3.5, 6.2, -3.5, 0.7, 0], [53, 12, 10.8, -9.1, 0.55, 1], [57, 6, 8.0, -0.5, 0.9, 0], [61, 8.5, 9.2, -4.8, 0.8, 0], [65, 15, 12.2, -10.4, 0.5, 1], [69, 4, 6.6, -1.8, 0.75, 0], [73, 9.5, 9.6, -6.6, 0.82, 0], [77, 5, 7.4, -3.9, 0.8, 0], [81, 13, 11.4, -8.8, 0.55, 1], [85, 6.5, 8.2, -5.1, 0.85, 0], [89, 3.2, 5.6, -2.4, 0.7, 0], [93, 10.5, 10.0, -7.2, 0.8, 1], [97, 4.8, 7.2, -4.4, 0.8, 0], [101, 8, 9.0, -0.9, 0.8, 0], [106, 12.5, 11.0, -6.9, 0.5, 1], [8, 7, 8.8, -5.7, 0.75, 0], [19, 2.8, 6.0, -1.4, 0.65, 0], [31, 10, 9.8, -4.0, 0.7, 0], [43, 6, 7.8, -6.1, 0.85, 0], [55, 16, 12.8, -10.9, 0.42, 1], [67, 5.5, 7.6, -0.6, 0.8, 0], [79, 9, 9.2, -8.3, 0.85, 0], [91, 7.5, 8.8, -2.9, 0.8, 0], [103, 14, 11.6, -5.4, 0.5, 1], [6, 4, 6.4, -4.7, 0.75, 0], [48, 11.5, 10.5, -9.5, 0.65, 1], [72, 3.6, 6.3, -3.0, 0.7, 0], [13, 15.5, 12.4, -11.2, 0.44, 1], [34, 5.8, 7.9, -6.8, 0.82, 0], [86, 13.5, 11.5, -4.6, 0.52, 1], [100, 4.2, 6.9, -2.0, 0.8, 0], [16, 9.8, 9.7, -7.0, 0.78, 1]];
       return h('div', { className: 'od-thanks-decor', 'aria-hidden': true },
         h(ThanksBackdrop),
-        h(ThanksSantaScene),
+        h('div', { className: 'od-thanks-santa-clip' }, h(ThanksSantaScene)),
         h(ThanksGarland),
         h(ThanksTree, { side: 'l' }),
         h(ThanksTree, { side: 'r' }),
@@ -1514,7 +1524,7 @@ window.__ModuleLoader__.load({
         h(ThanksSnowman),
         flakes.map(([left, size, dur, delay, opacity, soft], index) => h('span', {
           key: `od-thanks-snow-${index}`, className: 'od-thanks-snow',
-          style: { left: `${left}%`, width: `${size}px`, height: `${size}px`, animationDuration: `${dur}s`, animationDelay: `${delay}s`, opacity, filter: soft ? 'blur(0.9px)' : undefined },
+          style: { left: `${left}%`, width: `${size}px`, height: `${size}px`, animationDuration: `${dur}s`, animationDelay: `${delay}s`, opacity, filter: soft ? 'blur(1.5px)' : undefined },
         })),
       );
     }
@@ -3006,6 +3016,7 @@ window.__ModuleLoader__.load({
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
       const [feedbackDetails, setFeedbackDetails] = React.useState('');
       const [feedbackError, setFeedbackError] = React.useState('');
+      const [thanksSwitchOn, setThanksSwitchOn] = React.useState(false);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
@@ -3022,6 +3033,7 @@ window.__ModuleLoader__.load({
         setFeedbackTitle('');
         setFeedbackDetails('');
         setFeedbackError('');
+        setThanksSwitchOn(false);
         requestAnimationFrame(() => {
           const trigger = aboutButtonRef.current;
           if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
@@ -3035,6 +3047,7 @@ window.__ModuleLoader__.load({
         setIntroTab('concept');
         setTipPlatform('alipay');
         setTipAmount(null);
+        setThanksSwitchOn(false);
         setAboutInfo({ status: 'idle', data: null });
         setAboutOpen(true);
       }, []);
@@ -4361,7 +4374,6 @@ window.__ModuleLoader__.load({
       );
       const thanksView = h(React.Fragment, null,
         h(ThanksDecor),
-        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('div', { className: 'od-thanks-viewport', tabIndex: 0, role: 'region', 'aria-label': '致谢词（自动滚动播放）' },
           h('div', { className: 'od-thanks-marquee' },
             [0, 1].map((copyIndex) => h('div', {
@@ -4381,13 +4393,15 @@ window.__ModuleLoader__.load({
             'aria-label': '去 GitHub 给我 Star（在新标签页打开）',
           }, h(StarIcon), h('span', { className: 'od-thanks-btn-label' }, '去 GitHub 给我 Star'),
             h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-a', 'aria-hidden': true }),
-            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true })),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true }),
+            h(ThanksButtonSnow)),
           h('button', {
             type: 'button', className: 'od-thanks-btn od-thanks-btn-tip',
             onClick: () => openAboutView('tip'),
           }, h(GiftIcon), h('span', { className: 'od-thanks-btn-label' }, '打赏开发者'),
             h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-a', 'aria-hidden': true }),
-            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true })),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true }),
+            h(ThanksButtonSnow)),
         ),
       );
       const tipQr = tipQrSelection(tipPlatform, tipAmount);
@@ -4484,8 +4498,17 @@ window.__ModuleLoader__.load({
         className: `od-modal od-modal-about${aboutView === 'thanks' ? ' od-modal-thanks' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-about-title',
         ref: aboutDialogRef,
       },
-        h('div', { className: 'od-modal-head' },
-          h('h2', { className: 'od-modal-title', id: 'od-about-title' }, aboutViewTitle),
+        h('div', { className: aboutView === 'thanks' ? 'od-modal-head od-thanks-head' : 'od-modal-head' },
+          aboutView === 'thanks' ? h('div', { className: 'od-thanks-headtools' },
+            h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+            h('button', {
+              type: 'button', role: 'switch', 'aria-checked': thanksSwitchOn ? 'true' : 'false',
+              className: `od-thanks-switch${thanksSwitchOn ? ' od-thanks-switch-on' : ''}`,
+              'aria-label': '附加功能开关',
+              onClick: () => setThanksSwitchOn((on) => !on),
+            }, h('span', { className: 'od-thanks-switch-knob', 'aria-hidden': true })),
+            h('h2', { className: 'od-thanks-sr', id: 'od-about-title' }, aboutViewTitle),
+          ) : h('h2', { className: 'od-modal-title', id: 'od-about-title' }, aboutViewTitle),
           h('button', { type: 'button', className: 'od-closebtn', onClick: closeAbout, 'aria-label': '关闭' }, '×'),
         ),
         h('div', {
@@ -5106,6 +5129,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
     .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-thanks-btn:focus-visible, .od-thanks-viewport:focus-visible, .od-tip-amount:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-thanks-switch:focus-visible { outline: 2px solid #ffe08a; outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -5406,7 +5430,14 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
     .od-modal-about.od-modal-thanks { position: relative; width: min(460px, calc(100vw - 40px)); padding: 0; gap: 0; overflow: visible; border: 1px solid rgba(255, 224, 138, .5); border-radius: 18px; background: linear-gradient(160deg, #101531 0%, #11315a 45%, #0e4b56 75%, #0a2f3d 100%); box-shadow: 0 24px 60px rgba(3, 8, 24, .55), inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 34px rgba(255, 205, 100, .12); }
     .od-modal-thanks .od-modal-head { position: relative; z-index: 4; padding: 18px 24px 0; align-items: center; }
-    .od-modal-thanks .od-modal-title { color: #ffe6a0; font-size: 17px; font-weight: 650; letter-spacing: .18em; text-shadow: 0 2px 10px rgba(255, 200, 90, .35); }
+    .od-thanks-headtools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .od-thanks-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    .od-thanks-switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; box-sizing: border-box; border-radius: 999px; border: 1px solid rgba(255, 224, 138, .32); background: rgba(255, 255, 255, .08); color: #fff7e6; font: inherit; cursor: pointer; transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }
+    .od-thanks-switch:hover { border-color: rgba(255, 224, 138, .55); background: rgba(255, 255, 255, .14); }
+    .od-thanks-switch-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(160deg, rgba(255, 247, 230, .85), rgba(255, 224, 138, .55)); box-shadow: 0 1px 3px rgba(0, 0, 0, .35); transition: transform .18s ease, background .18s ease; }
+    .od-thanks-switch-on { border-color: rgba(255, 247, 230, .9); background: linear-gradient(135deg, #ffe08a, #ffb347); box-shadow: 0 0 10px rgba(255, 209, 102, .5), inset 0 1px 0 rgba(255, 255, 255, .45); }
+    .od-thanks-switch-on .od-thanks-switch-knob { transform: translateX(14px); background: linear-gradient(160deg, #ffffff, #fff3d0); box-shadow: 0 1px 4px rgba(120, 70, 0, .4); }
+    .od-thanks-switch-on:hover { background: linear-gradient(135deg, #fff0b3, #ffc05c); border-color: #fff7e6; }
     .od-modal-thanks .od-closebtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 224, 138, .35); background: rgba(255, 255, 255, .10); color: #fff7e6; line-height: 1; }
     .od-modal-thanks .od-closebtn:hover { background: rgba(255, 224, 138, .22); color: #fff; }
     .od-modal-thanks .od-modal-actions { display: none; }
@@ -5428,8 +5459,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-thanks-gifts { position: absolute; overflow: visible; pointer-events: none; z-index: 5; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 4.6s ease-in-out infinite; }
     .od-thanks-gifts-r { right: -146px; bottom: 6px; width: 170px; height: 150px; }
     .od-thanks-gifts-l { left: -126px; bottom: 28px; width: 130px; height: 114px; animation-delay: -2.2s; }
-    .od-thanks-snow { position: absolute; top: -16px; display: block; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255, 255, 255, .72) 48%, rgba(255, 255, 255, 0) 72%); box-shadow: 0 0 6px rgba(255, 255, 255, .45); animation-name: od-thanks-fall; animation-timing-function: linear; animation-iteration-count: infinite; z-index: 7; }
-    .od-thanks-santa-scene { position: absolute; top: 50%; left: 0; width: 380px; height: 162px; margin-top: -81px; overflow: visible; pointer-events: none; z-index: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .4)); animation: od-thanks-santa-ride 16s linear infinite; }
+    .od-thanks-snow { position: absolute; top: -18px; display: block; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255, 255, 255, .9) 46%, rgba(255, 255, 255, 0) 74%); box-shadow: 0 0 9px rgba(255, 255, 255, .55); animation-name: od-thanks-fall; animation-timing-function: linear; animation-iteration-count: infinite; z-index: 7; }
+    .od-thanks-santa-clip { position: fixed; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+    .od-thanks-santa-scene { position: absolute; top: 50%; left: 0; width: 380px; height: 162px; margin-top: -81px; overflow: visible; pointer-events: none; z-index: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .4)); animation: od-thanks-santa-ride 28s linear infinite; }
     .od-thanks-santa-bob { animation: od-thanks-santa-bob 1.5s ease-in-out infinite alternate; }
     .od-thanks-deer-leg { transform-box: fill-box; transform-origin: 50% 0%; }
     .od-thanks-deer-leg-a { animation: od-thanks-deer-gallop-a .55s ease-in-out infinite alternate; }
@@ -5437,17 +5469,17 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-thanks-aurora { animation: od-thanks-aurora-flow 12s ease-in-out infinite alternate; }
     .od-thanks-aurora-b { animation-delay: -5s; }
     .od-thanks-sparkle { animation: od-tipbtn-star-soft 3.8s ease-in-out infinite; filter: drop-shadow(0 0 5px rgba(255, 224, 138, .7)); }
-    .od-thanks-snowman { position: absolute; left: calc(50% - 36px); bottom: -78px; width: 72px; height: 96px; overflow: visible; pointer-events: none; z-index: 6; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 5.2s ease-in-out infinite; }
+    .od-thanks-snowman { position: absolute; left: -178px; bottom: 32px; width: 72px; height: 96px; overflow: visible; pointer-events: none; z-index: 6; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 5.2s ease-in-out infinite; }
     .od-thanks-tree-star { animation: od-tipbtn-star-soft 3.6s ease-in-out infinite; }
     .od-thanks-viewport { position: relative; z-index: 2; height: 276px; overflow: hidden; border-radius: 10px; background: radial-gradient(ellipse at 50% 45%, rgba(6, 12, 32, 0) 0%, rgba(6, 12, 32, .26) 68%, rgba(6, 12, 32, .5) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); }
     .od-thanks-marquee { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; animation: od-thanks-roll 30s linear infinite; will-change: transform; }
     .od-thanks-segment { display: flex; flex-direction: column; align-items: center; gap: 11px; padding: 22px 8px; text-align: center; color: #fff7e6; }
     @keyframes od-thanks-roll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
-    @keyframes od-thanks-fall { 0% { transform: translate3d(0, -18px, 0) rotate(0deg); opacity: 0; } 12% { opacity: 1; } 86% { opacity: .9; } 100% { transform: translate3d(-18px, 560px, 0) rotate(180deg); opacity: 0; } }
+    @keyframes od-thanks-fall { 0% { transform: translate3d(0, -24px, 0) rotate(0deg); opacity: 0; } 10% { opacity: 1; } 88% { opacity: .92; } 100% { transform: translate3d(-24px, 600px, 0) rotate(180deg); opacity: 0; } }
     @keyframes od-thanks-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
     @keyframes od-thanks-bulb { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
     @keyframes od-thanks-aurora-flow { from { opacity: .1; transform: translateY(-4px); } to { opacity: .26; transform: translateY(4px); } }
-    @keyframes od-thanks-santa-ride { from { transform: translateX(-420px); } to { transform: translateX(520px); } }
+    @keyframes od-thanks-santa-ride { from { transform: translateX(-380px); } to { transform: translateX(100vw); } }
     @keyframes od-thanks-santa-bob { from { transform: translateY(-2.5px); } to { transform: translateY(2.5px); } }
     @keyframes od-thanks-deer-gallop-a { from { transform: rotate(-24deg); } to { transform: rotate(24deg); } }
     @keyframes od-thanks-deer-gallop-b { from { transform: rotate(24deg); } to { transform: rotate(-24deg); } }
@@ -5470,6 +5502,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-thanks-btn-spark { position: absolute; display: block; pointer-events: none; z-index: 2; background: linear-gradient(135deg, #fffdf0, #fff3c4 45%, #ffd166); clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%); animation: od-tipbtn-twinkle 2.5s ease-in-out infinite; filter: drop-shadow(0 0 4px rgba(255, 224, 138, .95)); }
     .od-thanks-btn-spark-a { top: -5px; right: -4px; width: 10px; height: 10px; }
     .od-thanks-btn-spark-b { bottom: -4px; left: -3px; width: 6px; height: 6px; background: linear-gradient(135deg, #eaffff, #7bf0e6); filter: drop-shadow(0 0 3px rgba(120, 240, 230, .9)); animation-delay: .9s; }
+    .od-thanks-btn-snow { position: absolute; top: -8px; left: -5px; width: calc(100% + 10px); height: 17px; overflow: visible; pointer-events: none; z-index: 2; filter: drop-shadow(0 3px 3px rgba(12, 30, 60, .28)); }
     .od-tip-stage { position: relative; display: flex; align-items: flex-start; justify-content: center; width: 100%; }
     .od-tip-platforms { align-self: center; }
     .od-tip-amounts { position: absolute; right: calc(50% + 98px); top: 0; display: flex; flex-direction: column; gap: 8px; width: 72px; }
@@ -5597,11 +5630,11 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
       .od-thanks-btn { width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn { transition: none; }
+      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn, .od-thanks-switch, .od-thanks-switch-knob { transition: none; }
       .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
       .od-tipbtn-shine { display: none; }
       .od-thanks-snow { display: none; }
-      .od-thanks-santa-scene { transform: translateX(40px); }
+      .od-thanks-santa-scene { left: 50%; margin-left: -190px; transform: none; }
       .od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }
       .od-thanks-marquee { position: static; animation: none; will-change: auto; }
       .od-thanks-segment { padding-top: 14px; padding-bottom: 14px; }
