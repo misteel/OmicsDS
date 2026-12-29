@@ -357,6 +357,35 @@ assert.ok(source.includes('.od-gate-root { align-items: center; justify-content:
   && source.includes('.od-update-panel {') && source.includes('.od-about-update-dot {'),
   'Gate and update views need dedicated responsive styles');
 
+// Panel switching should not flash the gate or discard the view position/state.
+assert.ok(source.includes('let savedMainScroll = null;')
+  && source.includes('let componentStatusMemory = null;')
+  && source.includes('let componentJobMemory = null;')
+  && source.includes('let updateCheckMemory = null;'),
+  'Verified component, install-job and update state must survive DSH slot unmounts');
+assert.ok(source.includes("const [componentStatus, setComponentStatus] = React.useState(() => componentStatusMemory || { status: 'loading', data: null, error: '' });")
+  && source.includes("const [componentJob, setComponentJob] = React.useState(() => componentJobMemory || null);")
+  && source.includes("const [updateCheck, setUpdateCheck] = React.useState(() => updateCheckMemory || { status: 'idle', data: null, error: '' });"),
+  'Panel remount should initialize gate and update state from the module cache instead of showing a loading gate');
+assert.ok(source.includes("if (componentStatus.status === 'ready' && componentStatus.data) componentStatusMemory = componentStatus;")
+  && source.includes('if (componentJob) componentJobMemory = componentJob;')
+  && source.includes("if (updateCheck.status === 'ready' || updateCheck.status === 'error') updateCheckMemory = updateCheck;"),
+  'Successful status, active install job and update checks should refresh the module cache');
+assert.ok(source.includes('React.useLayoutEffect(() => {\n        if (!gateReady || selectedKey || !restoreListScrollRef.current) return undefined;\n        const apply = () => {\n          if (mainRef.current) {\n            mainRef.current.scrollTop = listScrollRef.current;\n            restoreListScrollRef.current = false;\n          }\n        };')
+  && source.includes('}, [selectedKey, gateReady]);'),
+  'List scroll restoration should wait until the gate has resolved and the main scroll container exists');
+assert.ok(source.includes("savedMainScroll = { viewKey, top };")
+  && source.includes("const viewKey = editOpen && selectedKey ? `edit:${selectedKey}` : selectedKey ? `view:${selectedKey}` : 'list';")
+  && source.includes('mainRef.current.scrollTop = saved.top;')
+  && source.includes('}, [gateReady, viewKey]);'),
+  'Detail and edit scroll positions should survive panel remounts without reintroducing gate flicker');
+assert.ok(source.includes("const [detailSection, setDetailSection] = React.useState(() => savedView?.detailSection || 'overview');")
+  && source.includes("section = 'overview', onSectionChange = null,")
+  && source.includes('section: detailSection, onSectionChange: setDetailSection,')
+  && source.includes('libraryScope, query, filters, category, sort, selectedKey, detailSection, editOpen, editForm, editNewType,')
+  && source.includes("setDetailSection('overview');"),
+  'The active dataset detail tab should persist across panel switches and reset when navigating to another view');
+
 // Client behavior smoke: download actions expose per-job in-flight feedback.
 let factory = null;
 globalThis.window = { __ModuleLoader__: { load(definition) { factory = definition.factory; } } };

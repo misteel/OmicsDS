@@ -107,6 +107,13 @@ window.__ModuleLoader__.load({
     let catalogRequest = null;
     let catalogRevision = null;
     let savedView = null;
+    let savedMainScroll = null;
+    // Keep the last verified gate and update state across DSH slot unmounts so
+    // switching back to the panel does not flash the welcome gate or the update
+    // marker while the background refresh is still in flight.
+    let componentStatusMemory = null;
+    let componentJobMemory = null;
+    let updateCheckMemory = null;
     // Accepted optimistic writes survive panel remounts. Job IDs come from the
     // Host response so a first-seen failed job (after remount) still rolls back.
     const pendingWrites = new Map();
@@ -2353,8 +2360,11 @@ window.__ModuleLoader__.load({
       dataset: d, onBack, duplicates, onOpenDataset, onEdit, onOpenFolder,
       downloadJobs, catalogGeneratedAt, onDownload, onDownloadAll, onRetryDownload,
       onDeleteDataset, onDeleteContent,
+      section = 'overview', onSectionChange = null,
     }) {
-      const [section, setSection] = React.useState('overview');
+      const setSection = (key) => {
+        if (typeof onSectionChange === 'function') onSectionChange(key);
+      };
       const [batchPrompt, setBatchPrompt] = React.useState(null);
       const [pendingDownload, setPendingDownload] = React.useState(null);
       const pendingDownloadRef = React.useRef(null);
@@ -3547,6 +3557,7 @@ window.__ModuleLoader__.load({
       const [category, setCategory] = React.useState(() => savedView?.category || 'all');
       const [sort, setSort] = React.useState(() => savedView?.sort || { key: 'updated_at', dir: -1 });
       const [selectedKey, setSelectedKey] = React.useState(() => savedView?.selectedKey || null);
+      const [detailSection, setDetailSection] = React.useState(() => savedView?.detailSection || 'overview');
       const [dialog, setDialog] = React.useState(null);
       const [form, setForm] = React.useState({ path: '', name: '' });
       const [nameAuto, setNameAuto] = React.useState(true);
@@ -3602,9 +3613,9 @@ window.__ModuleLoader__.load({
       const [feedbackError, setFeedbackError] = React.useState('');
       const [snowEggOn, setSnowEggOn] = React.useState(readSnowEggOn);
       const [aboutEggClicked, setAboutEggClicked] = React.useState(readAboutEggClicked);
-      const [componentStatus, setComponentStatus] = React.useState({ status: 'loading', data: null, error: '' });
-      const [componentJob, setComponentJob] = React.useState(null);
-      const [updateCheck, setUpdateCheck] = React.useState({ status: 'idle', data: null, error: '' });
+      const [componentStatus, setComponentStatus] = React.useState(() => componentStatusMemory || { status: 'loading', data: null, error: '' });
+      const [componentJob, setComponentJob] = React.useState(() => componentJobMemory || null);
+      const [updateCheck, setUpdateCheck] = React.useState(() => updateCheckMemory || { status: 'idle', data: null, error: '' });
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
@@ -3612,6 +3623,8 @@ window.__ModuleLoader__.load({
       const aboutBackRef = React.useRef(null);
       const aboutReturnFocusRef = React.useRef('privacy');
       const gateReady = Boolean(componentStatus.data?.ready);
+      const viewKey = editOpen && selectedKey ? `edit:${selectedKey}` : selectedKey ? `view:${selectedKey}` : 'list';
+      const mainScrollRestorePendingRef = React.useRef(true);
       const componentJobRunning = Boolean(componentJob && ['running', 'queued'].includes(componentJob.status));
       const componentJobId = componentJob?.id || '';
       const updateAvailable = updateCheck.status !== 'idle' && Boolean(updateCheck.data?.plugin_update_available);
@@ -3952,6 +3965,15 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { load(false); }, [load]);
       React.useEffect(() => { refreshComponentStatus(); }, [refreshComponentStatus]);
       React.useEffect(() => {
+        if (componentStatus.status === 'ready' && componentStatus.data) componentStatusMemory = componentStatus;
+      }, [componentStatus]);
+      React.useEffect(() => {
+        if (componentJob) componentJobMemory = componentJob;
+      }, [componentJob]);
+      React.useEffect(() => {
+        if (updateCheck.status === 'ready' || updateCheck.status === 'error') updateCheckMemory = updateCheck;
+      }, [updateCheck]);
+      React.useEffect(() => {
         if (!componentJobRunning) return undefined;
         let cancelled = false;
         let timer = null;
@@ -4027,15 +4049,17 @@ window.__ModuleLoader__.load({
       }, [rememberCatalog, applyBackground, applyDownloadJobs, applyPendingWrites]);
       React.useEffect(() => {
         savedView = {
-          libraryScope, query, filters, category, sort, selectedKey, editOpen, editForm, editNewType,
+          libraryScope, query, filters, category, sort, selectedKey, detailSection, editOpen, editForm, editNewType,
           listScrollTop: listScrollRef.current,
         };
-      }, [libraryScope, query, filters, category, sort, selectedKey, editOpen, editForm, editNewType]);
+      }, [libraryScope, query, filters, category, sort, selectedKey, detailSection, editOpen, editForm, editNewType]);
       React.useLayoutEffect(() => {
-        if (selectedKey || !restoreListScrollRef.current) return undefined;
-        restoreListScrollRef.current = false;
+        if (!gateReady || selectedKey || !restoreListScrollRef.current) return undefined;
         const apply = () => {
-          if (mainRef.current) mainRef.current.scrollTop = listScrollRef.current;
+          if (mainRef.current) {
+            mainRef.current.scrollTop = listScrollRef.current;
+            restoreListScrollRef.current = false;
+          }
         };
         apply();
         let raf2 = null;
@@ -4047,7 +4071,31 @@ window.__ModuleLoader__.load({
           cancelAnimationFrame(raf1);
           if (raf2 !== null) cancelAnimationFrame(raf2);
         };
-      }, [selectedKey]);
+      }, [selectedKey, gateReady]);
+      React.useLayoutEffect(() => {
+        if (!gateReady || !mainScrollRestorePendingRef.current) return undefined;
+        const saved = savedMainScroll;
+        if (!saved || saved.viewKey !== viewKey || viewKey === 'list') {
+          mainScrollRestorePendingRef.current = false;
+          return undefined;
+        }
+        const apply = () => {
+          if (mainRef.current) {
+            mainRef.current.scrollTop = saved.top;
+            mainScrollRestorePendingRef.current = false;
+          }
+        };
+        apply();
+        let raf2 = null;
+        const raf1 = requestAnimationFrame(() => {
+          apply();
+          raf2 = requestAnimationFrame(apply);
+        });
+        return () => {
+          cancelAnimationFrame(raf1);
+          if (raf2 !== null) cancelAnimationFrame(raf2);
+        };
+      }, [gateReady, viewKey]);
       React.useEffect(() => {
         if (!toast) return undefined;
         const t = setTimeout(() => setToast(null), 3500);
@@ -4286,17 +4334,20 @@ window.__ModuleLoader__.load({
 
       const openListDataset = (key) => {
         if (mainRef.current) listScrollRef.current = mainRef.current.scrollTop;
+        setDetailSection('overview');
         setSelectedKey(key);
       };
 
       const backToList = () => {
         restoreListScrollRef.current = true;
+        setDetailSection('overview');
         setSelectedKey(null);
       };
 
       const openDatasetById = (id) => {
         const d = datasets.find((x) => x.dataset_id === id);
         if (!d) { setToast(`未找到数据集：${id}`); return; }
+        setDetailSection('overview');
         setSelectedKey(`${d.library_id}::${d.dataset_id}`);
       };
 
@@ -5674,8 +5725,10 @@ window.__ModuleLoader__.load({
         h('div', {
           className: 'od-main', ref: mainRef,
           onScroll: (e) => {
+            const top = e.currentTarget.scrollTop;
+            savedMainScroll = { viewKey, top };
             if (!selectedKey) {
-              listScrollRef.current = e.currentTarget.scrollTop;
+              listScrollRef.current = top;
               if (savedView) savedView.listScrollTop = listScrollRef.current;
             }
           },
@@ -5716,6 +5769,7 @@ window.__ModuleLoader__.load({
               error: editError, busy: editBusy, onSubmit: submitEdit, onCancel: () => { if (!editBusy) setEditOpen(false); },
             }) : selected ? h(DatasetDetail, {
               key: selectedKey, dataset: selected, catalogGeneratedAt: cat.generated_at || null,
+              section: detailSection, onSectionChange: setDetailSection,
               onBack: backToList,
               duplicates: cat.duplicates || [], onOpenDataset: openDatasetById, onEdit: openEditor,
               onOpenFolder: openLocalFolder,

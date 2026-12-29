@@ -175,6 +175,7 @@
 ### 6.1 首次使用门禁与组件自动安装
 
 - **不可跳过**：当 CLI 或 Skill 缺失、版本与插件不一致时，`Panel` 只渲染 `OnboardingGate`，不渲染主界面、关于弹窗、下载浮层或雪景层；门禁页没有「跳过」「稍后再说」「关闭」按钮，也不响应 Esc 关闭，只有 `GET /omicsds/api/components/status` 返回 `ready: true`（CLI 与 Skill 均存在且版本严格等于插件版本）后才进入主界面。Host 状态读取失败或安装失败时门禁保持，仅提供「重新检查已安装状态」与重试安装。
+- **切出再切回不闪烁**：`componentStatusMemory` / `componentJobMemory` / `updateCheckMemory` 在模块级保存最近一次有效的状态、安装任务与更新检查结果，Panel 因 DSH 主槽位切换卸载重挂时用缓存初始化状态，若缓存为 `ready: true` 则直接渲染主界面并静默请求 `/components/status` 刷新；不再每次切回先闪欢迎门禁。缓存仅存在于当前客户端模块实例（重新加载插件/DSH 后重新校验）；后台刷新发现 CLI/Skill 不再就绪时仍会立即切回门禁。同时修正滚动恢复时机：列表滚动恢复等待 `gateReady` 且主滚动容器存在后才生效，详情/编辑视图记录 `savedMainScroll`（按当前视图键区分并在重挂时恢复），数据集详情当前页签 `detailSection` 纳入 `savedView`；切出再切回保留原列表/详情/编辑位置与详情页签，导航到其他数据集或返回列表时重置详情页签为概览。
 - **欢迎页内容**：OMICSDS 标识、首次使用向导标题、插件 + CLI + Skill 三部分介绍、Python 运行环境（未检测到 / 版本过低 / 已检测到版本）、CLI、Skill 与 DSH 版本状态行；底部提供 Python 下载与 GPLv3 链接；无「跳过」入口。安装期间显示当前阶段（检查环境 / 创建隔离环境 / 安装 CLI / 校验版本 / 安装 Skill）并禁用安装按钮；失败时显示 Host 中文错误并允许重试。
 - **按钮按需显示**：CLI 与 Skill 都缺 → `安装 CLI 与 Skill <插件版本>`；仅缺 Skill（已有匹配的可编辑/自定义/PATH/托管 CLI）→ `安装 Skill <版本>`；仅缺 CLI → `安装 CLI <版本>`。已有匹配 CLI 时不要求系统 Python，也不重建托管环境；CLI 需要安装但系统没有 Python 3.10+ 时按钮禁用并提示先安装 Python；显式自定义 CLI 版本不一致时按钮禁用并显示「自定义 CLI 版本不一致」，Host 同样拒绝自动替换。
 - **托管 CLI**：Host 在 `<home>/runtime/cli-venv` 创建隔离 venv，使用 `config.python`/`OMICSDS_PYTHON`（若显式指定则只尝试它）或平台默认候选查找 Python 3.10+；以 `omicsds==<插件版本>` 安装，允许 `config.cliWheel`/`OMICSDS_CLI_WHEEL` 使用本地 wheel、`config.pipIndexUrl`/`OMICSDS_PIP_INDEX_URL` 使用镜像源；安装后必须用 `--version` 校验版本等于插件版本。
@@ -234,6 +235,7 @@
 16. 更新标记与子页：发现兼容更新时版本按钮前显示向上箭头并强调、关于按钮显示更新点；版本与更新子页列出插件/DSH/CLI/Skill 状态，提示前往 DSH Plugins → Installed 或 Discover 更新插件；CLI/Skill 未同步时不谎称已同步；点击版本按钮会重新检查组件状态和更新；`VersionUpdatePanel` 不引用 Panel 作用域变量，返回按钮由 Panel 的 `updateView` 提供并正确回到关于页。
 17. 自动安装与保护：无 CLI 时在 `<home>/runtime/cli-venv` 创建隔离 venv 并安装同版本 CLI（本地 wheel 测试使用无依赖合成包，校验 `--version`），随后备份旧 Skill 并复制内置 Skill、校验版本；已有匹配的可编辑/自定义/PATH CLI 时只补装缺少的 Skill、不创建托管 venv、不覆盖原 CLI；显式自定义 CLI 版本不一致时拒绝自动替换；可编辑或 PATH 中的 CLI 落后时创建并使用托管 CLI 但不覆盖原安装；0.9.0 托管 CLI 可升级到 1.0.0 并备份旧 Skill；缺 Python 3.10+ 时给出明确错误且不留下空 venv。
 18. 发布一致性与打包：`pyproject.toml`、`src/omicsds/__init__.py`、插件 `package.json`、Skill frontmatter 与 `release.json` 当前条目版本/引擎一致；插件内置 Skill 与 `skills/omicsds/` 字节一致；`npm pack --dry-run` 包含 `skill/omicsds/SKILL.md` 与 `LICENSE`；全套 Python 与 Node 测试（12 个 Node 套件，含新增 `test_dsh_plugin_components.mjs`）通过；未创建标签、未发布 npm/PyPI、未改动真实库。
+19. 面板切换状态保持（2026-12-29 修复）：已验证组件状态、安装任务与更新结果缓存于客户端模块级，切出到其他 DSH 面板再切回 OmicsDS 时不再闪烁欢迎门禁或更新标记，仍在后台刷新组件状态；若组件已不再就绪，刷新结果返回后立即切回门禁。列表滚动恢复等待门禁放行且主滚动容器存在；详情/编辑滚动位置与详情当前页签在切出再切回后保留，导航到其他数据集或返回列表时页签重置为概览。界面实机验证：列表滚动到中部后切到「插件」面板再切回，仍停留在同一行位置；详情「内容」页签切出再切回仍为「内容」且停留在同一数据集。自动化在 `test_client_ui_contract.mjs` 增加对应静态断言。
 
 ## 10. 明确不做（当前）
 
