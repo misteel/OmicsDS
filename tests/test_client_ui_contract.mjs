@@ -95,10 +95,10 @@ const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf
 assert.ok(tipSource.includes("'aria-label': '赞赏平台'") && tipSource.includes("tipPlatform === 'wechat'") && tipSource.includes("tipPlatform === 'alipay'"), 'Tip page should offer 支付宝 and 微信 platform switches');
 assert.ok(tipSource.includes("}, '支付宝')") && tipSource.includes("}, '微信')")
   && tipSource.indexOf("}, '支付宝')") < tipSource.indexOf("}, '微信')"), 'Alipay tab should come before the WeChat tab');
-const tipCaptionSource = source.slice(source.indexOf('const tipQr = tipQrSelection'), source.indexOf('const tipView ='));
+const tipCaptionSource = source.slice(source.indexOf('const tipQrCaption ='), source.indexOf('const tipView ='));
 assert.ok(!source.includes('请扫码后手动输入金额') && !source.includes('手动输入金额'), 'Tip page should not prompt for manual amount entry');
-assert.ok(tipCaptionSource.includes("? '支付宝通用收款码'") && tipCaptionSource.includes(": '请选择金额'"), 'Other amount and empty state should use neutral captions');
-assert.ok(tipCaptionSource.includes('支付宝扫一扫，支持 ¥') && !tipCaptionSource.includes('支付宝扫一扫，金额 ¥'), 'Alipay preset caption should read 支付宝扫一扫，支持 ¥X');
+assert.ok(tipCaptionSource.includes("'赞赏支持 OmicsDS'") && !tipCaptionSource.includes('微信扫一扫'), 'WeChat caption should only show 赞赏支持 OmicsDS');
+assert.ok(tipCaptionSource.includes('? `¥${tipAmount}`') && !tipCaptionSource.includes('支付宝扫一扫') && !tipCaptionSource.includes('支付宝通用收款码') && !tipCaptionSource.includes('请选择金额'), 'Alipay caption should only show the preset amount');
 assert.ok(source.includes("const [tipPlatform, setTipPlatform] = React.useState('alipay')") && source.includes("setTipPlatform('alipay'); setTipAmount(null);"), 'Tip page should open on Alipay by default');
 assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 5, 10, 20]')
   && source.includes("className: 'od-tip-amounts'")
@@ -118,6 +118,7 @@ assert.match(source, /\.od-tip-stage \{[^}]*display: flex;[^}]*justify-content: 
 assert.match(source, /\.od-tip-amounts \{[^}]*flex-direction: column;/, 'Alipay amount buttons should stack vertically');
 assert.match(source, /\.od-tip-qrwrap \{[^}]*width: 228px;/, 'QR wrapper should keep a stable width across tabs');
 assert.match(source, /\.od-tip-caption \{[^}]*white-space: nowrap;/, 'QR caption should stay on one line to avoid height jumps');
+assert.match(source, /\.od-tip-caption \{[^}]*min-height: 19px;/, 'QR caption row should keep its height when empty');
 assert.ok(source.includes('赞赏用于版本更新与新项目开发，以及购买番茄味乐事薯片。'), 'Tip page should show the requested statement');
 assert.ok(!source.includes('不附带功能解锁或服务承诺') && !source.includes('插件不校验到账') && !source.includes('非购买商品或服务'), 'Tip page should not show the removed disclaimer');
 assert.ok(source.includes("wechat: 'data:image/png;base64,")

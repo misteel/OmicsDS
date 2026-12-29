@@ -3874,12 +3874,10 @@ window.__ModuleLoader__.load({
         ? '微信赞赏码'
         : (tipHasPreset ? `支付宝 ¥${tipAmount} 固定金额收款码` : '支付宝通用收款码');
       const tipQrCaption = tipPlatform === 'wechat'
-        ? '微信扫一扫，赞赏支持 OmicsDS'
+        ? '赞赏支持 OmicsDS'
         : tipHasPreset
-          ? `支付宝扫一扫，支持 ¥${tipAmount}`
-          : tipAmount === 'other'
-            ? '支付宝通用收款码'
-            : '请选择金额';
+          ? `¥${tipAmount}`
+          : '';
       const tipView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '赞赏平台' },
@@ -4873,7 +4871,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-tip-qr-image { padding: 8px; background: #fff; object-fit: contain; }
     .od-tip-qr-empty { padding: 12px; border: 1px dashed var(--od-border-strong); background: var(--od-surface-subtle); color: var(--od-label-secondary); font-size: 12px; text-align: center; }
     .od-tip-caption, .od-tip-note { text-align: center; }
-    .od-tip-caption { white-space: nowrap; }
+    .od-tip-caption { white-space: nowrap; min-height: 19px; }
 .od-about-form { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
 .od-about-kinds { max-width: 100%; }
 .od-about-field .od-input { width: 100%; }
