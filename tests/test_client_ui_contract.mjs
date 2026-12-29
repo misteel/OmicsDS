@@ -85,11 +85,18 @@ assert.ok((source.match(/className: 'od-about-pair(?: od-about-versionrow)?'/g) 
     && homeSource.indexOf("'GitHub 仓库'") < homeSource.indexOf("'隐私声明'")
     && homeSource.indexOf("'隐私声明'") < homeSource.indexOf("'问题反馈'"), 'Home entries should be ordered intro + GitHub repository, then privacy + feedback');
 }
-assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact placeholder button');
+assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact tip button');
 assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactrow')
-  && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Placeholder should sit right of contact developer, below the GitHub repository link');
+  && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Tip button should sit right of contact developer, below the GitHub repository link');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
-assert.ok(source.includes("className: 'od-about-morebtn'") && source.includes("'更多联系入口（待设计）'"), 'Developer row should keep a reserved rounded placeholder button');
+assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'aria-label': '赞赏支持'") && source.includes('h(HeartIcon)'), 'Developer row should show a heart tip button');
+assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
+assert.ok(source.includes("'aria-label': '赞赏平台'") && source.includes("tipPlatform === 'wechat'") && source.includes("tipPlatform === 'alipay'"), 'Tip page should offer 微信 and 支付宝 platform switches');
+assert.ok(source.includes("tipPlatform === 'alipay' ? h('div', { className: 'od-tip-controls' }"), 'Amount controls should render only for the Alipay tab');
+assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 2, 5, 10]') && source.includes("placeholder: '自定义金额'") && source.includes('h(DieIcon)') && source.includes('tipRandomAmount()'), 'Alipay tab should include preset amounts, a custom input, and a dice button');
+assert.ok(source.includes('赞赏用于版本更新与新项目开发，以及购买番茄味乐事薯片。'), 'Tip page should show the requested statement');
+assert.ok(!source.includes('不附带功能解锁或服务承诺') && !source.includes('插件不校验到账') && !source.includes('非购买商品或服务'), 'Tip page should not show the removed disclaimer');
+assert.ok(source.includes('const TIP_QR_IMAGES = {') && source.includes('od-tip-qr-image') && source.includes('二维码待配置'), 'Tip page should render locally supplied QR images or a clear placeholder');
 assert.ok(source.includes("h(MailIcon), h('span', null, '联系开发者')"), 'Contact developer button should show the mail icon and its label');
 assert.ok(source.includes('onClick: copyDeveloperEmail') && source.includes('copyTextToClipboard(feedbackEmail)'), 'Contact developer should copy the dedicated mailbox');
 assert.ok(source.includes('开发者邮箱已复制'), 'Copying the developer mailbox should give a clear local confirmation');
@@ -108,7 +115,7 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl,
+    feedbackIssueUrl, feedbackEmailUrl, tipAmountNumber, tipRandomAmount, tipQrSelection,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -124,6 +131,28 @@ try {
     'Version 0.5.15',
   );
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version —');
+  assert.equal(tipAmountNumber('1'), 1);
+  assert.equal(tipAmountNumber('05'), 5);
+  assert.equal(tipAmountNumber('10'), 10);
+  assert.equal(tipAmountNumber('0'), null);
+  assert.equal(tipAmountNumber('10000'), null);
+  assert.equal(tipAmountNumber('1.5'), null);
+  assert.equal(tipAmountNumber(''), null);
+  assert.equal(tipAmountNumber('abc'), null);
+  assert.equal(tipQrSelection('wechat', '5').key, 'wechat');
+  assert.equal(tipQrSelection('wechat', '5').manualAmount, null);
+  assert.equal(tipQrSelection('alipay', '1').key, '1');
+  assert.equal(tipQrSelection('alipay', '2').key, '2');
+  assert.equal(tipQrSelection('alipay', '5').key, '5');
+  assert.equal(tipQrSelection('alipay', '10').key, '10');
+  assert.equal(tipQrSelection('alipay', '7').key, 'general');
+  assert.equal(tipQrSelection('alipay', '7').manualAmount, 7);
+  assert.equal(tipQrSelection('alipay', '').key, 'general');
+  assert.equal(tipQrSelection('alipay', '').manualAmount, null);
+  for (let index = 0; index < 100; index += 1) {
+    const random = tipRandomAmount();
+    assert.ok(Number.isInteger(random) && random >= 1 && random <= 50, 'Dice amount should be an integer in 1–50');
+  }
   assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {
     repository: 'https://github.com/misteel/OmicsDS',
     issues: 'https://github.com/misteel/OmicsDS/issues',

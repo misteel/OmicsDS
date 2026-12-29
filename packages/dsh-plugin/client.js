@@ -1030,6 +1030,27 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function HeartIcon() {
+      return h('svg', {
+        viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, h('path', { d: 'M10 16.1S3.5 12 3.5 7.6a3.5 3.5 0 0 1 6.5-2 3.5 3.5 0 0 1 6.5 2c0 4.4-6.5 8.5-6.5 8.5Z' }));
+    }
+
+    function DieIcon() {
+      return h('svg', {
+        viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round',
+      },
+        h('rect', { x: 3, y: 3, width: 14, height: 14, rx: 3 }),
+        h('circle', { cx: 7, cy: 7, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 13, cy: 7, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 10, cy: 10, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 7, cy: 13, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 13, cy: 13, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+      );
+    }
+
     function AboutMark() {
       return h('svg', {
         className: 'od-about-mark', viewBox: '0 0 64 64', width: 48, height: 48, 'aria-hidden': true,
@@ -1071,6 +1092,42 @@ window.__ModuleLoader__.load({
       const data = info?.status === 'ready' ? info.data : null;
       const version = loading ? '…' : (data?.plugin_version ? String(data.plugin_version) : '—');
       return `Version ${version}`;
+    }
+
+    const TIP_PRESET_AMOUNTS = [1, 2, 5, 10];
+    const TIP_AMOUNT_MAX = 9999;
+    const TIP_RANDOM_MIN = 1;
+    const TIP_RANDOM_MAX = 50;
+    // 赞赏二维码作为本地 data URL 内嵌，打开赞赏页时不发起任何网络请求。
+    // 由开发者提供图片后填入；空字符串时页面显示“二维码待配置”占位。
+    const TIP_QR_IMAGES = {
+      wechat: '',
+      alipay: { 1: '', 2: '', 5: '', 10: '', general: '' },
+    };
+
+    function tipAmountNumber(value) {
+      const text = String(value ?? '').trim();
+      if (!/^\d{1,4}$/.test(text)) return null;
+      const number = Number(text);
+      return number >= 1 && number <= TIP_AMOUNT_MAX ? number : null;
+    }
+
+    function tipRandomAmount() {
+      return TIP_RANDOM_MIN + Math.floor(Math.random() * (TIP_RANDOM_MAX - TIP_RANDOM_MIN + 1));
+    }
+
+    function tipQrSelection(platform, amount) {
+      if (platform === 'wechat') {
+        return { key: 'wechat', src: TIP_QR_IMAGES.wechat, manualAmount: null };
+      }
+      const number = tipAmountNumber(amount);
+      if (number === null) {
+        return { key: 'general', src: TIP_QR_IMAGES.alipay.general, manualAmount: null };
+      }
+      if (TIP_PRESET_AMOUNTS.includes(number)) {
+        return { key: String(number), src: TIP_QR_IMAGES.alipay[number], manualAmount: null };
+      }
+      return { key: 'general', src: TIP_QR_IMAGES.alipay.general, manualAmount: number };
     }
 
     function DownloadFileList({ libraryId, datasetId, componentId, fileCount = 0 }) {
@@ -2486,6 +2543,8 @@ window.__ModuleLoader__.load({
       const [aboutOpen, setAboutOpen] = React.useState(false);
       const [aboutView, setAboutView] = React.useState('home');
       const [introTab, setIntroTab] = React.useState('concept');
+      const [tipPlatform, setTipPlatform] = React.useState('wechat');
+      const [tipAmount, setTipAmount] = React.useState('');
       const [aboutInfo, setAboutInfo] = React.useState({ status: 'idle', data: null });
       const [feedbackKind, setFeedbackKind] = React.useState('bug');
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
@@ -2501,6 +2560,8 @@ window.__ModuleLoader__.load({
         setAboutOpen(false);
         setAboutView('home');
         setIntroTab('concept');
+        setTipPlatform('wechat');
+        setTipAmount('');
         setFeedbackKind('bug');
         setFeedbackTitle('');
         setFeedbackDetails('');
@@ -2516,6 +2577,8 @@ window.__ModuleLoader__.load({
         setDownloadPanelOpen(false);
         setAboutView('home');
         setIntroTab('concept');
+        setTipPlatform('wechat');
+        setTipAmount('');
         setAboutInfo({ status: 'idle', data: null });
         setAboutOpen(true);
       }, []);
@@ -2523,6 +2586,7 @@ window.__ModuleLoader__.load({
         aboutReturnFocusRef.current = view;
         setFeedbackError('');
         if (view === 'intro') setIntroTab('concept');
+        if (view === 'tip') { setTipPlatform('wechat'); setTipAmount(''); }
         setAboutView(view);
       }, []);
       const backToAbout = React.useCallback(() => {
@@ -3660,7 +3724,8 @@ window.__ModuleLoader__.load({
         : aboutView === 'feedback' ? '问题反馈'
           : aboutView === 'intro' ? (introTab === 'tutorial' ? '使用教程' : '产品介绍')
             : aboutView === 'license' ? '版本与许可'
-              : '关于 OmicsDS';
+              : aboutView === 'tip' ? '赞赏支持'
+                : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
@@ -3747,10 +3812,10 @@ window.__ModuleLoader__.load({
               title: '点击复制开发者邮箱', onClick: copyDeveloperEmail,
             }, h(MailIcon), h('span', null, '联系开发者')),
             h('button', {
-              type: 'button', className: 'od-about-morebtn',
-              'aria-label': '更多联系入口（待设计）', title: '更多联系入口（待设计）',
-              onClick: () => setToast('内容稍后补充'),
-            }, '…'),
+              type: 'button', className: 'od-about-tipbtn', 'data-about-action': 'tip',
+              'aria-label': '赞赏支持', title: '赞赏支持',
+              onClick: () => openAboutView('tip'),
+            }, h(HeartIcon)),
           ),
         ),
       );
@@ -3829,6 +3894,65 @@ window.__ModuleLoader__.load({
           }, 'GNU GPLv3 全文'), '；完整许可文本也包含在项目的 LICENSE 文件中。'),
         ),
       );
+      const tipAmountNumeric = tipAmountNumber(tipAmount);
+      const tipQr = tipQrSelection(tipPlatform, tipAmount);
+      const tipQrAlt = tipPlatform === 'wechat'
+        ? '微信赞赏码'
+        : (tipAmountNumeric !== null && tipQr.manualAmount === null ? `支付宝 ¥${tipAmountNumeric} 固定金额收款码` : '支付宝通用收款码');
+      const tipQrCaption = tipPlatform === 'wechat'
+        ? '微信扫一扫，赞赏支持 OmicsDS'
+        : tipQr.manualAmount !== null
+          ? `请扫码后手动输入 ¥${tipQr.manualAmount}`
+          : tipAmountNumeric !== null
+            ? `支付宝扫一扫，金额 ¥${tipAmountNumeric}`
+            : '请选择或输入金额，或扫码后手动输入金额';
+      const tipView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '赞赏平台' },
+          h('button', {
+            type: 'button', className: `od-mode-tab${tipPlatform === 'wechat' ? ' od-mode-tab-on' : ''}`,
+            'aria-pressed': tipPlatform === 'wechat', onClick: () => setTipPlatform('wechat'),
+          }, '微信'),
+          h('button', {
+            type: 'button', className: `od-mode-tab${tipPlatform === 'alipay' ? ' od-mode-tab-on' : ''}`,
+            'aria-pressed': tipPlatform === 'alipay', onClick: () => setTipPlatform('alipay'),
+          }, '支付宝'),
+        ),
+        tipPlatform === 'alipay' ? h('div', { className: 'od-tip-controls' },
+          h('div', { className: 'od-tip-amounts', role: 'group', 'aria-label': '赞赏金额' },
+            TIP_PRESET_AMOUNTS.map((amount) => h('button', {
+              key: amount, type: 'button',
+              className: `od-tip-amount${tipAmountNumeric === amount ? ' od-tip-amount-on' : ''}`,
+              'aria-pressed': tipAmountNumeric === amount,
+              onClick: () => setTipAmount(String(amount)),
+            }, `¥${amount}`)),
+          ),
+          h('div', { className: 'od-tip-custom' },
+            h('input', {
+              className: 'od-input od-tip-input', type: 'text', inputMode: 'numeric', pattern: '[0-9]*',
+              value: tipAmount, maxLength: 4, 'aria-label': '自定义赞赏金额（元）', placeholder: '自定义金额',
+              onChange: (e) => setTipAmount(e.target.value.replace(/\D/g, '').slice(0, 4)),
+            }),
+            h('button', {
+              type: 'button', className: 'od-tip-dice', title: '随机金额（1–50 元）', 'aria-label': '随机金额（1–50 元）',
+              onClick: () => setTipAmount(String(tipRandomAmount())),
+            }, h(DieIcon)),
+          ),
+          tipAmount !== '' && tipAmountNumeric === null
+            ? h('div', { className: 'od-tip-hint-error', role: 'alert' }, '请输入 1–9999 元的整数金额')
+            : null,
+        ) : null,
+        h('div', { className: 'od-tip-qrwrap' },
+          tipQr.src ? h('img', {
+            className: 'od-tip-qr od-tip-qr-image', src: tipQr.src, alt: tipQrAlt,
+            width: 168, height: 168, draggable: false,
+          }) : h('div', {
+            className: 'od-tip-qr od-tip-qr-empty', role: 'img', 'aria-label': `${tipQrAlt}（待配置）`,
+          }, '二维码待配置'),
+          h('p', { className: 'od-about-note od-tip-caption' }, tipQrCaption),
+        ),
+        h('p', { className: 'od-about-note od-tip-note' }, '赞赏用于版本更新与新项目开发，以及购买番茄味乐事薯片。'),
+      );
       const feedbackView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('p', { className: 'od-about-note' }, '表单不会直接上传。GitHub 按钮会打开预填的 Issue 页面，需要你确认提交且内容公开；邮件按钮会打开默认邮件客户端中的预填邮件，需要你确认发送。请勿包含敏感信息。'),
@@ -3887,7 +4011,8 @@ window.__ModuleLoader__.load({
             : aboutView === 'feedback' ? feedbackView
               : aboutView === 'intro' ? introView
                 : aboutView === 'license' ? licenseView
-                  : aboutHome,
+                  : aboutView === 'tip' ? tipView
+                    : aboutHome,
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -4495,7 +4620,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-morebtn:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-tip-amount:focus-visible, .od-tip-dice:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -4756,9 +4881,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-mailicon { flex: none; }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
 .od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
-.od-about-morebtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
-.od-about-morebtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
-.od-about-morebtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+    .od-about-tipbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; line-height: 1; cursor: pointer; }
+    .od-about-tipbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+    .od-about-tipbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
 .od-about-body-detail { align-items: stretch; text-align: left; gap: 10px; padding-top: 2px; }
 .od-about-body-detail .od-back { align-self: flex-start; margin-left: -4px; }
 .od-about-copy { display: flex; flex-direction: column; gap: 10px; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.6; }
@@ -4770,7 +4895,24 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy ol { padding-left: 20px; }
 .od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
-.od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
+    .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
+    .od-tip-controls { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; }
+    .od-tip-amounts { display: flex; gap: 6px; width: 100%; }
+    .od-tip-amount { flex: 1 1 0; min-width: 0; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 6px 4px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums; }
+    .od-tip-amount:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
+    .od-tip-amount-on { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-base)); font-weight: 600; }
+    .od-tip-amount-on:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-bg-base)); }
+    .od-tip-custom { display: flex; align-items: stretch; gap: 6px; }
+    .od-tip-input { flex: 1; min-width: 0; height: 32px; padding: 6px 9px; font-size: 12.5px; text-align: center; }
+    .od-tip-dice { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); cursor: pointer; }
+    .od-tip-dice:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+    .od-tip-dice:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+    .od-tip-hint-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
+    .od-tip-qrwrap { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+    .od-tip-qr { display: flex; align-items: center; justify-content: center; width: 168px; height: 168px; box-sizing: border-box; border-radius: 10px; }
+    .od-tip-qr-image { padding: 8px; background: #fff; object-fit: contain; }
+    .od-tip-qr-empty { padding: 12px; border: 1px dashed var(--od-border-strong); background: var(--od-surface-subtle); color: var(--od-label-secondary); font-size: 12px; text-align: center; }
+    .od-tip-caption, .od-tip-note { text-align: center; }
 .od-about-form { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
 .od-about-kinds { max-width: 100%; }
 .od-about-field .od-input { width: 100%; }
@@ -4931,6 +5073,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,
+          tipAmountNumber, tipRandomAmount, tipQrSelection,
         },
         enumerable: false,
       });
