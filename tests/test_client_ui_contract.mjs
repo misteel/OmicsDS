@@ -98,9 +98,10 @@ assert.match(source, /\.od-about-tipbtn::before \{[^}]*background: conic-gradien
 const tipButtonCss = source.slice(source.indexOf('@keyframes od-tipbtn-breathe'), source.indexOf('.od-tipbtn-spark-c'));
 const tipButtonRules = tipButtonCss.split('\n').filter((line) => line.includes('.od-about-tipbtn'));
 assert.ok(!source.includes('od-tipbtn-spin') && !tipButtonRules.some((line) => line.includes('rotate(')), 'Tip button container should not spin');
-assert.ok(source.includes('function TipReindeer') && (source.match(/h\(TipReindeer/g) || []).length === 2, 'Santa sleigh should have two reindeer');
+const sleighIconSource = source.slice(source.indexOf('function TipSleighIcon'), source.indexOf('const THANKS_CREDITS'));
+assert.ok(source.includes('function TipReindeer') && (sleighIconSource.match(/h\(TipReindeer/g) || []).length === 2, 'Santa sleigh should have two reindeer');
 assert.ok(source.includes('function TipSleighLeg') && source.includes('od-tipbtn-leg-a') && source.includes('od-tipbtn-leg-b') && source.includes('@keyframes od-tipbtn-gallop-a') && source.includes('@keyframes od-tipbtn-gallop-b'), 'Reindeer legs should animate');
-assert.ok(source.includes('function TipTree') && (source.match(/h\(TipTree/g) || []).length === 2 && source.includes('od-tipbtn-snowflake') && source.includes('@keyframes od-tipbtn-snowfall') && source.includes('od-tipbtn-star'), 'Sleigh scene should include Christmas trees, snow and stars');
+assert.ok(source.includes('function TipTree') && (sleighIconSource.match(/h\(TipTree/g) || []).length === 2 && sleighIconSource.includes('od-tipbtn-snowflake') && source.includes('@keyframes od-tipbtn-snowfall') && sleighIconSource.includes('od-tipbtn-star'), 'Sleigh scene should include Christmas trees, snow and stars');
 assert.match(source, /\.od-tipbtn-scene \{[^}]*overflow: hidden;/, 'Sleigh animation should stay inside the icon');
 assert.match(source, /\.od-tipbtn-scene \{[^}]*border-radius: 8px;[^}]*overflow: hidden;/, 'Sleigh scene should be clipped to the button interior');
 assert.match(source, /\.od-tipbtn-sleigh-run \{[^}]*animation: od-tipbtn-sleigh-ride/, 'Tip button should run the Santa sleigh animation');
@@ -108,7 +109,18 @@ assert.ok(source.includes('@keyframes od-tipbtn-sleigh-ride') && source.includes
 assert.match(source, /\.od-tipbtn-shine \{[^}]*overflow: hidden;/, 'Tip button shine should be clipped inside the button');
 assert.match(source, /\.od-tipbtn-shine::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
 assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');
-assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
+assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("aboutView === 'thanks' ? '致谢'")
+  && source.includes("onClick: () => openAboutView('thanks')"), 'Christmas button should open the 致谢 subpage first');
+const thanksSource = source.slice(source.indexOf('const thanksView ='), source.indexOf('const tipQr = tipQrSelection'));
+assert.ok(thanksSource.includes("className: 'od-thanks-card'") && thanksSource.includes('h(ThanksBackdrop)')
+  && thanksSource.includes("className: 'od-thanks-viewport'") && thanksSource.includes("className: 'od-thanks-track'"), 'Thanks page should show a Christmas card with an auto-scrolling credits viewport');
+assert.ok(source.includes('const THANKS_CREDITS = [') && thanksSource.includes('THANKS_CREDITS.map'), 'Thanks credits text should come from an editable list');
+assert.match(source, /@keyframes od-thanks-roll \{ from \{ transform: translateY\(232px\); \} to \{ transform: translateY\(-100%\); \} \}/, 'Credits should scroll from bottom to top');
+assert.match(source, /\.od-thanks-viewport \{[^}]*mask-image: linear-gradient\(to bottom, transparent 0%, #000 13%, #000 87%, transparent 100%\)/, 'Credits viewport should fade text at top and bottom');
+assert.ok(thanksSource.includes('去 GitHub 给我 Star') && thanksSource.includes('href: aboutUrls.repository') && thanksSource.includes("target: '_blank'") && thanksSource.includes("rel: 'noreferrer noopener'"), 'Thanks page should link the GitHub Star action to the repository');
+assert.ok(thanksSource.includes("className: 'od-thanks-btn od-thanks-btn-tip'") && thanksSource.includes("onClick: () => openAboutView('tip')") && thanksSource.includes("}, '打赏开发者')"), 'Thanks page should open the tip page from 打赏开发者');
+assert.ok(source.includes('const backToThanks = React.useCallback') && source.includes("onClick: backToThanks }, '返回致谢'") && source.includes("aboutReturnFocusRef.current === 'thanks' ? 'tip'"), 'Tip page should return to thanks and focus should return to the Christmas button');
+assert.ok(source.includes('.od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }'), 'Reduced motion should make thanks credits statically scrollable');
 const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf('const feedbackView ='));
 assert.ok(tipSource.includes("'aria-label': '赞赏平台'") && tipSource.includes("tipPlatform === 'wechat'") && tipSource.includes("tipPlatform === 'alipay'"), 'Tip page should offer 支付宝 and 微信 platform switches');
 assert.ok(tipSource.includes("className: 'od-mode-switch od-about-kinds od-tip-platforms'"), 'Tip platform switch should use its centered modifier');

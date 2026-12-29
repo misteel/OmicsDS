@@ -1146,6 +1146,63 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const THANKS_CREDITS = [
+      { kind: 'title', text: 'Merry Christmas' },
+      { kind: 'subtitle', text: '感谢一路同行' },
+      { kind: 'line', text: '致每一位使用 OmicsDS 的你：' },
+      { kind: 'line', text: '感谢你在数据漫长的旅途中，选择与 OmicsDS 同行。' },
+      { kind: 'line', text: '愿每一份组学数据都被妥善安放，' },
+      { kind: 'line', text: '愿每一次探索都有迹可循。' },
+      { kind: 'line', text: '这一年，谢谢你的信任与陪伴。' },
+      { kind: 'line', text: '圣诞快乐，新年顺遂。' },
+      { kind: 'sign', text: '—— OmicsDS' },
+    ];
+
+    function StarIcon() {
+      return h('svg', {
+        className: 'od-thanks-staricon', viewBox: '0 0 20 20', width: 14, height: 14, 'aria-hidden': true,
+      }, h('path', { d: 'M10 1.8 12.5 7.2 18.4 7.9 13.9 12 15.1 17.8 10 14.9 4.9 17.8 6.1 12 1.6 7.9 7.5 7.2Z', fill: 'currentColor' }));
+    }
+
+    function ThanksBackdrop() {
+      const stars = [[30, 26, 1.6, 0], [72, 14, 1.1, 0.8], [118, 30, 1.4, 1.5], [168, 16, 1, 0.4], [212, 34, 1.5, 1.9], [258, 18, 1.1, 0.9], [336, 30, 1.3, 1.2], [346, 72, 1, 0.5]];
+      return h('svg', {
+        className: 'od-thanks-backdrop', viewBox: '0 0 360 232', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true,
+      },
+        h('defs', null,
+          h('linearGradient', { id: 'od-thanks-night', x1: '0', y1: '0', x2: '0', y2: '232', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#141a3f' }),
+            h('stop', { offset: '0.55', stopColor: '#12325a' }),
+            h('stop', { offset: '1', stopColor: '#0c414a' }),
+          ),
+          h('linearGradient', { id: 'od-thanks-snow', x1: '0', y1: '176', x2: '0', y2: '232', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#dff6ff' }),
+            h('stop', { offset: '1', stopColor: '#9fd4ec' }),
+          ),
+        ),
+        h('rect', { x: 0, y: 0, width: 360, height: 232, fill: 'url(#od-thanks-night)' }),
+        stars.map(([cx, cy, r, delay], index) => h('circle', {
+          key: `od-thanks-star-${index}`, className: 'od-thanks-star', cx, cy, r, fill: '#fff7d6',
+          style: { animationDelay: `${delay}s` },
+        })),
+        h('circle', { cx: 300, cy: 54, r: 40, fill: '#ffe9a6', opacity: '0.10' }),
+        h('circle', { cx: 300, cy: 54, r: 21, fill: '#fff3c4' }),
+        h('circle', { cx: 293, cy: 48, r: 4.4, fill: '#f0dba0', opacity: '0.55' }),
+        h('circle', { cx: 307, cy: 60, r: 3.2, fill: '#f0dba0', opacity: '0.5' }),
+        h('path', { d: 'M0 178 Q52 150 108 166 Q164 182 224 160 Q288 138 360 170 V232 H0 Z', fill: '#3c7b9e', opacity: '0.5' }),
+        h('g', { opacity: '0.5' },
+          h(TipTree, { x: 44, y: 210, scale: 2.5 }),
+          h(TipTree, { x: 318, y: 214, scale: 2.9 }),
+          h(TipTree, { x: 108, y: 204, scale: 1.6 }),
+        ),
+        h('path', { d: 'M0 190 Q60 176 128 188 Q206 202 278 184 Q320 174 360 188 V232 H0 Z', fill: 'url(#od-thanks-snow)' }),
+        h('path', { d: 'M0 210 Q80 198 168 208 Q256 218 360 202 V232 H0 Z', fill: '#f4fcff', opacity: '0.72' }),
+        [[26, 60, 1.2, 0.6], [92, 82, 1, 0.45], [148, 58, 1.3, 0.5], [202, 86, 0.9, 0.55], [244, 64, 1.2, 0.5], [330, 92, 1, 0.5], [62, 132, 1.2, 0.45], [276, 126, 1.1, 0.5]].map(([cx, cy, r, opacity], index) => h('circle', {
+          key: `od-thanks-flake-${index}`, cx, cy, r, fill: '#ffffff', opacity,
+        })),
+      );
+    }
+
     function AboutMark() {
       return h('svg', {
         className: 'od-about-mark', viewBox: '0 0 64 64', width: 48, height: 48, 'aria-hidden': true,
@@ -2673,7 +2730,7 @@ window.__ModuleLoader__.load({
         setAboutView(view);
       }, []);
       const backToAbout = React.useCallback(() => {
-        const returnTo = aboutReturnFocusRef.current;
+        const returnTo = aboutReturnFocusRef.current === 'thanks' ? 'tip' : aboutReturnFocusRef.current;
         setFeedbackError('');
         setAboutView('home');
         requestAnimationFrame(() => {
@@ -2682,6 +2739,10 @@ window.__ModuleLoader__.load({
             try { target.focus({ preventScroll: true }); } catch { /* best effort */ }
           }
         });
+      }, []);
+      const backToThanks = React.useCallback(() => {
+        setFeedbackError('');
+        setAboutView('thanks');
       }, []);
       useDialogFocus(Boolean(dialog), addDialogRef);
       useDialogFocus(Boolean(actionDialog), actionDialogRef);
@@ -3808,7 +3869,8 @@ window.__ModuleLoader__.load({
           : aboutView === 'intro' ? (introTab === 'tutorial' ? '使用教程' : '产品介绍')
             : aboutView === 'license' ? '版本与许可'
               : aboutView === 'tip' ? '赞赏支持'
-                : '关于 OmicsDS';
+                : aboutView === 'thanks' ? '致谢'
+                  : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
@@ -3897,7 +3959,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', className: 'od-about-tipbtn', 'data-about-action': 'tip',
               'aria-label': '赞赏支持',
-              onClick: () => openAboutView('tip'),
+              onClick: () => openAboutView('thanks'),
             }, h('span', { className: 'od-tipbtn-shine', 'aria-hidden': true }), h(TipSleighIcon),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-a', 'aria-hidden': true }),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-b', 'aria-hidden': true }),
@@ -3981,6 +4043,31 @@ window.__ModuleLoader__.load({
           }, 'GNU GPLv3 全文'), '；完整许可文本也包含在项目的 LICENSE 文件中。'),
         ),
       );
+      const thanksView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('div', { className: 'od-thanks-card', role: 'region', 'aria-label': '圣诞致谢' },
+          h(ThanksBackdrop),
+          h('div', { className: 'od-thanks-viewport', tabIndex: 0, 'aria-label': '致谢词（自动滚动播放）' },
+            h('div', { className: 'od-thanks-track' },
+              THANKS_CREDITS.map((item, index) => h('p', {
+                key: `od-thanks-line-${index}`,
+                className: item.kind === 'title' ? 'od-thanks-title' : item.kind === 'subtitle' ? 'od-thanks-subtitle' : item.kind === 'sign' ? 'od-thanks-sign' : 'od-thanks-line',
+              }, item.text)),
+            ),
+          ),
+        ),
+        h('div', { className: 'od-thanks-actions' },
+          h('a', {
+            className: 'od-thanks-btn od-thanks-btn-star',
+            href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
+            'aria-label': '去 GitHub 给我 Star（在新标签页打开）',
+          }, h(StarIcon), h('span', null, '去 GitHub 给我 Star')),
+          h('button', {
+            type: 'button', className: 'od-thanks-btn od-thanks-btn-tip',
+            onClick: () => openAboutView('tip'),
+          }, '打赏开发者'),
+        ),
+      );
       const tipQr = tipQrSelection(tipPlatform, tipAmount);
       const tipHasPreset = typeof tipAmount === 'number';
       const tipQrAlt = tipPlatform === 'wechat'
@@ -3990,7 +4077,7 @@ window.__ModuleLoader__.load({
         ? `¥${tipAmount}`
         : '赞赏支持 OmicsDS';
       const tipView = h(React.Fragment, null,
-        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToThanks }, '返回致谢'),
         h('div', { className: 'od-mode-switch od-about-kinds od-tip-platforms', role: 'group', 'aria-label': '赞赏平台' },
           h('button', {
             type: 'button', className: `od-mode-tab${tipPlatform === 'alipay' ? ' od-mode-tab-on' : ''}`,
@@ -4087,7 +4174,8 @@ window.__ModuleLoader__.load({
               : aboutView === 'intro' ? introView
                 : aboutView === 'license' ? licenseView
                   : aboutView === 'tip' ? tipView
-                    : aboutHome,
+                    : aboutView === 'thanks' ? thanksView
+                      : aboutHome,
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -4695,7 +4783,7 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-tip-amount:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-thanks-btn:focus-visible, .od-thanks-viewport:focus-visible, .od-tip-amount:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -4994,6 +5082,24 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
     .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
+    .od-thanks-card { position: relative; width: 100%; height: 232px; box-sizing: border-box; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255, 224, 138, .38); background: linear-gradient(155deg, #141a3f 0%, #12325a 55%, #0c414a 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 8px 22px rgba(5, 12, 35, .32); }
+    .od-thanks-backdrop { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+    .od-thanks-star { animation: od-tipbtn-star-soft 3.4s ease-in-out infinite; }
+    .od-thanks-viewport { position: absolute; inset: 0; z-index: 1; overflow: hidden; border-radius: 13px; background: radial-gradient(ellipse at 50% 45%, rgba(8, 15, 40, .16) 0%, rgba(8, 15, 40, .46) 70%, rgba(8, 15, 40, .72) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 87%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 87%, transparent 100%); }
+    .od-thanks-track { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 26px; text-align: center; color: #fff7e6; animation: od-thanks-roll 24s linear infinite; will-change: transform; }
+    @keyframes od-thanks-roll { from { transform: translateY(232px); } to { transform: translateY(-100%); } }
+    .od-thanks-title { margin: 0; color: #ffe08a; font-size: 20px; font-weight: 650; line-height: 1.3; letter-spacing: .05em; text-shadow: 0 2px 10px rgba(255, 190, 80, .4); }
+    .od-thanks-subtitle { margin: -3px 0 3px; color: rgba(255, 243, 214, .78); font-size: 11px; line-height: 1.4; letter-spacing: .26em; }
+    .od-thanks-line { margin: 0; color: rgba(255, 247, 230, .95); font-size: 12.5px; line-height: 1.7; text-shadow: 0 1px 6px rgba(5, 12, 35, .7); }
+    .od-thanks-sign { margin: 3px 0 0; color: #ffd166; font-size: 12px; line-height: 1.5; letter-spacing: .12em; }
+    .od-thanks-actions { display: flex; gap: 10px; width: 100%; }
+    .od-thanks-btn { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; padding: 8px 10px; border-radius: 9px; font: inherit; font-size: 12.5px; line-height: 1.45; font-weight: 550; text-align: center; text-decoration: none; cursor: pointer; transition: transform .16s ease, filter .16s ease, box-shadow .2s ease; }
+    .od-thanks-btn-star { border: 1px solid rgba(255, 255, 255, .38); background: linear-gradient(145deg, #ffe08a 0%, #ffc857 55%, #f5a623 100%); color: #2a1a12; box-shadow: 0 3px 12px rgba(245, 166, 35, .28); }
+    .od-thanks-btn-star:hover { transform: translateY(-1px); filter: brightness(1.06) saturate(1.05); box-shadow: 0 5px 16px rgba(255, 190, 80, .38); }
+    .od-thanks-btn-tip { border: 1px solid rgba(255, 224, 138, .55); background: linear-gradient(145deg, #e63950 0%, #b31646 100%); color: #fff7e6; box-shadow: 0 3px 12px rgba(227, 57, 80, .28); }
+    .od-thanks-btn-tip:hover { transform: translateY(-1px); filter: brightness(1.08) saturate(1.05); box-shadow: 0 5px 16px rgba(227, 57, 80, .4); }
+    .od-thanks-btn:active { transform: translateY(0) scale(.97); }
+    .od-thanks-staricon { flex: none; display: block; }
     .od-tip-stage { position: relative; display: flex; align-items: flex-start; justify-content: center; width: 100%; }
     .od-tip-platforms { align-self: center; }
     .od-tip-amounts { position: absolute; right: calc(50% + 98px); top: 0; display: flex; flex-direction: column; gap: 8px; width: 72px; }
@@ -5115,10 +5221,16 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 @media (hover: none), (pointer: coarse) {
   .od-libtab-edit { opacity: 1; pointer-events: auto; }
 }
+    @media (max-width: 420px) {
+      .od-thanks-actions { flex-direction: column; }
+      .od-thanks-btn { width: 100%; }
+    }
     @media (prefers-reduced-motion: reduce) {
-      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark { animation: none; }
+      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn { transition: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-track, .od-thanks-star { animation: none; }
       .od-tipbtn-shine { display: none; }
+      .od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }
+      .od-thanks-track { position: static; padding-top: 18px; padding-bottom: 18px; will-change: auto; }
     }
     /* Dark-theme overrides that the DSH token set does not yet cover. */
     body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }
