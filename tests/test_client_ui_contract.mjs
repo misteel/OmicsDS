@@ -93,10 +93,21 @@ assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'a
 assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
 assert.ok(source.includes("'aria-label': '赞赏平台'") && source.includes("tipPlatform === 'wechat'") && source.includes("tipPlatform === 'alipay'"), 'Tip page should offer 微信 and 支付宝 platform switches');
 assert.ok(source.includes("tipPlatform === 'alipay' ? h('div', { className: 'od-tip-controls' }"), 'Amount controls should render only for the Alipay tab');
-assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 2, 5, 10]') && source.includes("placeholder: '自定义金额'") && source.includes('h(DieIcon)') && source.includes('tipRandomAmount()'), 'Alipay tab should include preset amounts, a custom input, and a dice button');
+assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 5, 10, 20]')
+  && source.includes("const TIP_RANDOM_AMOUNTS = ['0.88', '1.88', '6.66', '8.88', '18.88']")
+  && source.includes("placeholder: '自定义金额'")
+  && source.includes("inputMode: 'decimal'")
+  && source.includes('h(DieIcon)')
+  && source.includes('tipRandomAmount()'), 'Alipay tab should include the four preset amounts, a decimal custom input, and a fixed-set dice button');
 assert.ok(source.includes('赞赏用于版本更新与新项目开发，以及购买番茄味乐事薯片。'), 'Tip page should show the requested statement');
 assert.ok(!source.includes('不附带功能解锁或服务承诺') && !source.includes('插件不校验到账') && !source.includes('非购买商品或服务'), 'Tip page should not show the removed disclaimer');
-assert.ok(source.includes('const TIP_QR_IMAGES = {') && source.includes('od-tip-qr-image') && source.includes('二维码待配置'), 'Tip page should render locally supplied QR images or a clear placeholder');
+assert.ok(source.includes("wechat: 'data:image/png;base64,")
+  && source.includes("1: 'data:image/jpeg;base64,")
+  && source.includes("5: 'data:image/jpeg;base64,")
+  && source.includes("10: 'data:image/jpeg;base64,")
+  && source.includes("20: 'data:image/jpeg;base64,")
+  && source.includes("general: 'data:image/jpeg;base64,"), 'Tip page should embed all six local QR images');
+assert.ok(source.includes('od-tip-qr-image') && source.includes('二维码待配置'), 'Tip page should render local QR images with a clear fallback');
 assert.ok(source.includes("h(MailIcon), h('span', null, '联系开发者')"), 'Contact developer button should show the mail icon and its label');
 assert.ok(source.includes('onClick: copyDeveloperEmail') && source.includes('copyTextToClipboard(feedbackEmail)'), 'Contact developer should copy the dedicated mailbox');
 assert.ok(source.includes('开发者邮箱已复制'), 'Copying the developer mailbox should give a clear local confirmation');
@@ -115,7 +126,8 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, tipAmountNumber, tipRandomAmount, tipQrSelection,
+    feedbackIssueUrl, feedbackEmailUrl, tipAmountNumber, tipFormatAmount, tipSanitizeAmountInput,
+    tipRandomAmount, tipQrSelection,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -133,25 +145,55 @@ try {
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version —');
   assert.equal(tipAmountNumber('1'), 1);
   assert.equal(tipAmountNumber('05'), 5);
+  assert.equal(tipAmountNumber('5.00'), 5);
   assert.equal(tipAmountNumber('10'), 10);
+  assert.equal(tipAmountNumber('20'), 20);
+  assert.equal(tipAmountNumber('0.88'), 0.88);
+  assert.equal(tipAmountNumber('1.88'), 1.88);
+  assert.equal(tipAmountNumber('6.66'), 6.66);
+  assert.equal(tipAmountNumber('8.88'), 8.88);
+  assert.equal(tipAmountNumber('18.88'), 18.88);
   assert.equal(tipAmountNumber('0'), null);
+  assert.equal(tipAmountNumber('0.00'), null);
   assert.equal(tipAmountNumber('10000'), null);
-  assert.equal(tipAmountNumber('1.5'), null);
+  assert.equal(tipAmountNumber('1.234'), null);
   assert.equal(tipAmountNumber(''), null);
   assert.equal(tipAmountNumber('abc'), null);
-  assert.equal(tipQrSelection('wechat', '5').key, 'wechat');
-  assert.equal(tipQrSelection('wechat', '5').manualAmount, null);
-  assert.equal(tipQrSelection('alipay', '1').key, '1');
-  assert.equal(tipQrSelection('alipay', '2').key, '2');
-  assert.equal(tipQrSelection('alipay', '5').key, '5');
-  assert.equal(tipQrSelection('alipay', '10').key, '10');
+  assert.equal(tipFormatAmount(88), '0.88');
+  assert.equal(tipFormatAmount(188), '1.88');
+  assert.equal(tipFormatAmount(666), '6.66');
+  assert.equal(tipFormatAmount(1888), '18.88');
+  assert.equal(tipFormatAmount(500), '5');
+  assert.equal(tipSanitizeAmountInput('6.66'), '6.66');
+  assert.equal(tipSanitizeAmountInput('1.234'), '1.23');
+  assert.equal(tipSanitizeAmountInput('ab5.5x'), '5.5');
+  assert.equal(tipSanitizeAmountInput('12345'), '1234');
+  assert.equal(tipSanitizeAmountInput(''), '');
+  const wechatQr = tipQrSelection('wechat', '5');
+  assert.equal(wechatQr.key, 'wechat');
+  assert.equal(wechatQr.manualAmount, null);
+  assert.ok(wechatQr.src.startsWith('data:image/png;base64,') && wechatQr.src.length > 1000, 'WeChat QR image should be embedded locally');
+  for (const amount of ['1', '5', '10', '20']) {
+    const fixedQr = tipQrSelection('alipay', amount);
+    assert.equal(fixedQr.key, amount);
+    assert.equal(fixedQr.manualAmount, null);
+    assert.ok(fixedQr.src.startsWith('data:image/jpeg;base64,') && fixedQr.src.length > 1000, `Alipay ¥${amount} fixed QR image should be embedded locally`);
+  }
+  assert.equal(tipQrSelection('alipay', '5.00').key, '5');
+  assert.equal(tipQrSelection('alipay', '2').key, 'general');
+  assert.equal(tipQrSelection('alipay', '2').manualAmount, 2);
   assert.equal(tipQrSelection('alipay', '7').key, 'general');
   assert.equal(tipQrSelection('alipay', '7').manualAmount, 7);
+  assert.equal(tipQrSelection('alipay', '0.88').key, 'general');
+  assert.equal(tipQrSelection('alipay', '0.88').manualAmount, 0.88);
+  assert.equal(tipQrSelection('alipay', '18.88').manualAmount, 18.88);
+  assert.ok(tipQrSelection('alipay', '0.88').src.startsWith('data:image/jpeg;base64,') && tipQrSelection('alipay', '0.88').src.length > 1000, 'Alipay general QR image should be embedded locally');
   assert.equal(tipQrSelection('alipay', '').key, 'general');
   assert.equal(tipQrSelection('alipay', '').manualAmount, null);
-  for (let index = 0; index < 100; index += 1) {
+  const randomSet = ['0.88', '1.88', '6.66', '8.88', '18.88'];
+  for (let index = 0; index < 200; index += 1) {
     const random = tipRandomAmount();
-    assert.ok(Number.isInteger(random) && random >= 1 && random <= 50, 'Dice amount should be an integer in 1–50');
+    assert.ok(randomSet.includes(random), 'Dice amount should come from the fixed set 0.88, 1.88, 6.66, 8.88, 18.88');
   }
   assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {
     repository: 'https://github.com/misteel/OmicsDS',
