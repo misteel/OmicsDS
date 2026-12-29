@@ -1552,7 +1552,8 @@ window.__ModuleLoader__.load({
 
         const CONTROL_SELECTOR = '.od-btn, .od-linkbtn, .od-chip, .od-tag, .od-tab, .od-mode-tab, .od-category, .od-libtab, .od-menutrigger, .od-iconbtn, .od-refreshbtn, .od-aboutbtn, .od-linkchip, .od-pendingwrites-btn, .od-morebtn, .od-input, .od-pickbtn, .od-edit-full, .od-closebtn, .od-species-chip';
         const TEXT_SELECTOR = '.od-title, .od-sub, .od-section-title, .od-row-title, .od-row-paper, .od-detail-title, .od-detail-status, .od-empty-title, .od-label, .od-eyebrow, .od-lead, .od-asset-title, .od-comp-name, .od-listhead, .od-filter-label, .od-muted, .od-hint, .od-type-name, .od-cell-size, .od-cell-species, .od-truncate, .od-ready-detail, .od-row-assets, .od-fact-k, .od-fact-v';
-        const PANEL_SELECTOR = '.od-list, .od-empty, .od-notice, .od-tabpanel, .od-section, .od-editor-body, .od-asset, .od-comp, .od-block, .od-row, .od-download-pop, .od-menu-pop, .od-group';
+        const CARD_SELECTOR = '.od-dossier, .od-list, .od-empty, .od-notice, .od-download-pop, .od-menu-pop';
+        const PANEL_SELECTOR = `${CARD_SELECTOR}, .od-tabpanel, .od-section, .od-editor-body, .od-asset, .od-comp, .od-block, .od-row, .od-group`;
         const ALL_SELECTOR = `${CONTROL_SELECTOR}, ${TEXT_SELECTOR}, ${PANEL_SELECTOR}`;
         const rand = (a, b) => a + Math.random() * (b - a);
         const hash = (n) => {
@@ -1573,6 +1574,8 @@ window.__ModuleLoader__.load({
         let lastScan = 0;
         let persistAt = 0;
         let scrollRaf = 0;
+        let mutationScheduled = false;
+        let settleTimer = 0;
 
         const sprite = document.createElement('canvas');
         sprite.width = 64;
@@ -1653,7 +1656,7 @@ window.__ModuleLoader__.load({
           for (const el of nodes) {
             if (count > 520) break;
             if (el.closest('.od-snow-layer, .od-modal-backdrop, .od-toast')) continue;
-            if (el.closest('.od-list') && !el.classList.contains('od-list')) continue;
+            if (el.parentElement && el.parentElement.closest(CARD_SELECTOR)) continue;
             const isControl = el.matches(CONTROL_SELECTOR);
             const isText = !isControl && el.matches(TEXT_SELECTOR);
             const isPanel = !isControl && !isText && el.matches(PANEL_SELECTOR);
@@ -1863,14 +1866,41 @@ window.__ModuleLoader__.load({
         };
         root.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', refresh);
+        let mutationObserver = null;
+        if (typeof MutationObserver !== 'undefined') {
+          const scanAfterChange = () => {
+            if (pausedRef.current) return;
+            scan();
+            lastScan = performance.now();
+            if (settleTimer) window.clearTimeout(settleTimer);
+            settleTimer = window.setTimeout(() => {
+              settleTimer = 0;
+              if (pausedRef.current) return;
+              scan();
+              lastScan = performance.now();
+            }, 240);
+          };
+          mutationObserver = new MutationObserver(() => {
+            if (pausedRef.current || mutationScheduled) return;
+            mutationScheduled = true;
+            window.requestAnimationFrame(() => {
+              mutationScheduled = false;
+              if (pausedRef.current) return;
+              scanAfterChange();
+            });
+          });
+          mutationObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'aria-expanded', 'aria-selected'] });
+        }
         raf = window.requestAnimationFrame(frame);
         return () => {
           if (readSnowEggOn()) writeSnowElapsed(elapsed);
           window.cancelAnimationFrame(raf);
           if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+          if (settleTimer) window.clearTimeout(settleTimer);
           root.removeEventListener('scroll', onScroll, true);
           window.removeEventListener('resize', refresh);
           if (resizeObserver) resizeObserver.disconnect();
+          if (mutationObserver) mutationObserver.disconnect();
         };
       }, []);
       return h('div', { className: `od-snow-layer${paused ? ' od-snow-paused' : ''}`, 'aria-hidden': true },

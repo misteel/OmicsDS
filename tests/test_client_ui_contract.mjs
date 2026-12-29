@@ -156,9 +156,16 @@ assert.ok(snowLayerSource.includes('const CONTROL_SELECTOR =') && snowLayerSourc
 assert.ok(snowLayerSource.includes('if (now - lastPaint < 32) return;') && snowLayerSource.includes('dpr = Math.min(1.5, window.devicePixelRatio || 1);')
   && snowLayerSource.includes('now - lastScan > 1500') && snowLayerSource.includes('const fontSizes = new WeakMap();'),
   'Snow animation should stay light on the renderer: ~30fps, capped pixel ratio, throttled rescans and cached font sizes');
-assert.ok(snowLayerSource.includes("if (el.closest('.od-list') && !el.classList.contains('od-list')) continue;")
+assert.ok(snowLayerSource.includes("const CARD_SELECTOR = '.od-dossier, .od-list, .od-empty, .od-notice, .od-download-pop, .od-menu-pop';")
+  && snowLayerSource.includes('const PANEL_SELECTOR = `${CARD_SELECTOR}, .od-tabpanel, .od-section, .od-editor-body, .od-asset, .od-comp, .od-block, .od-row, .od-group`;')
+  && snowLayerSource.includes('if (el.parentElement && el.parentElement.closest(CARD_SELECTOR)) continue;')
   && snowLayerSource.includes("if (pausedRef.current) {") && snowLayerSource.includes('surfaces = [];'),
-  'Dataset list internals should never accumulate snow, and scanning should defer until back on the plugin page');
+  'Card-like containers (detail dossier, dataset list, empty states, notices, popovers) should only accumulate snow on their outer top edge; all internal elements are excluded and scanning defers until back on the plugin page');
+assert.ok(snowLayerSource.includes('new MutationObserver(') && snowLayerSource.includes('mutationObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [')
+  && snowLayerSource.includes('const scanAfterChange = () => {') && snowLayerSource.includes('settleTimer = window.setTimeout(() => {')
+  && snowLayerSource.includes('}, 240);') && snowLayerSource.includes('if (settleTimer) window.clearTimeout(settleTimer);')
+  && snowLayerSource.includes('if (mutationObserver) mutationObserver.disconnect();'),
+  'Snow surfaces should rescan on the next frame and again after the 0.18s reveal animation settles, so caps track view switches immediately and stay aligned');
 assert.ok((source.match(/snowEggOn \? h\(SnowLayer, \{ paused: aboutOpen \}\) : null/g) || []).length === 2, 'Plugin root should mount the snow layer only while the easter egg switch is on and pause it behind About');
 assert.ok(source.includes('.od-snow-layer { position: absolute; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; }')
   && source.includes('.od-snow-paused { opacity: 0; visibility: hidden; }')
