@@ -115,13 +115,27 @@ const thanksSource = source.slice(source.indexOf('const thanksView ='), source.i
 assert.ok(source.includes("className: `od-modal od-modal-about${aboutView === 'thanks' ? ' od-modal-thanks' : ''}`")
   && /\.od-modal-about\.od-modal-thanks \{[^}]*overflow: visible;/.test(source), 'Thanks view should theme the whole modal window');
 assert.ok(thanksSource.includes('h(ThanksDecor)') && !thanksSource.includes('od-thanks-card')
-  && thanksSource.includes("className: 'od-thanks-viewport'") && thanksSource.includes("className: 'od-thanks-track'"), 'Thanks page should decorate the whole window around the scrolling credits');
-assert.ok(source.includes('function ThanksDecor') && source.includes('function ThanksGarland') && source.includes('function ThanksBackdrop') && source.includes('function ThanksFlyDeer')
-  && ['od-thanks-snow', 'od-thanks-garland', 'od-thanks-bulb', 'od-thanks-ornament', 'od-thanks-corner-tree', 'od-thanks-snowbank', 'od-thanks-gifts', 'od-thanks-sleigh-fly', 'od-thanks-bough', 'od-thanks-snowman', 'od-thanks-aurora', 'od-thanks-sparkle', 'od-tree-ornament'].every((name) => source.includes(name)), 'Thanks window should include snow, garlands, ornaments, trees, snowbank, gifts, sleigh, boughs, snowman, aurora and sparkles');
-assert.ok(source.includes('@keyframes od-thanks-fall') && source.includes('@keyframes od-thanks-fly') && source.includes('@keyframes od-thanks-sway') && source.includes('@keyframes od-thanks-bulb') && source.includes('@keyframes od-thanks-bob'), 'Thanks scene should animate snow, sleigh, ornaments, lights and gifts');
+  && thanksSource.includes("className: 'od-thanks-viewport'") && thanksSource.includes("className: 'od-thanks-marquee'") && thanksSource.includes('od-thanks-segment'), 'Thanks page should decorate the whole window around the seamless scrolling credits');
+assert.ok(thanksSource.includes('[0, 1].map') && thanksSource.includes('od-thanks-segment-dup') && thanksSource.includes("'aria-hidden': copyIndex === 1 ? 'true' : undefined"), 'Thanks credits should duplicate the segment head-to-tail for a seamless loop');
+assert.ok(source.includes('function ThanksDecor') && source.includes('function ThanksGarland') && source.includes('function ThanksBackdrop') && source.includes('function ThanksSantaScene') && source.includes('function ThanksBigReindeer') && source.includes('function ThanksTree') && source.includes('function ThanksSnowDrift') && source.includes('function ThanksGifts')
+  && ['od-thanks-snow', 'od-thanks-garland', 'od-thanks-bulb', 'od-thanks-ornament', 'od-thanks-big-tree', 'od-thanks-snowbank-l', 'od-thanks-snowbank-r', 'od-thanks-gifts-r', 'od-thanks-gifts-l', 'od-thanks-snowman', 'od-thanks-aurora', 'od-thanks-sparkle', 'od-thanks-santa-scene', 'od-thanks-deer-leg', 'od-thanks-tree-star', 'od-thanks-ball'].every((name) => source.includes(name)), 'Thanks window should include snow, garlands, ornaments, side trees/snowdrifts/gifts, snowman, aurora, sparkles and big Santa scene');
+assert.ok(source.includes('const tiers = [') && source.includes('const snow = [') && source.includes('const balls = [') && source.includes('const dangling = [') && source.includes('const lights = [') && source.includes("strokeDasharray: '5 5'"), 'Side Christmas trees should be detailed with layered branches, snow, ornaments, dangling decorations, lights and candy canes');
+assert.ok(!source.includes('ThanksBough') && !source.includes('od-thanks-bough') && !source.includes('ThanksFlyDeer') && !source.includes('od-thanks-sleigh-fly'), 'Side branches and the tiny flying sleigh should be removed');
+assert.ok(source.includes('@keyframes od-thanks-fall') && source.includes('@keyframes od-thanks-santa-ride') && source.includes('@keyframes od-thanks-santa-bob') && source.includes('@keyframes od-thanks-deer-gallop-a') && source.includes('@keyframes od-thanks-deer-gallop-b') && source.includes('@keyframes od-thanks-sway') && source.includes('@keyframes od-thanks-bulb') && source.includes('@keyframes od-thanks-bob'), 'Thanks scene should animate snow, big Santa sleigh, reindeer legs, ornaments, lights and gifts');
+assert.match(source, /\.od-thanks-santa-scene \{[^}]*top: 50%;[^}]*width: 380px;[^}]*animation: od-thanks-santa-ride/, 'Big Santa sleigh should cross the middle of the window');
+assert.ok(source.includes('@keyframes od-thanks-santa-ride { from { transform: translateX(-420px); } to { transform: translateX(520px); } }'), 'Big Santa sleigh should travel horizontally across the whole window');
+assert.ok((source.match(/h\(ThanksBigReindeer/g) || []).length === 2, 'Big Santa sleigh should be pulled by two reindeer');
 assert.match(source, /\.od-thanks-decor \{[^}]*position: absolute;[^}]*overflow: visible;/, 'Decorations should be allowed to extend beyond the window');
 assert.match(source, /\.od-thanks-garland \{[^}]*top: -18px;[^}]*left: -18px;/, 'Garland should hang over the top edge');
-assert.match(source, /\.od-thanks-corner-tree \{[^}]*bottom: -36px;/, 'Corner trees should extend beyond the window');
+assert.match(source, /\.od-thanks-big-tree \{[^}]*bottom: -60px;[^}]*width: 200px;[^}]*height: 286px;/, 'Big side Christmas trees should be enlarged and extend beyond the window');
+assert.match(source, /\.od-thanks-big-tree-l \{ left: -96px; \}/, 'Left big tree should be close to the window side');
+assert.match(source, /\.od-thanks-big-tree-r \{ right: -96px;/, 'Right big tree should be close to the window side');
+assert.match(source, /\.od-thanks-snowbank \{[^}]*bottom: -56px;[^}]*width: 280px;[^}]*height: 140px;/, 'Snowdrifts should be wide and flowing behind the trees');
+assert.match(source, /\.od-thanks-snowbank-l \{ left: -256px; \}/, 'Left snowdrift should sit outside the button footprint');
+assert.match(source, /\.od-thanks-snowbank-r \{ right: -256px; \}/, 'Right snowdrift should sit outside the button footprint');
+assert.match(source, /\.od-thanks-gifts-r \{ right: -146px; bottom: 6px; width: 170px; height: 150px; \}/, 'Right gift cluster should be enlarged outside the button footprint');
+assert.match(source, /\.od-thanks-gifts-l \{ left: -126px; bottom: 28px; width: 130px; height: 114px;/, 'Left gift cluster should sit outside the button footprint');
+assert.ok(source.includes('.od-thanks-actions { position: relative; z-index: 2; display: flex; gap: 10px; width: 100%; }'), 'Thanks buttons should keep their full-width position and size');
 assert.ok(source.includes('const THANKS_CREDITS = [') && thanksSource.includes('THANKS_CREDITS.map'), 'Thanks credits text should come from an editable list');
 const thanksCreditsSource = source.slice(source.indexOf('const THANKS_CREDITS = ['), source.indexOf('function StarIcon'));
 assert.ok(thanksCreditsSource.includes("kind: 'title', text: '致用户'") && thanksCreditsSource.includes('致每一位发现彩蛋的你')
@@ -130,7 +144,7 @@ assert.ok(thanksCreditsSource.includes("kind: 'title', text: '致用户'") && th
   && thanksCreditsSource.includes('联系开发者') && thanksCreditsSource.includes('GitHub 上提交 Issue')
   && thanksCreditsSource.includes('点上一颗星') && thanksCreditsSource.includes('打赏开发者'), 'Thanks copy should cover the 致用户 message');
 assert.ok(!source.includes('圣诞快乐') && !source.includes('Merry Christmas'), 'Thanks page should use 致用户 instead of Christmas greeting');
-assert.match(source, /@keyframes od-thanks-roll \{ from \{ transform: translateY\(276px\); \} to \{ transform: translateY\(-100%\); \} \}/, 'Credits should scroll from bottom to top');
+assert.match(source, /@keyframes od-thanks-roll \{ from \{ transform: translateY\(0\); \} to \{ transform: translateY\(-50%\); \} \}/, 'Credits should scroll seamlessly by exactly one duplicated segment');
 assert.match(source, /\.od-thanks-viewport \{[^}]*mask-image: linear-gradient\(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%\)/, 'Credits viewport should fade text at top and bottom');
 assert.ok(thanksSource.includes('去 GitHub 给我 Star') && thanksSource.includes('href: aboutUrls.repository') && thanksSource.includes("target: '_blank'") && thanksSource.includes("rel: 'noreferrer noopener'"), 'Thanks page should link the GitHub Star action to the repository');
 assert.ok(thanksSource.includes('h(StarIcon)') && thanksSource.includes('h(GiftIcon)') && thanksSource.includes('od-thanks-btn-spark-a') && thanksSource.includes('od-thanks-btn-spark-b'), 'Thanks buttons should include festive icons and sparkles');
@@ -139,7 +153,8 @@ assert.match(source, /\.od-thanks-btn-star \{[^}]*repeating-linear-gradient/, 'G
 assert.match(source, /\.od-thanks-btn-tip \{[^}]*repeating-linear-gradient/, 'Tip button should have a festive ribbon pattern');
 assert.ok(source.includes('const backToThanks = React.useCallback') && source.includes("onClick: backToThanks }, '返回致谢'") && source.includes("aboutReturnFocusRef.current === 'thanks' ? 'tip'"), 'Tip page should return to thanks and focus should return to the Christmas button');
 assert.ok(source.includes('.od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }'), 'Reduced motion should make thanks credits statically scrollable');
-assert.ok(source.includes('.od-thanks-snow, .od-thanks-sleigh-fly { display: none; }'), 'Reduced motion should hide falling snow and flying sleigh');
+assert.ok(source.includes('.od-thanks-snow { display: none; }') && source.includes('.od-thanks-santa-scene { transform: translateX(40px); }'), 'Reduced motion should hide falling snow and keep big Santa statically centered');
+assert.ok(source.includes('.od-thanks-segment-dup { display: none; }'), 'Reduced motion should hide the duplicated credits segment');
 const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf('const feedbackView ='));
 assert.ok(tipSource.includes("'aria-label': '赞赏平台'") && tipSource.includes("tipPlatform === 'wechat'") && tipSource.includes("tipPlatform === 'alipay'"), 'Tip page should offer 支付宝 and 微信 platform switches');
 assert.ok(tipSource.includes("className: 'od-mode-switch od-about-kinds od-tip-platforms'"), 'Tip platform switch should use its centered modifier');

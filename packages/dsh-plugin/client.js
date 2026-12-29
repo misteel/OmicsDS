@@ -1175,18 +1175,6 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function ThanksFlyDeer({ x, y, scale = 1 }) {
-      return h('g', { transform: `translate(${x} ${y}) scale(${scale})` },
-        h('ellipse', { cx: 0, cy: 0, rx: 4.2, ry: 2.2, fill: '#ffe0a0' }),
-        h('path', { d: 'M3 -1 Q4.5 -3.2 5.5 -4.8 L7.2 -4 Q6.4 -1.8 5 0 Z', fill: '#ffe0a0' }),
-        h('ellipse', { cx: 6.5, cy: -5.1, rx: 1.9, ry: 1.3, fill: '#fff0d0', transform: 'rotate(18 6.5 -5.1)' }),
-        h('path', { d: 'M6 -6.5 5.6 -8.4 M6.2 -6 7.4 -7.4 M7 -6.4 8.1 -5.7', fill: 'none', stroke: '#fff0d0', strokeWidth: '0.7', strokeLinecap: 'round' }),
-        h('circle', { cx: 8.3, cy: -4.6, r: '0.55', fill: '#ff6b6b' }),
-        h('path', { d: 'M-3 1 -6.2 3.6 M-1.8 1.4 -3.4 4.8 M1.6 1.5 3.2 4.8 M2.8 1.2 6.2 3.2', fill: 'none', stroke: '#ffe0a0', strokeWidth: '0.9', strokeLinecap: 'round' }),
-        h('circle', { cx: -4.4, cy: -0.8, r: '0.7', fill: '#fff7e6' }),
-      );
-    }
-
     function ThanksBackdrop() {
       const stars = [[30, 46, 1.5, 0], [82, 28, 1.1, 0.7], [128, 58, 1.3, 1.4], [170, 32, 1, 0.4], [218, 64, 1.4, 1.8], [264, 30, 1.1, 0.9], [312, 52, 1.3, 1.2], [430, 48, 1.1, 0.5], [440, 96, 0.9, 1.6], [22, 96, 1, 0.2], [58, 154, 1.2, 0.6], [406, 160, 1.1, 1.1], [46, 314, 1.2, 1.7], [414, 296, 1.3, 0.3], [184, 30, 0.8, 1.3], [292, 22, 0.9, 0.8], [368, 140, 1.1, 2.1], [88, 248, 0.9, 1.5], [380, 362, 1, 0.9]];
       const sparkles = [[62, 148, 4, 0], [396, 178, 5, 0.8], [112, 324, 3.5, 1.4], [350, 360, 4.5, 2], [34, 244, 3, 1.1], [426, 284, 3.5, 0.5], [148, 104, 2.8, 1.8], [330, 228, 2.6, 0.2]];
@@ -1226,23 +1214,6 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M0 404 Q70 354 150 378 Q230 402 310 370 Q380 342 460 382 V520 H0 Z', fill: '#2a6c8f', opacity: '0.55' }),
         h('path', { d: 'M0 446 Q80 424 170 442 Q270 464 360 436 Q420 420 460 438 V520 H0 Z', fill: '#154c66', opacity: '0.78' }),
         h('path', { d: 'M0 486 Q120 466 240 480 Q360 494 460 472 V520 H0 Z', fill: '#256e8d', opacity: '0.55' }),
-        h('g', { transform: 'translate(0 118) scale(1.35)' },
-          h('g', { className: 'od-thanks-sleigh-fly' },
-            h('path', { d: 'M20 0 Q30 -4 40 -1 Q48 -3 56 -1', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.8', opacity: '0.85' }),
-            h(ThanksFlyDeer, { x: 34, y: -3, scale: 0.85 }),
-            h(ThanksFlyDeer, { x: 48, y: -5, scale: 0.78 }),
-            h('path', { d: 'M1 3 Q8 7 20 4 M1 3 Q0 1 1.3 0', fill: 'none', stroke: '#ffd166', strokeWidth: '1.1', strokeLinecap: 'round' }),
-            h('path', { d: 'M2 -2 Q1 1 4 2 H15 Q17 2 17 0 V-3 H10 L8.5 -5 H3 Z', fill: '#d92b4b', stroke: '#ffd166', strokeWidth: '0.7', strokeLinejoin: 'round' }),
-            h('circle', { cx: 9, cy: -6.5, r: '2', fill: '#ffe0c2' }),
-            h('path', { d: 'M7 -6.8 Q9 -5.2 11.2 -6.8 Q11 -3.7 9 -2.2 Q7 -3.7 7 -6.8 Z', fill: '#ffffff' }),
-            h('path', { d: 'M7 -7.4 Q7.8 -10 10.2 -10.8 Q11.7 -10 11 -8.4 L11.2 -7.2 Z', fill: '#d92b4b' }),
-            h('path', { d: 'M6.8 -7.5 Q9 -8.1 11.3 -7.4 L11.1 -6.4 Q8.9 -7.1 6.9 -6.5 Z', fill: '#ffffff' }),
-            h('circle', { cx: 11.7, cy: -10.1, r: '0.75', fill: '#ffffff' }),
-            h('circle', { cx: 0, cy: 2, r: '0.7', fill: '#ffe08a', opacity: '0.8' }),
-            h('circle', { cx: -4, cy: 4, r: '0.5', fill: '#ffe08a', opacity: '0.6' }),
-            h('circle', { cx: -7.5, cy: 1.5, r: '0.4', fill: '#fff7d6', opacity: '0.5' }),
-          ),
-        ),
       );
     }
 
@@ -1293,30 +1264,95 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function ThanksBough({ side }) {
+    function ThanksDeerLeg({ x, y, phase, dark }) {
+      return h('g', { transform: `translate(${x} ${y})` },
+        h('g', { className: `od-thanks-deer-leg od-thanks-deer-leg-${phase}` },
+          h('path', { d: 'M-3.2 0 Q-2.2 14 -1.6 30 L-2.8 39 L3.2 39 L4 30 Q5.2 14 3.2 0 Z', fill: dark ? '#b9783a' : '#d99a4f', stroke: '#9a5b28', strokeWidth: '0.8' }),
+          h('path', { d: 'M-2.4 17 Q0 19 3 17', fill: 'none', stroke: '#9a5b28', strokeWidth: '1', opacity: '0.55' }),
+          h('rect', { x: '-3.2', y: '36', width: '7', height: '6.6', rx: '1.6', fill: '#3a2214' }),
+        ),
+      );
+    }
+
+    function ThanksBigReindeer({ x, y, scale = 1 }) {
+      return h('g', { transform: `translate(${x} ${y}) scale(${scale})` },
+        h('path', { d: 'M31 -45 Q28 -59 31 -69 M31 -57 Q23 -64 20 -72 M32 -62 Q39 -68 41 -76 M37 -47 Q42 -57 49 -60 M38 -52 47 -51', fill: 'none', stroke: '#fff0c8', strokeWidth: '2.6', strokeLinecap: 'round' }),
+        h('path', { d: 'M25 -43 Q28 -55 31 -63 M29 -52 Q23 -57 21 -63', fill: 'none', stroke: '#ffe6a0', strokeWidth: '1.8', strokeLinecap: 'round', opacity: '0.8' }),
+        h(ThanksDeerLeg, { x: -19, y: 7, phase: 'a', dark: true }),
+        h(ThanksDeerLeg, { x: 10, y: 7, phase: 'b', dark: true }),
+        h('path', { d: 'M-24 -6 Q-32 -10 -34 -2 Q-33 4 -26 2 Z', fill: '#fff3d6', stroke: '#c8873e', strokeWidth: '0.8' }),
+        h('ellipse', { cx: 0, cy: 0, rx: 26, ry: 15, fill: 'url(#od-big-coat)', stroke: '#9a5b28', strokeWidth: '1.2' }),
+        h('ellipse', { cx: -2, cy: 5, rx: 18, ry: 8, fill: 'url(#od-big-belly)', opacity: '0.85' }),
+        h('path', { d: 'M-19 -11 Q-2 -22 18 -10 L15 1 Q-1 -8 -16 -1 Z', fill: '#c9182f', stroke: '#ffd166', strokeWidth: '1.2', strokeLinejoin: 'round' }),
+        h('path', { d: 'M-12 -8 Q0 -15 12 -7 M-8 -2 Q0 -6 8 -1', fill: 'none', stroke: '#ffd166', strokeWidth: '1', opacity: '0.85' }),
+        h(ThanksDeerLeg, { x: -11, y: 8, phase: 'b' }),
+        h(ThanksDeerLeg, { x: 18, y: 8, phase: 'a' }),
+        h('path', { d: 'M16 -11 Q24 -20 28 -37 L40 -33 Q36 -14 26 -2 Z', fill: 'url(#od-big-coat)', stroke: '#9a5b28', strokeWidth: '1', strokeLinejoin: 'round' }),
+        h('path', { d: 'M22 -27 Q31 -22 35 -8', fill: 'none', stroke: '#c9182f', strokeWidth: '4', strokeLinecap: 'round' }),
+        h('circle', { cx: '27', cy: '-13', r: '2.6', fill: '#ffd166', stroke: '#b8860b', strokeWidth: '0.8' }),
+        h('g', { transform: 'rotate(10 38 -37)' },
+          h('path', { d: 'M29 -44 Q23 -52 26 -56 Q32 -53 34 -46 Z', fill: '#c8873e', stroke: '#9a5b28', strokeWidth: '0.8' }),
+          h('ellipse', { cx: 39, cy: -38, rx: 11, ry: 7.6, fill: 'url(#od-big-coat)', stroke: '#9a5b28', strokeWidth: '1' }),
+          h('ellipse', { cx: 47, cy: -34.5, rx: 6.2, ry: 4.6, fill: '#ffe2b0' }),
+          h('circle', { cx: 53, cy: -34.5, r: '2.8', fill: 'url(#od-big-nose)' }),
+          h('circle', { cx: 39, cy: -40.8, r: '1.7', fill: '#24130c' }),
+          h('circle', { cx: 39.6, cy: -41.4, r: '0.55', fill: '#ffffff' }),
+          h('path', { d: 'M40 -32 Q44 -30 48 -31', fill: 'none', stroke: '#9a5b28', strokeWidth: '0.9', strokeLinecap: 'round' }),
+        ),
+      );
+    }
+
+    function ThanksSantaScene() {
       return h('svg', {
-        className: `od-thanks-bough od-thanks-bough-${side}`, viewBox: '0 0 90 270', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true,
+        className: 'od-thanks-santa-scene', viewBox: '0 0 400 170', width: 380, height: 162, 'aria-hidden': true,
       },
-        h('g', { transform: side === 'r' ? 'translate(90 0) scale(-1 1)' : undefined },
-          h('path', { d: 'M10 2 Q30 64 22 124 Q16 180 42 242', fill: 'none', stroke: '#0b4d3b', strokeWidth: '16', strokeLinecap: 'round' }),
-          h('path', { d: 'M10 2 Q28 64 21 122 Q16 178 40 238', fill: 'none', stroke: '#16785d', strokeWidth: '10', strokeLinecap: 'round' }),
-          h('path', { d: 'M18 58 Q48 74 72 104 M20 86 Q48 102 62 128 M16 142 Q42 154 60 180 M22 184 Q42 198 52 226', fill: 'none', stroke: '#16785d', strokeWidth: '6', strokeLinecap: 'round' }),
-          h('path', { d: 'M8 10 Q24 70 18 126 Q14 180 36 236', fill: 'none', stroke: '#2ea37f', strokeWidth: '2.4', strokeLinecap: 'round', opacity: '0.7' }),
-          h('path', { d: 'M34 76 46 66 M48 84 60 76 M52 98 66 94 M32 112 44 102 M50 136 64 128 M52 154 66 150 M28 166 40 156 M36 206 48 196 M42 222 54 216', fill: 'none', stroke: '#35c28e', strokeWidth: '2', strokeLinecap: 'round' }),
-          [[22, 44, '#ff6b6b', 0], [26, 96, '#ffe08a', 0.4], [20, 146, '#5fe3d4', 0.8], [30, 194, '#ff8bd8', 0.2], [38, 230, '#ffe08a', 0.6]].map(([cx, cy, color, delay], index) => h('g', {
-            key: `od-bough-bulb-${index}`, className: 'od-thanks-bulb', style: { animationDelay: `${delay}s` },
-          },
-            h('circle', { cx, cy, r: '5', fill: color, opacity: '0.22' }),
-            h('circle', { cx, cy, r: '2.6', fill: color }),
-            h('circle', { cx: cx - 0.8, cy: cy - 0.8, r: '0.8', fill: '#ffffff', opacity: '0.7' }),
-          )),
-          [[54, 84, 102, 110, '#e63950', -0.7, '4.9s'], [46, 160, 178, 186, '#ffd166', -1.8, '4.4s'], [36, 214, 230, 238, '#35c9b8', -1.1, '5.2s']].map(([x, topY, y1, cy, color, delay, dur], index) => h('g', {
-            key: `od-bough-orn-${index}`, className: 'od-thanks-ornament', style: { animationDelay: `${delay}s`, animationDuration: dur },
-          },
-            h('line', { x1: x, y1: topY, x2: x, y2: y1, stroke: '#ffe6a0', strokeWidth: '1' }),
-            h('circle', { cx: x, cy, r: '6', fill: color }),
-            h('circle', { cx: x - 2, cy: cy - 2, r: '1.5', fill: '#ffffff', opacity: '0.45' }),
-          )),
+        h('defs', null,
+          h('linearGradient', { id: 'od-big-coat', x1: '0', y1: '-15', x2: '0', y2: '15', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#f6c784' }), h('stop', { offset: '1', stopColor: '#b9783a' })),
+          h('linearGradient', { id: 'od-big-belly', x1: '0', y1: '-4', x2: '0', y2: '12', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ffe9c4' }), h('stop', { offset: '1', stopColor: '#e8b770' })),
+          h('radialGradient', { id: 'od-big-nose', cx: '47', cy: '-36', r: '7', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff8a8a' }), h('stop', { offset: '1', stopColor: '#c9182f' })),
+          h('linearGradient', { id: 'od-big-sleigh', x1: '20', y1: '74', x2: '120', y2: '124', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff5d73' }), h('stop', { offset: '0.55', stopColor: '#d62a4e' }), h('stop', { offset: '1', stopColor: '#9e1238' })),
+          h('linearGradient', { id: 'od-big-gold', x1: '0', y1: '60', x2: '160', y2: '140', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#fff2bf' }), h('stop', { offset: '0.5', stopColor: '#ffd166' }), h('stop', { offset: '1', stopColor: '#e79a24' })),
+          h('linearGradient', { id: 'od-big-red', x1: '0', y1: '20', x2: '0', y2: '110', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff5d73' }), h('stop', { offset: '1', stopColor: '#b31836' })),
+        ),
+        h('g', { className: 'od-thanks-santa-bob' },
+          h('path', { d: 'M112 68 Q180 54 249 71', fill: 'none', stroke: '#ffe7b8', strokeWidth: '2', strokeLinecap: 'round', opacity: '0.9' }),
+          h('path', { d: 'M249 71 Q300 56 343 67', fill: 'none', stroke: '#ffe7b8', strokeWidth: '2', strokeLinecap: 'round', opacity: '0.9' }),
+          h('path', { d: 'M16 82 Q24 62 46 60 Q60 62 62 78 L62 92 H20 Z', fill: '#a86a38', stroke: '#7a4a25', strokeWidth: '1.2', strokeLinejoin: 'round' }),
+          h('path', { d: 'M26 66 Q38 70 50 65', fill: 'none', stroke: '#ffe08a', strokeWidth: '1.8', strokeLinecap: 'round' }),
+          h('rect', { x: '24', y: '74', width: '17', height: '14', rx: '1.6', fill: '#2bb39c', stroke: '#0f7a6b', strokeWidth: '0.8' }),
+          h('path', { d: 'M32.5 74 V88 M24 80.5 H41', fill: 'none', stroke: '#fff3c6', strokeWidth: '1.4' }),
+          h('path', { d: 'M12 86 Q8 102 24 116 Q36 124 60 124 H118 Q142 124 148 104 Q150 90 136 84 L100 84 Q88 76 72 76 L40 76 Q24 74 12 86 Z', fill: 'url(#od-big-sleigh)', stroke: '#ffd166', strokeWidth: '2.2', strokeLinejoin: 'round' }),
+          h('path', { d: 'M14 86 Q42 74 72 77 Q102 80 138 86', fill: 'none', stroke: '#ffe08a', strokeWidth: '2', strokeLinecap: 'round' }),
+          h('path', { d: 'M34 106 Q52 90 70 104 Q82 114 96 102 Q108 92 122 102', fill: 'none', stroke: '#ffd166', strokeWidth: '1.8', strokeLinecap: 'round', opacity: '0.9' }),
+          h('path', { d: 'M22 119 Q44 111 66 118 Q92 124 124 116', fill: 'none', stroke: '#ffffff', strokeWidth: '2.4', strokeLinecap: 'round', opacity: '0.55' }),
+          h('path', { d: 'M58 96 Q53 72 70 62 Q92 57 101 76 L103 102 H64 Z', fill: 'url(#od-big-red)', stroke: '#6d0c23', strokeWidth: '1.4', strokeLinejoin: 'round' }),
+          h('path', { d: 'M64 94 Q82 100 103 92', fill: 'none', stroke: '#ffffff', strokeWidth: '3.4', strokeLinecap: 'round' }),
+          h('path', { d: 'M62 84 Q82 91 103 82', fill: 'none', stroke: '#2a1a12', strokeWidth: '2.8' }),
+          h('rect', { x: '79', y: '81', width: '7.5', height: '7', rx: '1.2', fill: '#ffd166', stroke: '#b8860b', strokeWidth: '0.8' }),
+          h('path', { d: 'M98 68 Q110 73 116 66', fill: 'none', stroke: '#e63950', strokeWidth: '6', strokeLinecap: 'round' }),
+          h('path', { d: 'M112 65 Q115 68 118 65', fill: 'none', stroke: '#ffffff', strokeWidth: '3.6', strokeLinecap: 'round' }),
+          h('circle', { cx: '118', cy: '66', r: '3.4', fill: '#ffe0c2' }),
+          h('circle', { cx: '78', cy: '46', r: '15', fill: '#ffe0c2' }),
+          h('circle', { cx: '69', cy: '51', r: '3.2', fill: '#ffb3aa', opacity: '0.8' }),
+          h('circle', { cx: '87', cy: '51', r: '3.2', fill: '#ffb3aa', opacity: '0.8' }),
+          h('circle', { cx: '72.5', cy: '45', r: '1.7', fill: '#1d1208' }),
+          h('circle', { cx: '83.5', cy: '45', r: '1.7', fill: '#1d1208' }),
+          h('circle', { cx: '73', cy: '44.4', r: '0.55', fill: '#ffffff' }),
+          h('circle', { cx: '84', cy: '44.4', r: '0.55', fill: '#ffffff' }),
+          h('circle', { cx: '78', cy: '49', r: '2.8', fill: '#f2746b' }),
+          h('path', { d: 'M57 46 Q78 52 99 46 Q98 56 88 58 Q82 55 78 55 Q74 55 68 58 Q58 56 57 46 Z', fill: '#ffffff' }),
+          h('path', { d: 'M66 54 Q78 60 90 54 Q88 60 78 62 Q68 60 66 54 Z', fill: '#ffffff' }),
+          h('path', { d: 'M64 50 Q70 57 78 58 Q86 57 92 50 Q96 66 86 76 Q78 82 69 76 Q59 66 64 50 Z', fill: '#ffffff', stroke: '#e6eef8', strokeWidth: '0.9' }),
+          h('path', { d: 'M56 34 Q62 14 78 10 Q92 14 96 30 L98 36 L60 38 Z', fill: 'url(#od-big-red)', stroke: '#6d0c23', strokeWidth: '1.2', strokeLinejoin: 'round' }),
+          h('path', { d: 'M55 34 Q78 27 100 34 L97 42 Q77 35 58 43 Z', fill: '#ffffff' }),
+          h('circle', { cx: '101', cy: '20', r: '5.4', fill: '#ffffff' }),
+          h('path', { d: 'M14 134 Q50 146 140 132 M14 134 Q8 124 16 114 M140 132 Q152 128 148 116', fill: 'none', stroke: 'url(#od-big-gold)', strokeWidth: '5', strokeLinecap: 'round' }),
+          h('path', { d: 'M38 123 V137 M118 122 V134', fill: 'none', stroke: '#ffd166', strokeWidth: '3', strokeLinecap: 'round' }),
+          h('circle', { cx: '6', cy: '112', r: '3.2', fill: '#ffffff', opacity: '0.5' }),
+          h('circle', { cx: '1', cy: '124', r: '2.2', fill: '#ffffff', opacity: '0.38' }),
+          h('circle', { cx: '8', cy: '132', r: '2', fill: '#ffffff', opacity: '0.35' }),
+          h(ThanksBigReindeer, { x: 222, y: 86, scale: 1 }),
+          h(ThanksBigReindeer, { x: 316, y: 82, scale: 1.02 }),
         ),
       );
     }
@@ -1345,42 +1381,136 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function ThanksSnowDrift({ side }) {
+      return h('svg', {
+        className: `od-thanks-snowbank od-thanks-snowbank-${side}`, viewBox: '0 0 280 140', 'aria-hidden': true,
+      },
+        h('path', { d: 'M8 124 C20 106 42 96 66 92 C74 62 104 42 140 46 C162 24 204 22 230 44 C256 44 276 64 272 92 C284 106 276 122 256 126 C234 138 204 132 184 122 C158 136 124 134 100 122 C74 136 34 138 8 124 Z', fill: '#e2f7ff' }),
+        h('path', { d: 'M38 108 C64 86 96 78 126 84 C150 64 194 62 220 82 C242 86 254 100 246 112 C228 124 198 124 178 114 C154 126 122 124 102 114 C78 124 52 122 38 108 Z', fill: '#f7fdff', opacity: '0.9' }),
+        h('path', { d: 'M18 120 C56 132 88 126 104 118 C130 130 166 130 190 118 C214 130 244 130 256 120 C232 136 202 132 184 124 C158 136 124 134 100 124 C74 136 38 138 18 120 Z', fill: '#9fd4ec', opacity: '0.6' }),
+        h('circle', { cx: '72', cy: '76', r: '2.2', fill: '#ffffff', opacity: '0.8' }),
+        h('circle', { cx: '118', cy: '58', r: '1.6', fill: '#ffffff', opacity: '0.7' }),
+        h('circle', { cx: '166', cy: '70', r: '2', fill: '#ffffff', opacity: '0.75' }),
+        h('circle', { cx: '214', cy: '88', r: '1.5', fill: '#ffffff', opacity: '0.7' }),
+        h('circle', { cx: '232', cy: '112', r: '1.8', fill: '#ffffff', opacity: '0.65' }),
+      );
+    }
+
+    function ThanksTree({ side }) {
+      const tiers = [
+        { d: 'M120 148 C98 166 78 192 54 226 C42 244 28 262 16 278 C50 284 78 272 94 256 C100 268 110 278 120 286 C130 278 140 268 146 256 C162 272 190 284 224 278 C212 262 198 244 186 226 C162 192 142 166 120 148 Z', fill: '#0d6b54' },
+        { d: 'M120 110 C100 124 82 148 64 176 C54 190 42 206 34 220 C62 222 84 212 96 200 C102 210 112 218 120 226 C128 218 138 210 144 200 C156 212 178 222 206 220 C198 206 186 190 176 176 C158 148 140 124 120 110 Z', fill: '#117a5f' },
+        { d: 'M120 72 C104 84 90 104 76 128 C68 140 60 152 54 164 C76 166 92 158 102 148 C106 156 114 162 120 170 C126 162 134 156 138 148 C148 158 164 166 186 164 C180 152 172 140 164 128 C150 104 136 84 120 72 Z', fill: '#158a6b' },
+        { d: 'M120 38 C108 48 96 64 86 84 C80 94 74 104 70 112 C88 114 100 108 108 100 C112 106 116 110 120 116 C124 110 128 106 132 100 C140 108 152 114 170 112 C166 104 160 94 154 84 C144 64 132 48 120 38 Z', fill: '#1b9c78' },
+      ];
+      const snow = [
+        'M120 150 C102 164 84 190 64 218', 'M120 150 C138 164 156 190 176 218',
+        'M120 112 C104 124 88 146 72 170', 'M120 112 C136 124 152 146 168 170',
+        'M120 74 C108 84 96 102 84 124', 'M120 74 C132 84 144 102 156 124',
+        'M120 40 C111 48 102 62 92 80', 'M120 40 C129 48 138 62 148 80',
+      ];
+      const balls = [
+        [68, 252, 8.5, '#ff5c6c'], [88, 262, 7.5, '#ffd166'], [108, 248, 8, '#5fe3d4'], [130, 262, 8.5, '#ff8bd8'], [152, 248, 8, '#ffd166'], [172, 260, 8, '#ff5c6c'],
+        [82, 196, 7, '#ff8bd8'], [100, 206, 7.5, '#ffe08a'], [120, 194, 7.5, '#ff5c6c'], [140, 204, 7, '#5fe3d4'], [158, 194, 7, '#ffe08a'],
+        [98, 146, 6.5, '#5fe3d4'], [120, 154, 6.5, '#ff5c6c'], [142, 145, 6.5, '#ffd166'],
+        [112, 94, 5.5, '#ff8bd8'], [128, 90, 5.5, '#ffe08a'], [120, 72, 5, '#5fe3d4'],
+      ];
+      const dangling = [
+        [24, 274, 288, 296, 8, '#ff5c6c'], [216, 274, 288, 296, 8, '#ffd166'],
+        [38, 216, 228, 235, 6.5, '#5fe3d4'], [202, 216, 228, 235, 6.5, '#ff8bd8'],
+        [58, 160, 172, 178, 5.5, '#ffd166'], [182, 160, 172, 178, 5.5, '#ff5c6c'],
+      ];
+      const lights = [
+        [62, 240, '#ffe08a', 0], [86, 250, '#5fe3d4', 0.4], [104, 236, '#ff8bd8', 0.8], [136, 236, '#ffe08a', 0.2], [154, 250, '#ff5c6c', 0.6], [178, 240, '#5fe3d4', 1],
+        [70, 196, '#ff8bd8', 0.3], [92, 184, '#ffe08a', 0.7], [112, 198, '#5fe3d4', 0.1], [128, 198, '#ff5c6c', 0.9], [148, 184, '#ffe08a', 0.5], [168, 196, '#ff8bd8', 0.2],
+        [86, 146, '#5fe3d4', 0.6], [104, 134, '#ffe08a', 0.4], [136, 134, '#ff8bd8', 0.8], [154, 146, '#ffe08a', 0.1],
+        [100, 100, '#ffe08a', 0.3], [120, 88, '#5fe3d4', 0.7], [140, 100, '#ff8bd8', 0.5],
+      ];
+      return h('svg', {
+        className: `od-thanks-big-tree od-thanks-big-tree-${side}`, viewBox: '0 0 240 330', 'aria-hidden': true,
+      },
+        h('g', { className: 'od-thanks-tree-star' },
+          h('circle', { cx: '120', cy: '24', r: '24', fill: '#ffe08a', opacity: '0.16' }),
+          h('path', { d: 'M120 2 124.7 15.8 139.2 16.2 127.7 24.8 132 39 120 30.8 108 39 112.3 24.8 100.8 16.2 115.3 15.8 Z', fill: '#ffe08a', stroke: '#fff7d6', strokeWidth: '1.5', strokeLinejoin: 'round' }),
+          h('circle', { cx: '120', cy: '24', r: '3', fill: '#fff7d6', opacity: '0.85' }),
+        ),
+        h('rect', { x: '112', y: '278', width: '16', height: '24', rx: '3', fill: '#6b3f2a' }),
+        h('path', { d: 'M96 296 H144 L136 326 Q120 330 104 326 Z', fill: '#c9182f', stroke: '#ffd166', strokeWidth: '2', strokeLinejoin: 'round' }),
+        h('path', { d: 'M94 293 Q120 286 146 293 L144 302 Q120 296 96 302 Z', fill: '#ffffff', opacity: '0.96' }),
+        h('path', { d: 'M116 318 Q120 312 124 318', fill: 'none', stroke: '#ffd166', strokeWidth: '2', strokeLinecap: 'round' }),
+        tiers.map((tier, index) => h('path', { key: `od-tree-tier-${side}-${index}`, d: tier.d, fill: tier.fill })),
+        h('path', { d: 'M50 226 Q84 242 108 236 M190 226 Q156 242 132 236 M68 178 Q94 192 112 186 M172 178 Q146 192 128 186', fill: 'none', stroke: '#084c3d', strokeWidth: '2', strokeLinecap: 'round', opacity: '0.55' }),
+        snow.map((d, index) => h('path', {
+          key: `od-tree-snow-${side}-${index}`, d, fill: 'none', stroke: '#f4fdff', strokeWidth: index < 2 ? '5' : index < 4 ? '4.2' : '3.4', strokeLinecap: 'round', opacity: index % 2 === 0 ? '0.88' : '0.66',
+        })),
+        h('path', { d: 'M52 236 Q86 254 120 242 Q154 230 188 236', fill: 'none', stroke: '#ffd166', strokeWidth: '2.4', strokeDasharray: '0.5 6.5', strokeLinecap: 'round', opacity: '0.95' }),
+        h('path', { d: 'M68 184 Q94 198 120 188 Q146 178 172 184', fill: 'none', stroke: '#ffd166', strokeWidth: '2.1', strokeDasharray: '0.5 6', strokeLinecap: 'round', opacity: '0.9' }),
+        h('path', { d: 'M84 138 Q102 148 120 140 Q138 132 156 138', fill: 'none', stroke: '#ffd166', strokeWidth: '1.8', strokeDasharray: '0.5 5.5', strokeLinecap: 'round', opacity: '0.9' }),
+        h('path', { d: 'M100 96 Q110 102 120 96 Q130 90 140 96', fill: 'none', stroke: '#ffd166', strokeWidth: '1.6', strokeDasharray: '0.5 5', strokeLinecap: 'round', opacity: '0.85' }),
+        h('path', { d: 'M44 232 Q44 220 55 220 Q63 220 63 228', fill: 'none', stroke: '#ffffff', strokeWidth: '5', strokeLinecap: 'round' }),
+        h('path', { d: 'M44 232 Q44 220 55 220 Q63 220 63 228', fill: 'none', stroke: '#e63950', strokeWidth: '5', strokeDasharray: '5 5', strokeLinecap: 'round' }),
+        h('path', { d: 'M196 232 Q196 220 185 220 Q177 220 177 228', fill: 'none', stroke: '#ffffff', strokeWidth: '5', strokeLinecap: 'round' }),
+        h('path', { d: 'M196 232 Q196 220 185 220 Q177 220 177 228', fill: 'none', stroke: '#e63950', strokeWidth: '5', strokeDasharray: '5 5', strokeLinecap: 'round' }),
+        balls.map(([cx, cy, r, color], index) => h('g', {
+          key: `od-tree-ball-${side}-${index}`, className: 'od-thanks-ball',
+        },
+          h('circle', { cx, cy, r, fill: color, stroke: 'rgba(60,20,10,.35)', strokeWidth: '1' }),
+          h('circle', { cx: cx - r * 0.32, cy: cy - r * 0.32, r: r * 0.32, fill: '#ffffff', opacity: '0.55' }),
+          h('circle', { cx, cy: cy - r - 1.2, r: '1.4', fill: '#ffd166' }),
+        )),
+        dangling.map(([x, y0, y1, cy, r, color], index) => h('g', {
+          key: `od-tree-dangle-${side}-${index}`, className: 'od-thanks-ball',
+        },
+          h('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: '#ffe08a', strokeWidth: '1.1' }),
+          h('circle', { cx: x, cy, r, fill: color, stroke: 'rgba(60,20,10,.35)', strokeWidth: '1' }),
+          h('circle', { cx: x - r * 0.32, cy: cy - r * 0.32, r: r * 0.32, fill: '#ffffff', opacity: '0.55' }),
+          h('circle', { cx: x, cy: cy - r - 1.2, r: '1.3', fill: '#ffd166' }),
+        )),
+        lights.map(([cx, cy, color, delay], index) => h('g', {
+          key: `od-tree-light-${side}-${index}`, className: 'od-thanks-bulb', style: { animationDelay: `${delay}s` },
+        },
+          h('circle', { cx, cy, r: '4', fill: color, opacity: '0.25' }),
+          h('circle', { cx, cy, r: '1.8', fill: color }),
+          h('circle', { cx: cx - 0.5, cy: cy - 0.5, r: '0.55', fill: '#ffffff', opacity: '0.8' }),
+        )),
+      );
+    }
+
+    function ThanksGifts({ className }) {
+      return h('svg', { className, viewBox: '0 0 120 105', 'aria-hidden': true },
+        h('defs', null,
+          h('linearGradient', { id: 'od-gift-red', x1: '20', y1: '48', x2: '64', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff6b7a' }), h('stop', { offset: '1', stopColor: '#b31646' })),
+          h('linearGradient', { id: 'od-gift-teal', x1: '58', y1: '62', x2: '90', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#4be3d0' }), h('stop', { offset: '1', stopColor: '#0f7a6b' })),
+          h('linearGradient', { id: 'od-gift-violet', x1: '6', y1: '72', x2: '34', y2: '96', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#9b8cff' }), h('stop', { offset: '1', stopColor: '#5541c7' })),
+        ),
+        h('rect', { x: '56', y: '62', width: '34', height: '28', rx: '3', fill: 'url(#od-gift-teal)' }),
+        h('rect', { x: '70', y: '62', width: '6', height: '28', fill: '#ffe08a' }),
+        h('rect', { x: '56', y: '72', width: '34', height: '5.5', fill: '#ffe08a' }),
+        h('path', { d: 'M73 62 Q65 53 60 58 Q64 65 73 64 Q82 65 86 58 Q81 53 73 62 Z', fill: '#ffe08a' }),
+        h('rect', { x: '6', y: '72', width: '28', height: '22', rx: '2.6', fill: 'url(#od-gift-violet)' }),
+        h('rect', { x: '17', y: '72', width: '5', height: '22', fill: '#ffd166' }),
+        h('rect', { x: '6', y: '80', width: '28', height: '4.6', fill: '#ffd166' }),
+        h('rect', { x: '20', y: '48', width: '44', height: '42', rx: '3.4', fill: 'url(#od-gift-red)' }),
+        h('rect', { x: '39', y: '48', width: '6.5', height: '42', fill: '#ffe08a' }),
+        h('rect', { x: '20', y: '64', width: '44', height: '6.5', fill: '#ffe08a' }),
+        h('path', { d: 'M42 48 Q32 36 25 43 Q31 52 42 51 Q53 52 59 43 Q52 36 42 48 Z', fill: '#ffe08a' }),
+        h('circle', { cx: '42', cy: '48', r: '4.4', fill: '#fff3c4' }),
+        h('path', { d: 'M20 48 Q42 41 64 48', fill: 'none', stroke: '#ffffff', strokeWidth: '2.8', strokeLinecap: 'round', opacity: '0.55' }),
+      );
+    }
+
     function ThanksDecor() {
       const flakes = [[-4, 4, 7.2, -0.5, 0.9, 0], [2, 6, 9.2, -5.2, 0.35, 1], [6, 3, 6.4, -2.1, 0.75, 0], [10, 5.5, 8.4, -1.3, 0.75, 0], [15, 2.5, 5.8, -3.2, 0.65, 0], [20, 4.5, 7.4, -0.8, 0.85, 0], [25, 3.5, 6.8, -2.6, 0.8, 0], [30, 2, 4.8, -2.7, 0.6, 0], [34, 5, 8.0, -4.1, 0.8, 0], [39, 6.5, 9.6, -4.2, 0.3, 1], [44, 2.8, 5.6, -1.9, 0.7, 0], [49, 4, 6.6, -3.5, 0.85, 0], [54, 3, 5.9, -0.3, 0.65, 0], [59, 5.5, 8.2, -2.8, 0.8, 0], [64, 2.4, 5.2, -1.5, 0.6, 0], [69, 4.8, 7.6, -3.8, 0.85, 0], [74, 3.2, 6.2, -0.9, 0.75, 0], [79, 6, 9.2, -5.0, 0.35, 1], [84, 3.6, 7.0, -2.3, 0.8, 0], [89, 5, 8.4, -3.1, 0.8, 0], [94, 2.6, 5.4, -4.5, 0.65, 0], [99, 4.4, 7.8, -1.7, 0.8, 0], [104, 3, 6.0, -2.9, 0.7, 0], [108, 5.2, 8.6, -4.0, 0.45, 1]];
       return h('div', { className: 'od-thanks-decor', 'aria-hidden': true },
         h(ThanksBackdrop),
+        h(ThanksSantaScene),
         h(ThanksGarland),
-        h(ThanksBough, { side: 'l' }),
-        h(ThanksBough, { side: 'r' }),
-        h('svg', { className: 'od-thanks-corner-tree od-thanks-corner-tree-l', viewBox: '-18 -42 36 46', 'aria-hidden': true }, h(TipTree, { x: 0, y: 0, scale: 1 })),
-        h('svg', { className: 'od-thanks-corner-tree od-thanks-corner-tree-r', viewBox: '-18 -42 36 46', 'aria-hidden': true }, h(TipTree, { x: 0, y: 0, scale: 1 })),
-        h('svg', { className: 'od-thanks-snowbank', viewBox: '0 0 500 64', preserveAspectRatio: 'none', 'aria-hidden': true },
-          h('path', { d: 'M0 64 V38 Q34 14 82 30 Q126 44 150 64 Z', fill: '#dff6ff', opacity: '0.95' }),
-          h('path', { d: 'M500 64 V34 Q454 10 404 28 Q358 44 338 64 Z', fill: '#dff6ff', opacity: '0.95' }),
-          [[52, 42, 1.6, 0.7], [96, 38, 1.2, 0.6], [392, 36, 1.2, 0.6], [446, 42, 1.5, 0.7]].map(([cx, cy, r, opacity], index) => h('circle', {
-            key: `od-thanks-bank-spark-${index}`, cx, cy, r, fill: '#ffffff', opacity,
-          })),
-        ),
-        h('svg', { className: 'od-thanks-gifts', viewBox: '0 0 120 105', 'aria-hidden': true },
-          h('defs', null,
-            h('linearGradient', { id: 'od-gift-red', x1: '20', y1: '48', x2: '64', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff6b7a' }), h('stop', { offset: '1', stopColor: '#b31646' })),
-            h('linearGradient', { id: 'od-gift-teal', x1: '58', y1: '62', x2: '90', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#4be3d0' }), h('stop', { offset: '1', stopColor: '#0f7a6b' })),
-            h('linearGradient', { id: 'od-gift-violet', x1: '6', y1: '72', x2: '34', y2: '96', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#9b8cff' }), h('stop', { offset: '1', stopColor: '#5541c7' })),
-          ),
-          h('rect', { x: '56', y: '62', width: '34', height: '28', rx: '3', fill: 'url(#od-gift-teal)' }),
-          h('rect', { x: '70', y: '62', width: '6', height: '28', fill: '#ffe08a' }),
-          h('rect', { x: '56', y: '72', width: '34', height: '5.5', fill: '#ffe08a' }),
-          h('path', { d: 'M73 62 Q65 53 60 58 Q64 65 73 64 Q82 65 86 58 Q81 53 73 62 Z', fill: '#ffe08a' }),
-          h('rect', { x: '6', y: '72', width: '28', height: '22', rx: '2.6', fill: 'url(#od-gift-violet)' }),
-          h('rect', { x: '17', y: '72', width: '5', height: '22', fill: '#ffd166' }),
-          h('rect', { x: '6', y: '80', width: '28', height: '4.6', fill: '#ffd166' }),
-          h('rect', { x: '20', y: '48', width: '44', height: '42', rx: '3.4', fill: 'url(#od-gift-red)' }),
-          h('rect', { x: '39', y: '48', width: '6.5', height: '42', fill: '#ffe08a' }),
-          h('rect', { x: '20', y: '64', width: '44', height: '6.5', fill: '#ffe08a' }),
-          h('path', { d: 'M42 48 Q32 36 25 43 Q31 52 42 51 Q53 52 59 43 Q52 36 42 48 Z', fill: '#ffe08a' }),
-          h('circle', { cx: '42', cy: '48', r: '4.4', fill: '#fff3c4' }),
-          h('path', { d: 'M20 48 Q42 41 64 48', fill: 'none', stroke: '#ffffff', strokeWidth: '2.8', strokeLinecap: 'round', opacity: '0.55' }),
-        ),
+        h(ThanksTree, { side: 'l' }),
+        h(ThanksTree, { side: 'r' }),
+        h(ThanksSnowDrift, { side: 'l' }),
+        h(ThanksSnowDrift, { side: 'r' }),
+        h(ThanksGifts, { className: 'od-thanks-gifts od-thanks-gifts-r' }),
+        h(ThanksGifts, { className: 'od-thanks-gifts od-thanks-gifts-l' }),
         h(ThanksSnowman),
         flakes.map(([left, size, dur, delay, opacity, soft], index) => h('span', {
           key: `od-thanks-snow-${index}`, className: 'od-thanks-snow',
@@ -4233,11 +4363,15 @@ window.__ModuleLoader__.load({
         h(ThanksDecor),
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('div', { className: 'od-thanks-viewport', tabIndex: 0, role: 'region', 'aria-label': '致谢词（自动滚动播放）' },
-          h('div', { className: 'od-thanks-track' },
-            THANKS_CREDITS.map((item, index) => h('p', {
-              key: `od-thanks-line-${index}`,
+          h('div', { className: 'od-thanks-marquee' },
+            [0, 1].map((copyIndex) => h('div', {
+              key: `od-thanks-copy-${copyIndex}`,
+              className: `od-thanks-segment${copyIndex === 1 ? ' od-thanks-segment-dup' : ''}`,
+              'aria-hidden': copyIndex === 1 ? 'true' : undefined,
+            }, THANKS_CREDITS.map((item, index) => h('p', {
+              key: `od-thanks-line-${copyIndex}-${index}`,
               className: item.kind === 'title' ? 'od-thanks-title' : item.kind === 'subtitle' ? 'od-thanks-subtitle' : item.kind === 'sign' ? 'od-thanks-sign' : 'od-thanks-line',
-            }, item.text)),
+            }, item.text)))),
           ),
         ),
         h('div', { className: 'od-thanks-actions' },
@@ -5285,29 +5419,38 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-thanks-garland { position: absolute; top: -18px; left: -18px; width: calc(100% + 36px); height: 86px; overflow: visible; pointer-events: none; z-index: 2; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, .28)); }
     .od-thanks-bulb { animation: od-thanks-bulb 2.6s ease-in-out infinite; }
     .od-thanks-ornament { transform-box: fill-box; transform-origin: 50% 0%; animation: od-thanks-sway 4.6s ease-in-out infinite alternate; }
-    .od-thanks-corner-tree { position: absolute; bottom: -36px; width: 148px; height: 190px; overflow: visible; pointer-events: none; transform-origin: 50% 100%; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .38)); animation: od-thanks-sway 7.5s ease-in-out infinite alternate; }
-    .od-thanks-corner-tree-l { left: -46px; }
-    .od-thanks-corner-tree-r { right: -46px; animation-delay: -2.4s; }
-    .od-thanks-snowbank { position: absolute; left: -20px; right: -20px; bottom: -8px; width: calc(100% + 40px); height: 64px; overflow: visible; pointer-events: none; filter: drop-shadow(0 -4px 10px rgba(180, 235, 255, .25)); }
-    .od-thanks-gifts { position: absolute; right: -30px; bottom: -18px; width: 118px; height: 104px; overflow: visible; pointer-events: none; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .32)); animation: od-thanks-bob 4.6s ease-in-out infinite; }
-    .od-thanks-snow { position: absolute; top: -16px; display: block; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255, 255, 255, .72) 48%, rgba(255, 255, 255, 0) 72%); box-shadow: 0 0 6px rgba(255, 255, 255, .45); animation-name: od-thanks-fall; animation-timing-function: linear; animation-iteration-count: infinite; }
-    .od-thanks-sleigh-fly { animation: od-thanks-fly 18s linear infinite; }
+    .od-thanks-big-tree { position: absolute; bottom: -60px; width: 200px; height: 286px; overflow: visible; pointer-events: none; z-index: 4; transform-origin: 50% 100%; filter: drop-shadow(0 12px 18px rgba(0, 0, 0, .42)); animation: od-thanks-sway 8s ease-in-out infinite alternate; }
+    .od-thanks-big-tree-l { left: -96px; }
+    .od-thanks-big-tree-r { right: -96px; animation-delay: -2.7s; }
+    .od-thanks-snowbank { position: absolute; bottom: -56px; width: 280px; height: 140px; overflow: visible; pointer-events: none; z-index: 3; filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .3)); }
+    .od-thanks-snowbank-l { left: -256px; }
+    .od-thanks-snowbank-r { right: -256px; }
+    .od-thanks-gifts { position: absolute; overflow: visible; pointer-events: none; z-index: 5; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 4.6s ease-in-out infinite; }
+    .od-thanks-gifts-r { right: -146px; bottom: 6px; width: 170px; height: 150px; }
+    .od-thanks-gifts-l { left: -126px; bottom: 28px; width: 130px; height: 114px; animation-delay: -2.2s; }
+    .od-thanks-snow { position: absolute; top: -16px; display: block; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255, 255, 255, .72) 48%, rgba(255, 255, 255, 0) 72%); box-shadow: 0 0 6px rgba(255, 255, 255, .45); animation-name: od-thanks-fall; animation-timing-function: linear; animation-iteration-count: infinite; z-index: 7; }
+    .od-thanks-santa-scene { position: absolute; top: 50%; left: 0; width: 380px; height: 162px; margin-top: -81px; overflow: visible; pointer-events: none; z-index: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .4)); animation: od-thanks-santa-ride 16s linear infinite; }
+    .od-thanks-santa-bob { animation: od-thanks-santa-bob 1.5s ease-in-out infinite alternate; }
+    .od-thanks-deer-leg { transform-box: fill-box; transform-origin: 50% 0%; }
+    .od-thanks-deer-leg-a { animation: od-thanks-deer-gallop-a .55s ease-in-out infinite alternate; }
+    .od-thanks-deer-leg-b { animation: od-thanks-deer-gallop-b .55s ease-in-out infinite alternate; }
     .od-thanks-aurora { animation: od-thanks-aurora-flow 12s ease-in-out infinite alternate; }
     .od-thanks-aurora-b { animation-delay: -5s; }
     .od-thanks-sparkle { animation: od-tipbtn-star-soft 3.8s ease-in-out infinite; filter: drop-shadow(0 0 5px rgba(255, 224, 138, .7)); }
-    .od-thanks-bough { position: absolute; top: 68px; width: 78px; height: 264px; overflow: visible; pointer-events: none; z-index: 1; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, .28)); transform-origin: 50% 0%; animation: od-thanks-sway 8s ease-in-out infinite alternate; }
-    .od-thanks-bough-l { left: -26px; }
-    .od-thanks-bough-r { right: -26px; animation-delay: -2.7s; }
-    .od-thanks-snowman { position: absolute; left: calc(50% - 31px); bottom: -54px; width: 62px; height: 82px; overflow: visible; pointer-events: none; z-index: 2; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 5.2s ease-in-out infinite; }
-    .od-thanks-corner-tree .od-tree-ornament { animation: od-tipbtn-star-soft 2.8s ease-in-out infinite; }
-    .od-thanks-viewport { position: relative; z-index: 2; height: 276px; overflow: hidden; border-radius: 10px; background: radial-gradient(ellipse at 50% 45%, rgba(6, 12, 32, .08) 0%, rgba(6, 12, 32, .34) 68%, rgba(6, 12, 32, .54) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); }
-    .od-thanks-track { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 11px; padding: 0 8px; text-align: center; color: #fff7e6; animation: od-thanks-roll 28s linear infinite; will-change: transform; }
-    @keyframes od-thanks-roll { from { transform: translateY(276px); } to { transform: translateY(-100%); } }
+    .od-thanks-snowman { position: absolute; left: calc(50% - 36px); bottom: -78px; width: 72px; height: 96px; overflow: visible; pointer-events: none; z-index: 6; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 5.2s ease-in-out infinite; }
+    .od-thanks-tree-star { animation: od-tipbtn-star-soft 3.6s ease-in-out infinite; }
+    .od-thanks-viewport { position: relative; z-index: 2; height: 276px; overflow: hidden; border-radius: 10px; background: radial-gradient(ellipse at 50% 45%, rgba(6, 12, 32, 0) 0%, rgba(6, 12, 32, .26) 68%, rgba(6, 12, 32, .5) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); }
+    .od-thanks-marquee { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; animation: od-thanks-roll 30s linear infinite; will-change: transform; }
+    .od-thanks-segment { display: flex; flex-direction: column; align-items: center; gap: 11px; padding: 22px 8px; text-align: center; color: #fff7e6; }
+    @keyframes od-thanks-roll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
     @keyframes od-thanks-fall { 0% { transform: translate3d(0, -18px, 0) rotate(0deg); opacity: 0; } 12% { opacity: 1; } 86% { opacity: .9; } 100% { transform: translate3d(-18px, 560px, 0) rotate(180deg); opacity: 0; } }
     @keyframes od-thanks-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
     @keyframes od-thanks-bulb { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
     @keyframes od-thanks-aurora-flow { from { opacity: .1; transform: translateY(-4px); } to { opacity: .26; transform: translateY(4px); } }
-    @keyframes od-thanks-fly { 0% { transform: translate(-122px, 8px); opacity: 0; } 10% { opacity: .95; } 85% { opacity: .95; } 100% { transform: translate(352px, -8px); opacity: 0; } }
+    @keyframes od-thanks-santa-ride { from { transform: translateX(-420px); } to { transform: translateX(520px); } }
+    @keyframes od-thanks-santa-bob { from { transform: translateY(-2.5px); } to { transform: translateY(2.5px); } }
+    @keyframes od-thanks-deer-gallop-a { from { transform: rotate(-24deg); } to { transform: rotate(24deg); } }
+    @keyframes od-thanks-deer-gallop-b { from { transform: rotate(24deg); } to { transform: rotate(-24deg); } }
     @keyframes od-thanks-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
     .od-thanks-title { margin: 0; color: #ffe08a; font-size: 22px; font-weight: 650; line-height: 1.3; letter-spacing: .05em; text-shadow: 0 2px 12px rgba(255, 190, 80, .45); }
     .od-thanks-subtitle { margin: -4px 0 4px; color: rgba(255, 243, 214, .82); font-size: 11px; line-height: 1.4; letter-spacing: .22em; }
@@ -5455,11 +5598,14 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-track, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-bough, .od-thanks-snowman, .od-thanks-corner-tree, .od-thanks-corner-tree .od-tree-ornament, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow, .od-thanks-sleigh-fly { animation: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
       .od-tipbtn-shine { display: none; }
-      .od-thanks-snow, .od-thanks-sleigh-fly { display: none; }
+      .od-thanks-snow { display: none; }
+      .od-thanks-santa-scene { transform: translateX(40px); }
       .od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }
-      .od-thanks-track { position: static; padding-top: 18px; padding-bottom: 18px; will-change: auto; }
+      .od-thanks-marquee { position: static; animation: none; will-change: auto; }
+      .od-thanks-segment { padding-top: 14px; padding-bottom: 14px; }
+      .od-thanks-segment-dup { display: none; }
     }
     /* Dark-theme overrides that the DSH token set does not yet cover. */
     body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }
