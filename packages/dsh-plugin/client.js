@@ -1068,12 +1068,12 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M0 -27 L-6.6 -9.5 H6.6 Z', fill: '#148a69' }),
         h('path', { d: 'M0 -32 L-4.2 -16.5 H4.2 Z', fill: '#1ea27a' }),
         h('path', { d: 'M-8.8 -3 Q0 -6 8.8 -3 M-6.6 -9.5 Q0 -12 6.6 -9.5 M-4.2 -16.5 Q0 -18.6 4.2 -16.5', fill: 'none', stroke: '#effcff', strokeWidth: '1.5', strokeLinecap: 'round' }),
-        h('circle', { cx: '-4.5', cy: '-10.5', r: '1.15', fill: '#ff5c6c' }),
-        h('circle', { cx: '4.4', cy: '-12.3', r: '1.05', fill: '#ffd166' }),
-        h('circle', { cx: '-2.2', cy: '-6.4', r: '1', fill: '#5fe3d4' }),
-        h('circle', { cx: '3.4', cy: '-5.6', r: '0.95', fill: '#ff8bd8' }),
-        h('circle', { cx: '-4.2', cy: '-17', r: '0.9', fill: '#ffd166' }),
-        h('circle', { cx: '2.8', cy: '-21.5', r: '0.85', fill: '#5fe3d4' }),
+        h('circle', { className: 'od-tree-ornament', cx: '-4.5', cy: '-10.5', r: '1.15', fill: '#ff5c6c' }),
+        h('circle', { className: 'od-tree-ornament', cx: '4.4', cy: '-12.3', r: '1.05', fill: '#ffd166' }),
+        h('circle', { className: 'od-tree-ornament', cx: '-2.2', cy: '-6.4', r: '1', fill: '#5fe3d4' }),
+        h('circle', { className: 'od-tree-ornament', cx: '3.4', cy: '-5.6', r: '0.95', fill: '#ff8bd8' }),
+        h('circle', { className: 'od-tree-ornament', cx: '-4.2', cy: '-17', r: '0.9', fill: '#ffd166' }),
+        h('circle', { className: 'od-tree-ornament', cx: '2.8', cy: '-21.5', r: '0.85', fill: '#5fe3d4' }),
         h('path', { d: 'M0 -37.5 1.1 -34.8 3.8 -33.7 1.1 -32.6 0 -29.9 -1.1 -32.6 -3.8 -33.7 -1.1 -34.8Z', fill: '#ffe08a' }),
       );
     }
@@ -1147,14 +1147,14 @@ window.__ModuleLoader__.load({
     }
 
     const THANKS_CREDITS = [
-      { kind: 'title', text: 'Merry Christmas' },
-      { kind: 'subtitle', text: '感谢一路同行' },
-      { kind: 'line', text: '致每一位使用 OmicsDS 的你：' },
-      { kind: 'line', text: '感谢你在数据漫长的旅途中，选择与 OmicsDS 同行。' },
-      { kind: 'line', text: '愿每一份组学数据都被妥善安放，' },
-      { kind: 'line', text: '愿每一次探索都有迹可循。' },
-      { kind: 'line', text: '这一年，谢谢你的信任与陪伴。' },
-      { kind: 'line', text: '圣诞快乐，新年顺遂。' },
+      { kind: 'title', text: '致用户' },
+      { kind: 'subtitle', text: '致每一位发现彩蛋的你' },
+      { kind: 'line', text: '恭喜你发现了这个隐藏的圣诞彩蛋！' },
+      { kind: 'line', text: '感谢你选择并一直使用 OmicsDS。' },
+      { kind: 'line', text: '我们知道，这个管理工具可能还不够完美，仍有不足；但我们会不断进步、持续更新，努力带来更好的体验——这一切都离不开你的支持。' },
+      { kind: 'line', text: '如果使用中遇到任何困难或建议，欢迎随时联系开发者，或在 GitHub 上提交 Issue。' },
+      { kind: 'line', text: '如果你喜欢这个工具插件，欢迎去 GitHub 为我们点上一颗星，或打赏开发者。' },
+      { kind: 'sign', text: '感谢一路同行' },
       { kind: 'sign', text: '—— OmicsDS' },
     ];
 
@@ -1164,41 +1164,227 @@ window.__ModuleLoader__.load({
       }, h('path', { d: 'M10 1.8 12.5 7.2 18.4 7.9 13.9 12 15.1 17.8 10 14.9 4.9 17.8 6.1 12 1.6 7.9 7.5 7.2Z', fill: 'currentColor' }));
     }
 
-    function ThanksBackdrop() {
-      const stars = [[30, 26, 1.6, 0], [72, 14, 1.1, 0.8], [118, 30, 1.4, 1.5], [168, 16, 1, 0.4], [212, 34, 1.5, 1.9], [258, 18, 1.1, 0.9], [336, 30, 1.3, 1.2], [346, 72, 1, 0.5]];
+    function GiftIcon() {
       return h('svg', {
-        className: 'od-thanks-backdrop', viewBox: '0 0 360 232', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true,
+        className: 'od-thanks-gifticon', viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+      },
+        h('rect', { x: '2.4', y: '8.2', width: '15.2', height: '9.6', rx: '1.3', fill: '#ffd166' }),
+        h('rect', { x: '1.4', y: '5.1', width: '17.2', height: '3.7', rx: '1.2', fill: '#ffe8a3' }),
+        h('rect', { x: '8.7', y: '5.1', width: '2.6', height: '12.7', fill: '#fff7e6' }),
+        h('path', { d: 'M10 5.2 Q6.2 5 5.4 2.8 Q7.7 1.8 9.4 3.7 L10 5.2 Z M10 5.2 Q13.8 5 14.6 2.8 Q12.3 1.8 10.6 3.7 L10 5.2 Z', fill: '#fff7e6' }),
+      );
+    }
+
+    function ThanksFlyDeer({ x, y, scale = 1 }) {
+      return h('g', { transform: `translate(${x} ${y}) scale(${scale})` },
+        h('ellipse', { cx: 0, cy: 0, rx: 4.2, ry: 2.2, fill: '#ffe0a0' }),
+        h('path', { d: 'M3 -1 Q4.5 -3.2 5.5 -4.8 L7.2 -4 Q6.4 -1.8 5 0 Z', fill: '#ffe0a0' }),
+        h('ellipse', { cx: 6.5, cy: -5.1, rx: 1.9, ry: 1.3, fill: '#fff0d0', transform: 'rotate(18 6.5 -5.1)' }),
+        h('path', { d: 'M6 -6.5 5.6 -8.4 M6.2 -6 7.4 -7.4 M7 -6.4 8.1 -5.7', fill: 'none', stroke: '#fff0d0', strokeWidth: '0.7', strokeLinecap: 'round' }),
+        h('circle', { cx: 8.3, cy: -4.6, r: '0.55', fill: '#ff6b6b' }),
+        h('path', { d: 'M-3 1 -6.2 3.6 M-1.8 1.4 -3.4 4.8 M1.6 1.5 3.2 4.8 M2.8 1.2 6.2 3.2', fill: 'none', stroke: '#ffe0a0', strokeWidth: '0.9', strokeLinecap: 'round' }),
+        h('circle', { cx: -4.4, cy: -0.8, r: '0.7', fill: '#fff7e6' }),
+      );
+    }
+
+    function ThanksBackdrop() {
+      const stars = [[30, 46, 1.5, 0], [82, 28, 1.1, 0.7], [128, 58, 1.3, 1.4], [170, 32, 1, 0.4], [218, 64, 1.4, 1.8], [264, 30, 1.1, 0.9], [312, 52, 1.3, 1.2], [430, 48, 1.1, 0.5], [440, 96, 0.9, 1.6], [22, 96, 1, 0.2], [58, 154, 1.2, 0.6], [406, 160, 1.1, 1.1], [46, 314, 1.2, 1.7], [414, 296, 1.3, 0.3], [184, 30, 0.8, 1.3], [292, 22, 0.9, 0.8], [368, 140, 1.1, 2.1], [88, 248, 0.9, 1.5], [380, 362, 1, 0.9]];
+      const sparkles = [[62, 148, 4, 0], [396, 178, 5, 0.8], [112, 324, 3.5, 1.4], [350, 360, 4.5, 2], [34, 244, 3, 1.1], [426, 284, 3.5, 0.5], [148, 104, 2.8, 1.8], [330, 228, 2.6, 0.2]];
+      return h('svg', {
+        className: 'od-thanks-backdrop', viewBox: '0 0 460 520', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true,
       },
         h('defs', null,
-          h('linearGradient', { id: 'od-thanks-night', x1: '0', y1: '0', x2: '0', y2: '232', gradientUnits: 'userSpaceOnUse' },
-            h('stop', { stopColor: '#141a3f' }),
-            h('stop', { offset: '0.55', stopColor: '#12325a' }),
-            h('stop', { offset: '1', stopColor: '#0c414a' }),
+          h('linearGradient', { id: 'od-thanks-night', x1: '0', y1: '0', x2: '0', y2: '520', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#101531' }),
+            h('stop', { offset: '0.5', stopColor: '#12325a' }),
+            h('stop', { offset: '0.82', stopColor: '#0e4b56' }),
+            h('stop', { offset: '1', stopColor: '#0a2f3d' }),
           ),
-          h('linearGradient', { id: 'od-thanks-snow', x1: '0', y1: '176', x2: '0', y2: '232', gradientUnits: 'userSpaceOnUse' },
-            h('stop', { stopColor: '#dff6ff' }),
-            h('stop', { offset: '1', stopColor: '#9fd4ec' }),
+          h('linearGradient', { id: 'od-thanks-aurora', x1: '0', y1: '120', x2: '460', y2: '300', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#5fe3d4', stopOpacity: '0' }),
+            h('stop', { offset: '0.35', stopColor: '#4dc8e8', stopOpacity: '0.9' }),
+            h('stop', { offset: '0.65', stopColor: '#9b7bff', stopOpacity: '0.8' }),
+            h('stop', { offset: '1', stopColor: '#ff8bd8', stopOpacity: '0' }),
           ),
         ),
-        h('rect', { x: 0, y: 0, width: 360, height: 232, fill: 'url(#od-thanks-night)' }),
+        h('rect', { x: 0, y: 0, width: 460, height: 520, fill: 'url(#od-thanks-night)' }),
+        h('path', { className: 'od-thanks-aurora', d: 'M-20 236 Q90 168 210 208 Q320 244 480 170 V262 Q350 320 220 284 Q100 250 -20 310 Z', fill: 'url(#od-thanks-aurora)', opacity: '0.2' }),
+        h('path', { className: 'od-thanks-aurora od-thanks-aurora-b', d: 'M-20 300 Q110 252 230 288 Q340 320 480 258 V322 Q340 368 220 340 Q100 316 -20 360 Z', fill: 'url(#od-thanks-aurora)', opacity: '0.12' }),
         stars.map(([cx, cy, r, delay], index) => h('circle', {
           key: `od-thanks-star-${index}`, className: 'od-thanks-star', cx, cy, r, fill: '#fff7d6',
           style: { animationDelay: `${delay}s` },
         })),
-        h('circle', { cx: 300, cy: 54, r: 40, fill: '#ffe9a6', opacity: '0.10' }),
-        h('circle', { cx: 300, cy: 54, r: 21, fill: '#fff3c4' }),
-        h('circle', { cx: 293, cy: 48, r: 4.4, fill: '#f0dba0', opacity: '0.55' }),
-        h('circle', { cx: 307, cy: 60, r: 3.2, fill: '#f0dba0', opacity: '0.5' }),
-        h('path', { d: 'M0 178 Q52 150 108 166 Q164 182 224 160 Q288 138 360 170 V232 H0 Z', fill: '#3c7b9e', opacity: '0.5' }),
-        h('g', { opacity: '0.5' },
-          h(TipTree, { x: 44, y: 210, scale: 2.5 }),
-          h(TipTree, { x: 318, y: 214, scale: 2.9 }),
-          h(TipTree, { x: 108, y: 204, scale: 1.6 }),
+        sparkles.map(([x, y, r, delay], index) => h('path', {
+          key: `od-thanks-sparkle-${index}`, className: 'od-thanks-sparkle', fill: '#fff3c4',
+          d: `M${x} ${y - r} L${x + r * 0.28} ${y - r * 0.28} L${x + r} ${y} L${x + r * 0.28} ${y + r * 0.28} L${x} ${y + r} L${x - r * 0.28} ${y + r * 0.28} L${x - r} ${y} L${x - r * 0.28} ${y - r * 0.28} Z`,
+          style: { animationDelay: `${delay}s` },
+        })),
+        h('circle', { cx: 380, cy: 84, r: 58, fill: '#ffe9a6', opacity: '0.10' }),
+        h('circle', { cx: 380, cy: 84, r: 28, fill: '#fff3c4' }),
+        h('circle', { cx: 371, cy: 75, r: 5.6, fill: '#f0dba0', opacity: '0.55' }),
+        h('circle', { cx: 391, cy: 93, r: 4.2, fill: '#f0dba0', opacity: '0.5' }),
+        h('path', { d: 'M0 404 Q70 354 150 378 Q230 402 310 370 Q380 342 460 382 V520 H0 Z', fill: '#2a6c8f', opacity: '0.55' }),
+        h('path', { d: 'M0 446 Q80 424 170 442 Q270 464 360 436 Q420 420 460 438 V520 H0 Z', fill: '#154c66', opacity: '0.78' }),
+        h('path', { d: 'M0 486 Q120 466 240 480 Q360 494 460 472 V520 H0 Z', fill: '#256e8d', opacity: '0.55' }),
+        h('g', { transform: 'translate(0 118) scale(1.35)' },
+          h('g', { className: 'od-thanks-sleigh-fly' },
+            h('path', { d: 'M20 0 Q30 -4 40 -1 Q48 -3 56 -1', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.8', opacity: '0.85' }),
+            h(ThanksFlyDeer, { x: 34, y: -3, scale: 0.85 }),
+            h(ThanksFlyDeer, { x: 48, y: -5, scale: 0.78 }),
+            h('path', { d: 'M1 3 Q8 7 20 4 M1 3 Q0 1 1.3 0', fill: 'none', stroke: '#ffd166', strokeWidth: '1.1', strokeLinecap: 'round' }),
+            h('path', { d: 'M2 -2 Q1 1 4 2 H15 Q17 2 17 0 V-3 H10 L8.5 -5 H3 Z', fill: '#d92b4b', stroke: '#ffd166', strokeWidth: '0.7', strokeLinejoin: 'round' }),
+            h('circle', { cx: 9, cy: -6.5, r: '2', fill: '#ffe0c2' }),
+            h('path', { d: 'M7 -6.8 Q9 -5.2 11.2 -6.8 Q11 -3.7 9 -2.2 Q7 -3.7 7 -6.8 Z', fill: '#ffffff' }),
+            h('path', { d: 'M7 -7.4 Q7.8 -10 10.2 -10.8 Q11.7 -10 11 -8.4 L11.2 -7.2 Z', fill: '#d92b4b' }),
+            h('path', { d: 'M6.8 -7.5 Q9 -8.1 11.3 -7.4 L11.1 -6.4 Q8.9 -7.1 6.9 -6.5 Z', fill: '#ffffff' }),
+            h('circle', { cx: 11.7, cy: -10.1, r: '0.75', fill: '#ffffff' }),
+            h('circle', { cx: 0, cy: 2, r: '0.7', fill: '#ffe08a', opacity: '0.8' }),
+            h('circle', { cx: -4, cy: 4, r: '0.5', fill: '#ffe08a', opacity: '0.6' }),
+            h('circle', { cx: -7.5, cy: 1.5, r: '0.4', fill: '#fff7d6', opacity: '0.5' }),
+          ),
         ),
-        h('path', { d: 'M0 190 Q60 176 128 188 Q206 202 278 184 Q320 174 360 188 V232 H0 Z', fill: 'url(#od-thanks-snow)' }),
-        h('path', { d: 'M0 210 Q80 198 168 208 Q256 218 360 202 V232 H0 Z', fill: '#f4fcff', opacity: '0.72' }),
-        [[26, 60, 1.2, 0.6], [92, 82, 1, 0.45], [148, 58, 1.3, 0.5], [202, 86, 0.9, 0.55], [244, 64, 1.2, 0.5], [330, 92, 1, 0.5], [62, 132, 1.2, 0.45], [276, 126, 1.1, 0.5]].map(([cx, cy, r, opacity], index) => h('circle', {
-          key: `od-thanks-flake-${index}`, cx, cy, r, fill: '#ffffff', opacity,
+      );
+    }
+
+    function ThanksGarland() {
+      const bulbs = [[30, 34, '#ff6b6b', 0], [58, 42, '#5fe3d4', 0.4], [82, 46, '#ffe08a', 0.3], [110, 48, '#ff8bd8', 0.7], [134, 45, '#5fe3d4', 0.6], [162, 42, '#ffe08a', 0.1], [186, 38, '#ff8bd8', 0.2], [214, 42, '#ff6b6b', 0.9], [238, 45, '#ffe08a', 0.5], [264, 43, '#5fe3d4', 0.3], [290, 45, '#ff6b6b', 0.8], [318, 43, '#ffe08a', 0.6], [342, 42, '#5fe3d4', 0.4], [370, 38, '#ff8bd8', 0.5], [394, 35, '#ffe08a', 0.1], [420, 39, '#ff6b6b', 0.7], [446, 39, '#ff8bd8', 0.7], [482, 30, '#ff6b6b', 0.9]];
+      const ornaments = [[82, 46, 64, 74, '#e63950', 0, '4.6s'], [158, 38, 52, 62, '#ffd166', -1.4, '5.1s'], [342, 38, 52, 62, '#35c9b8', -2.3, '4.2s'], [404, 36, 56, 66, '#ff8bd8', -0.8, '4.8s'], [462, 27, 46, 56, '#ffd166', -1.9, '4.4s']];
+      const bells = [[206, 38, 52, 62, -0.6, '4.9s'], [294, 38, 52, 62, -1.7, '4.3s']];
+      return h('svg', { className: 'od-thanks-garland', viewBox: '0 0 500 92', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true },
+        h('path', { d: 'M-8 20 Q90 60 190 34 Q290 62 390 34 Q455 50 508 20', fill: 'none', stroke: '#0b4d3b', strokeWidth: '18', strokeLinecap: 'round' }),
+        h('path', { d: 'M-8 20 Q90 56 190 30 Q290 58 390 30 Q455 46 508 20', fill: 'none', stroke: '#16785d', strokeWidth: '11', strokeLinecap: 'round' }),
+        h('path', { d: 'M-6 15 Q90 50 190 26 Q290 52 390 26 Q455 42 506 15', fill: 'none', stroke: '#28a984', strokeWidth: '3.5', strokeLinecap: 'round', opacity: '0.85' }),
+        h('path', { d: 'M-4 26 Q90 64 190 38 Q290 64 390 38 Q455 54 504 26', fill: 'none', stroke: '#2d1d12', strokeWidth: '1.4' }),
+        bulbs.map(([cx, cy, color, delay], index) => h('g', {
+          key: `od-thanks-bulb-${index}`, className: 'od-thanks-bulb', style: { animationDelay: `${delay}s` },
+        },
+          h('circle', { cx, cy, r: '6', fill: color, opacity: '0.22' }),
+          h('circle', { cx, cy, r: '3.2', fill: color }),
+          h('circle', { cx: cx - 1, cy: cy - 1, r: '1', fill: '#ffffff', opacity: '0.7' }),
+        )),
+        ornaments.map(([x, topY, lineEnd, cy, color, delay, dur], index) => h('g', {
+          key: `od-thanks-ornament-${index}`, className: 'od-thanks-ornament', style: { animationDelay: `${delay}s`, animationDuration: dur },
+        },
+          h('line', { x1: x, y1: topY, x2: x, y2: lineEnd, stroke: '#ffe6a0', strokeWidth: '1.2' }),
+          h('rect', { x: x - 2.2, y: lineEnd - 1.5, width: '4.4', height: '3.2', rx: '0.8', fill: '#ffd166' }),
+          h('circle', { cx: x, cy, r: '9', fill: color }),
+          h('circle', { cx: x - 3, cy: cy - 3, r: '2.2', fill: '#ffffff', opacity: '0.45' }),
+          h('circle', { cx: x, cy: cy + 2.5, r: '1.1', fill: '#ffe08a', opacity: '0.7' }),
+        )),
+        bells.map(([x, topY, y1, y2, delay, dur], index) => h('g', {
+          key: `od-thanks-bell-${index}`, className: 'od-thanks-ornament', style: { animationDelay: `${delay}s`, animationDuration: dur },
+        },
+          h('line', { x1: x, y1: topY, x2: x, y2: y1, stroke: '#ffe6a0', strokeWidth: '1.2' }),
+          h('path', { d: `M${x - 7} ${y2 - 4} Q${x} ${y1 - 10} ${x + 7} ${y2 - 4} L${x + 9} ${y2} H${x - 9} Z`, fill: '#ffd166', stroke: '#b8860b', strokeWidth: '0.8', strokeLinejoin: 'round' }),
+          h('circle', { cx: x, cy: y2 + 2, r: '2.3', fill: '#b8860b' }),
+          h('path', { d: `M${x - 3.4} ${y2 - 5} Q${x - 1.6} ${y2 - 8} ${x + 2} ${y2 - 7}`, fill: 'none', stroke: '#fff3c4', strokeWidth: '1', strokeLinecap: 'round', opacity: '0.8' }),
+        )),
+        h('g', null,
+          h('ellipse', { cx: '228', cy: '35', rx: '8', ry: '3.4', fill: '#1e9a76', transform: 'rotate(-28 228 35)' }),
+          h('ellipse', { cx: '225', cy: '41', rx: '7', ry: '3', fill: '#28b389', transform: 'rotate(18 225 41)' }),
+          h('circle', { cx: '232', cy: '39', r: '2', fill: '#e63950' }),
+          h('ellipse', { cx: '272', cy: '35', rx: '8', ry: '3.4', fill: '#1e9a76', transform: 'rotate(28 272 35)' }),
+          h('ellipse', { cx: '275', cy: '41', rx: '7', ry: '3', fill: '#28b389', transform: 'rotate(-18 275 41)' }),
+          h('circle', { cx: '268', cy: '39', r: '2', fill: '#e63950' }),
+        ),
+        h('path', { d: 'M250 32 Q232 12 220 26 Q228 42 250 34 Q272 42 280 26 Q268 12 250 32 Z', fill: '#d92b4b', stroke: '#ffd166', strokeWidth: '1.2', strokeLinejoin: 'round' }),
+        h('path', { d: 'M250 34 Q240 52 228 58 M250 34 Q260 52 274 58', fill: 'none', stroke: '#d92b4b', strokeWidth: '4.2', strokeLinecap: 'round' }),
+        h('circle', { cx: 250, cy: 32, r: '4.4', fill: '#ffd166' }),
+      );
+    }
+
+    function ThanksBough({ side }) {
+      return h('svg', {
+        className: `od-thanks-bough od-thanks-bough-${side}`, viewBox: '0 0 90 270', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': true,
+      },
+        h('g', { transform: side === 'r' ? 'translate(90 0) scale(-1 1)' : undefined },
+          h('path', { d: 'M10 2 Q30 64 22 124 Q16 180 42 242', fill: 'none', stroke: '#0b4d3b', strokeWidth: '16', strokeLinecap: 'round' }),
+          h('path', { d: 'M10 2 Q28 64 21 122 Q16 178 40 238', fill: 'none', stroke: '#16785d', strokeWidth: '10', strokeLinecap: 'round' }),
+          h('path', { d: 'M18 58 Q48 74 72 104 M20 86 Q48 102 62 128 M16 142 Q42 154 60 180 M22 184 Q42 198 52 226', fill: 'none', stroke: '#16785d', strokeWidth: '6', strokeLinecap: 'round' }),
+          h('path', { d: 'M8 10 Q24 70 18 126 Q14 180 36 236', fill: 'none', stroke: '#2ea37f', strokeWidth: '2.4', strokeLinecap: 'round', opacity: '0.7' }),
+          h('path', { d: 'M34 76 46 66 M48 84 60 76 M52 98 66 94 M32 112 44 102 M50 136 64 128 M52 154 66 150 M28 166 40 156 M36 206 48 196 M42 222 54 216', fill: 'none', stroke: '#35c28e', strokeWidth: '2', strokeLinecap: 'round' }),
+          [[22, 44, '#ff6b6b', 0], [26, 96, '#ffe08a', 0.4], [20, 146, '#5fe3d4', 0.8], [30, 194, '#ff8bd8', 0.2], [38, 230, '#ffe08a', 0.6]].map(([cx, cy, color, delay], index) => h('g', {
+            key: `od-bough-bulb-${index}`, className: 'od-thanks-bulb', style: { animationDelay: `${delay}s` },
+          },
+            h('circle', { cx, cy, r: '5', fill: color, opacity: '0.22' }),
+            h('circle', { cx, cy, r: '2.6', fill: color }),
+            h('circle', { cx: cx - 0.8, cy: cy - 0.8, r: '0.8', fill: '#ffffff', opacity: '0.7' }),
+          )),
+          [[54, 84, 102, 110, '#e63950', -0.7, '4.9s'], [46, 160, 178, 186, '#ffd166', -1.8, '4.4s'], [36, 214, 230, 238, '#35c9b8', -1.1, '5.2s']].map(([x, topY, y1, cy, color, delay, dur], index) => h('g', {
+            key: `od-bough-orn-${index}`, className: 'od-thanks-ornament', style: { animationDelay: `${delay}s`, animationDuration: dur },
+          },
+            h('line', { x1: x, y1: topY, x2: x, y2: y1, stroke: '#ffe6a0', strokeWidth: '1' }),
+            h('circle', { cx: x, cy, r: '6', fill: color }),
+            h('circle', { cx: x - 2, cy: cy - 2, r: '1.5', fill: '#ffffff', opacity: '0.45' }),
+          )),
+        ),
+      );
+    }
+
+    function ThanksSnowman() {
+      return h('svg', { className: 'od-thanks-snowman', viewBox: '0 0 70 92', 'aria-hidden': true },
+        h('ellipse', { cx: 35, cy: 82, rx: 22, ry: 8, fill: '#ffffff', opacity: '0.35' }),
+        h('circle', { cx: 35, cy: 68, r: 18, fill: '#f7fdff' }),
+        h('circle', { cx: 35, cy: 46, r: 13.5, fill: '#f7fdff' }),
+        h('circle', { cx: 35, cy: 25, r: 10.5, fill: '#f7fdff' }),
+        h('circle', { cx: 35, cy: 68, r: 14, fill: 'none', stroke: '#cfeafa', strokeWidth: '1.5', opacity: '0.7' }),
+        h('path', { d: 'M22 47 Q10 41 4 31 M6 34 2 33 M6 34 5 29 M48 47 Q60 41 66 31 M64 34 68 33 M64 34 65 29', fill: 'none', stroke: '#7a4a25', strokeWidth: '1.8', strokeLinecap: 'round' }),
+        h('path', { d: 'M24 35 Q35 41 46 35 L44 42 Q35 46 26 42 Z', fill: '#e63950' }),
+        h('path', { d: 'M44 39 Q52 44 50 55 L44 54 Q45 46 41 43 Z', fill: '#e63950' }),
+        h('circle', { cx: 31, cy: 23, r: '1.3', fill: '#24130c' }),
+        h('circle', { cx: 39, cy: 23, r: '1.3', fill: '#24130c' }),
+        h('path', { d: 'M35 25 42 28 35 29 Z', fill: '#ff8a3d' }),
+        h('circle', { cx: 28, cy: 29, r: '1.5', fill: '#ff9aa0', opacity: '0.6' }),
+        h('circle', { cx: 42, cy: 29, r: '1.5', fill: '#ff9aa0', opacity: '0.6' }),
+        h('circle', { cx: 35, cy: 44, r: '1.7', fill: '#2a1a12' }),
+        h('circle', { cx: 35, cy: 51, r: '1.7', fill: '#2a1a12' }),
+        h('circle', { cx: 35, cy: 61, r: '1.7', fill: '#2a1a12' }),
+        h('path', { d: 'M22 17 Q35 12 48 17 L46 20 Q35 16 24 20 Z', fill: '#2a1a12' }),
+        h('rect', { x: '26.5', y: '3', width: '17', height: '14', rx: '1.5', fill: '#2a1a12' }),
+        h('path', { d: 'M26 3 Q35 7 44 3', fill: 'none', stroke: '#ffd166', strokeWidth: '1.6', strokeLinecap: 'round' }),
+      );
+    }
+
+    function ThanksDecor() {
+      const flakes = [[-4, 4, 7.2, -0.5, 0.9, 0], [2, 6, 9.2, -5.2, 0.35, 1], [6, 3, 6.4, -2.1, 0.75, 0], [10, 5.5, 8.4, -1.3, 0.75, 0], [15, 2.5, 5.8, -3.2, 0.65, 0], [20, 4.5, 7.4, -0.8, 0.85, 0], [25, 3.5, 6.8, -2.6, 0.8, 0], [30, 2, 4.8, -2.7, 0.6, 0], [34, 5, 8.0, -4.1, 0.8, 0], [39, 6.5, 9.6, -4.2, 0.3, 1], [44, 2.8, 5.6, -1.9, 0.7, 0], [49, 4, 6.6, -3.5, 0.85, 0], [54, 3, 5.9, -0.3, 0.65, 0], [59, 5.5, 8.2, -2.8, 0.8, 0], [64, 2.4, 5.2, -1.5, 0.6, 0], [69, 4.8, 7.6, -3.8, 0.85, 0], [74, 3.2, 6.2, -0.9, 0.75, 0], [79, 6, 9.2, -5.0, 0.35, 1], [84, 3.6, 7.0, -2.3, 0.8, 0], [89, 5, 8.4, -3.1, 0.8, 0], [94, 2.6, 5.4, -4.5, 0.65, 0], [99, 4.4, 7.8, -1.7, 0.8, 0], [104, 3, 6.0, -2.9, 0.7, 0], [108, 5.2, 8.6, -4.0, 0.45, 1]];
+      return h('div', { className: 'od-thanks-decor', 'aria-hidden': true },
+        h(ThanksBackdrop),
+        h(ThanksGarland),
+        h(ThanksBough, { side: 'l' }),
+        h(ThanksBough, { side: 'r' }),
+        h('svg', { className: 'od-thanks-corner-tree od-thanks-corner-tree-l', viewBox: '-18 -42 36 46', 'aria-hidden': true }, h(TipTree, { x: 0, y: 0, scale: 1 })),
+        h('svg', { className: 'od-thanks-corner-tree od-thanks-corner-tree-r', viewBox: '-18 -42 36 46', 'aria-hidden': true }, h(TipTree, { x: 0, y: 0, scale: 1 })),
+        h('svg', { className: 'od-thanks-snowbank', viewBox: '0 0 500 64', preserveAspectRatio: 'none', 'aria-hidden': true },
+          h('path', { d: 'M0 64 V38 Q34 14 82 30 Q126 44 150 64 Z', fill: '#dff6ff', opacity: '0.95' }),
+          h('path', { d: 'M500 64 V34 Q454 10 404 28 Q358 44 338 64 Z', fill: '#dff6ff', opacity: '0.95' }),
+          [[52, 42, 1.6, 0.7], [96, 38, 1.2, 0.6], [392, 36, 1.2, 0.6], [446, 42, 1.5, 0.7]].map(([cx, cy, r, opacity], index) => h('circle', {
+            key: `od-thanks-bank-spark-${index}`, cx, cy, r, fill: '#ffffff', opacity,
+          })),
+        ),
+        h('svg', { className: 'od-thanks-gifts', viewBox: '0 0 120 105', 'aria-hidden': true },
+          h('defs', null,
+            h('linearGradient', { id: 'od-gift-red', x1: '20', y1: '48', x2: '64', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#ff6b7a' }), h('stop', { offset: '1', stopColor: '#b31646' })),
+            h('linearGradient', { id: 'od-gift-teal', x1: '58', y1: '62', x2: '90', y2: '92', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#4be3d0' }), h('stop', { offset: '1', stopColor: '#0f7a6b' })),
+            h('linearGradient', { id: 'od-gift-violet', x1: '6', y1: '72', x2: '34', y2: '96', gradientUnits: 'userSpaceOnUse' }, h('stop', { stopColor: '#9b8cff' }), h('stop', { offset: '1', stopColor: '#5541c7' })),
+          ),
+          h('rect', { x: '56', y: '62', width: '34', height: '28', rx: '3', fill: 'url(#od-gift-teal)' }),
+          h('rect', { x: '70', y: '62', width: '6', height: '28', fill: '#ffe08a' }),
+          h('rect', { x: '56', y: '72', width: '34', height: '5.5', fill: '#ffe08a' }),
+          h('path', { d: 'M73 62 Q65 53 60 58 Q64 65 73 64 Q82 65 86 58 Q81 53 73 62 Z', fill: '#ffe08a' }),
+          h('rect', { x: '6', y: '72', width: '28', height: '22', rx: '2.6', fill: 'url(#od-gift-violet)' }),
+          h('rect', { x: '17', y: '72', width: '5', height: '22', fill: '#ffd166' }),
+          h('rect', { x: '6', y: '80', width: '28', height: '4.6', fill: '#ffd166' }),
+          h('rect', { x: '20', y: '48', width: '44', height: '42', rx: '3.4', fill: 'url(#od-gift-red)' }),
+          h('rect', { x: '39', y: '48', width: '6.5', height: '42', fill: '#ffe08a' }),
+          h('rect', { x: '20', y: '64', width: '44', height: '6.5', fill: '#ffe08a' }),
+          h('path', { d: 'M42 48 Q32 36 25 43 Q31 52 42 51 Q53 52 59 43 Q52 36 42 48 Z', fill: '#ffe08a' }),
+          h('circle', { cx: '42', cy: '48', r: '4.4', fill: '#fff3c4' }),
+          h('path', { d: 'M20 48 Q42 41 64 48', fill: 'none', stroke: '#ffffff', strokeWidth: '2.8', strokeLinecap: 'round', opacity: '0.55' }),
+        ),
+        h(ThanksSnowman),
+        flakes.map(([left, size, dur, delay, opacity, soft], index) => h('span', {
+          key: `od-thanks-snow-${index}`, className: 'od-thanks-snow',
+          style: { left: `${left}%`, width: `${size}px`, height: `${size}px`, animationDuration: `${dur}s`, animationDelay: `${delay}s`, opacity, filter: soft ? 'blur(0.9px)' : undefined },
         })),
       );
     }
@@ -3869,7 +4055,7 @@ window.__ModuleLoader__.load({
           : aboutView === 'intro' ? (introTab === 'tutorial' ? '使用教程' : '产品介绍')
             : aboutView === 'license' ? '版本与许可'
               : aboutView === 'tip' ? '赞赏支持'
-                : aboutView === 'thanks' ? '致谢'
+                : aboutView === 'thanks' ? '致用户'
                   : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
@@ -4044,16 +4230,14 @@ window.__ModuleLoader__.load({
         ),
       );
       const thanksView = h(React.Fragment, null,
+        h(ThanksDecor),
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
-        h('div', { className: 'od-thanks-card', role: 'region', 'aria-label': '圣诞致谢' },
-          h(ThanksBackdrop),
-          h('div', { className: 'od-thanks-viewport', tabIndex: 0, 'aria-label': '致谢词（自动滚动播放）' },
-            h('div', { className: 'od-thanks-track' },
-              THANKS_CREDITS.map((item, index) => h('p', {
-                key: `od-thanks-line-${index}`,
-                className: item.kind === 'title' ? 'od-thanks-title' : item.kind === 'subtitle' ? 'od-thanks-subtitle' : item.kind === 'sign' ? 'od-thanks-sign' : 'od-thanks-line',
-              }, item.text)),
-            ),
+        h('div', { className: 'od-thanks-viewport', tabIndex: 0, role: 'region', 'aria-label': '致谢词（自动滚动播放）' },
+          h('div', { className: 'od-thanks-track' },
+            THANKS_CREDITS.map((item, index) => h('p', {
+              key: `od-thanks-line-${index}`,
+              className: item.kind === 'title' ? 'od-thanks-title' : item.kind === 'subtitle' ? 'od-thanks-subtitle' : item.kind === 'sign' ? 'od-thanks-sign' : 'od-thanks-line',
+            }, item.text)),
           ),
         ),
         h('div', { className: 'od-thanks-actions' },
@@ -4061,11 +4245,15 @@ window.__ModuleLoader__.load({
             className: 'od-thanks-btn od-thanks-btn-star',
             href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
             'aria-label': '去 GitHub 给我 Star（在新标签页打开）',
-          }, h(StarIcon), h('span', null, '去 GitHub 给我 Star')),
+          }, h(StarIcon), h('span', { className: 'od-thanks-btn-label' }, '去 GitHub 给我 Star'),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-a', 'aria-hidden': true }),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true })),
           h('button', {
             type: 'button', className: 'od-thanks-btn od-thanks-btn-tip',
             onClick: () => openAboutView('tip'),
-          }, '打赏开发者'),
+          }, h(GiftIcon), h('span', { className: 'od-thanks-btn-label' }, '打赏开发者'),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-a', 'aria-hidden': true }),
+            h('span', { className: 'od-thanks-btn-spark od-thanks-btn-spark-b', 'aria-hidden': true })),
         ),
       );
       const tipQr = tipQrSelection(tipPlatform, tipAmount);
@@ -4159,7 +4347,7 @@ window.__ModuleLoader__.load({
         className: 'od-modal-backdrop', role: 'presentation',
         onMouseDown: (e) => { if (e.target === e.currentTarget) closeAbout(); },
       }, h('div', {
-        className: 'od-modal od-modal-about', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-about-title',
+        className: `od-modal od-modal-about${aboutView === 'thanks' ? ' od-modal-thanks' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-about-title',
         ref: aboutDialogRef,
       },
         h('div', { className: 'od-modal-head' },
@@ -5082,24 +5270,63 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
     .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
-    .od-thanks-card { position: relative; width: 100%; height: 232px; box-sizing: border-box; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255, 224, 138, .38); background: linear-gradient(155deg, #141a3f 0%, #12325a 55%, #0c414a 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 8px 22px rgba(5, 12, 35, .32); }
-    .od-thanks-backdrop { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+    .od-modal-about.od-modal-thanks { position: relative; width: min(460px, calc(100vw - 40px)); padding: 0; gap: 0; overflow: visible; border: 1px solid rgba(255, 224, 138, .5); border-radius: 18px; background: linear-gradient(160deg, #101531 0%, #11315a 45%, #0e4b56 75%, #0a2f3d 100%); box-shadow: 0 24px 60px rgba(3, 8, 24, .55), inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 34px rgba(255, 205, 100, .12); }
+    .od-modal-thanks .od-modal-head { position: relative; z-index: 4; padding: 18px 24px 0; align-items: center; }
+    .od-modal-thanks .od-modal-title { color: #ffe6a0; font-size: 17px; font-weight: 650; letter-spacing: .18em; text-shadow: 0 2px 10px rgba(255, 200, 90, .35); }
+    .od-modal-thanks .od-closebtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 224, 138, .35); background: rgba(255, 255, 255, .10); color: #fff7e6; line-height: 1; }
+    .od-modal-thanks .od-closebtn:hover { background: rgba(255, 224, 138, .22); color: #fff; }
+    .od-modal-thanks .od-modal-actions { display: none; }
+    .od-modal-thanks .od-about-body { position: relative; z-index: 2; padding: 30px 24px 26px; gap: 12px; align-items: stretch; text-align: left; }
+    .od-modal-thanks .od-back { position: relative; z-index: 3; align-self: flex-start; margin-left: 0; padding: 4px 11px; border-radius: 999px; border: 1px solid rgba(255, 224, 138, .28); background: rgba(255, 255, 255, .08); color: #ffe6a0; }
+    .od-modal-thanks .od-back:hover { background: rgba(255, 224, 138, .18); color: #fff7e6; }
+    .od-thanks-decor { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: visible; }
+    .od-thanks-backdrop { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
     .od-thanks-star { animation: od-tipbtn-star-soft 3.4s ease-in-out infinite; }
-    .od-thanks-viewport { position: absolute; inset: 0; z-index: 1; overflow: hidden; border-radius: 13px; background: radial-gradient(ellipse at 50% 45%, rgba(8, 15, 40, .16) 0%, rgba(8, 15, 40, .46) 70%, rgba(8, 15, 40, .72) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 87%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 87%, transparent 100%); }
-    .od-thanks-track { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 26px; text-align: center; color: #fff7e6; animation: od-thanks-roll 24s linear infinite; will-change: transform; }
-    @keyframes od-thanks-roll { from { transform: translateY(232px); } to { transform: translateY(-100%); } }
-    .od-thanks-title { margin: 0; color: #ffe08a; font-size: 20px; font-weight: 650; line-height: 1.3; letter-spacing: .05em; text-shadow: 0 2px 10px rgba(255, 190, 80, .4); }
-    .od-thanks-subtitle { margin: -3px 0 3px; color: rgba(255, 243, 214, .78); font-size: 11px; line-height: 1.4; letter-spacing: .26em; }
-    .od-thanks-line { margin: 0; color: rgba(255, 247, 230, .95); font-size: 12.5px; line-height: 1.7; text-shadow: 0 1px 6px rgba(5, 12, 35, .7); }
-    .od-thanks-sign { margin: 3px 0 0; color: #ffd166; font-size: 12px; line-height: 1.5; letter-spacing: .12em; }
-    .od-thanks-actions { display: flex; gap: 10px; width: 100%; }
-    .od-thanks-btn { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; padding: 8px 10px; border-radius: 9px; font: inherit; font-size: 12.5px; line-height: 1.45; font-weight: 550; text-align: center; text-decoration: none; cursor: pointer; transition: transform .16s ease, filter .16s ease, box-shadow .2s ease; }
-    .od-thanks-btn-star { border: 1px solid rgba(255, 255, 255, .38); background: linear-gradient(145deg, #ffe08a 0%, #ffc857 55%, #f5a623 100%); color: #2a1a12; box-shadow: 0 3px 12px rgba(245, 166, 35, .28); }
-    .od-thanks-btn-star:hover { transform: translateY(-1px); filter: brightness(1.06) saturate(1.05); box-shadow: 0 5px 16px rgba(255, 190, 80, .38); }
-    .od-thanks-btn-tip { border: 1px solid rgba(255, 224, 138, .55); background: linear-gradient(145deg, #e63950 0%, #b31646 100%); color: #fff7e6; box-shadow: 0 3px 12px rgba(227, 57, 80, .28); }
-    .od-thanks-btn-tip:hover { transform: translateY(-1px); filter: brightness(1.08) saturate(1.05); box-shadow: 0 5px 16px rgba(227, 57, 80, .4); }
+    .od-thanks-garland { position: absolute; top: -18px; left: -18px; width: calc(100% + 36px); height: 86px; overflow: visible; pointer-events: none; z-index: 2; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, .28)); }
+    .od-thanks-bulb { animation: od-thanks-bulb 2.6s ease-in-out infinite; }
+    .od-thanks-ornament { transform-box: fill-box; transform-origin: 50% 0%; animation: od-thanks-sway 4.6s ease-in-out infinite alternate; }
+    .od-thanks-corner-tree { position: absolute; bottom: -36px; width: 148px; height: 190px; overflow: visible; pointer-events: none; transform-origin: 50% 100%; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .38)); animation: od-thanks-sway 7.5s ease-in-out infinite alternate; }
+    .od-thanks-corner-tree-l { left: -46px; }
+    .od-thanks-corner-tree-r { right: -46px; animation-delay: -2.4s; }
+    .od-thanks-snowbank { position: absolute; left: -20px; right: -20px; bottom: -8px; width: calc(100% + 40px); height: 64px; overflow: visible; pointer-events: none; filter: drop-shadow(0 -4px 10px rgba(180, 235, 255, .25)); }
+    .od-thanks-gifts { position: absolute; right: -30px; bottom: -18px; width: 118px; height: 104px; overflow: visible; pointer-events: none; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .32)); animation: od-thanks-bob 4.6s ease-in-out infinite; }
+    .od-thanks-snow { position: absolute; top: -16px; display: block; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255, 255, 255, .72) 48%, rgba(255, 255, 255, 0) 72%); box-shadow: 0 0 6px rgba(255, 255, 255, .45); animation-name: od-thanks-fall; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .od-thanks-sleigh-fly { animation: od-thanks-fly 18s linear infinite; }
+    .od-thanks-aurora { animation: od-thanks-aurora-flow 12s ease-in-out infinite alternate; }
+    .od-thanks-aurora-b { animation-delay: -5s; }
+    .od-thanks-sparkle { animation: od-tipbtn-star-soft 3.8s ease-in-out infinite; filter: drop-shadow(0 0 5px rgba(255, 224, 138, .7)); }
+    .od-thanks-bough { position: absolute; top: 68px; width: 78px; height: 264px; overflow: visible; pointer-events: none; z-index: 1; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, .28)); transform-origin: 50% 0%; animation: od-thanks-sway 8s ease-in-out infinite alternate; }
+    .od-thanks-bough-l { left: -26px; }
+    .od-thanks-bough-r { right: -26px; animation-delay: -2.7s; }
+    .od-thanks-snowman { position: absolute; left: calc(50% - 31px); bottom: -54px; width: 62px; height: 82px; overflow: visible; pointer-events: none; z-index: 2; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); animation: od-thanks-bob 5.2s ease-in-out infinite; }
+    .od-thanks-corner-tree .od-tree-ornament { animation: od-tipbtn-star-soft 2.8s ease-in-out infinite; }
+    .od-thanks-viewport { position: relative; z-index: 2; height: 276px; overflow: hidden; border-radius: 10px; background: radial-gradient(ellipse at 50% 45%, rgba(6, 12, 32, .08) 0%, rgba(6, 12, 32, .34) 68%, rgba(6, 12, 32, .54) 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 86%, transparent 100%); }
+    .od-thanks-track { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 11px; padding: 0 8px; text-align: center; color: #fff7e6; animation: od-thanks-roll 28s linear infinite; will-change: transform; }
+    @keyframes od-thanks-roll { from { transform: translateY(276px); } to { transform: translateY(-100%); } }
+    @keyframes od-thanks-fall { 0% { transform: translate3d(0, -18px, 0) rotate(0deg); opacity: 0; } 12% { opacity: 1; } 86% { opacity: .9; } 100% { transform: translate3d(-18px, 560px, 0) rotate(180deg); opacity: 0; } }
+    @keyframes od-thanks-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+    @keyframes od-thanks-bulb { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+    @keyframes od-thanks-aurora-flow { from { opacity: .1; transform: translateY(-4px); } to { opacity: .26; transform: translateY(4px); } }
+    @keyframes od-thanks-fly { 0% { transform: translate(-122px, 8px); opacity: 0; } 10% { opacity: .95; } 85% { opacity: .95; } 100% { transform: translate(352px, -8px); opacity: 0; } }
+    @keyframes od-thanks-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+    .od-thanks-title { margin: 0; color: #ffe08a; font-size: 22px; font-weight: 650; line-height: 1.3; letter-spacing: .05em; text-shadow: 0 2px 12px rgba(255, 190, 80, .45); }
+    .od-thanks-subtitle { margin: -4px 0 4px; color: rgba(255, 243, 214, .82); font-size: 11px; line-height: 1.4; letter-spacing: .22em; }
+    .od-thanks-line { margin: 0; max-width: 360px; color: rgba(255, 247, 230, .96); font-size: 13px; line-height: 1.75; text-shadow: 0 1px 8px rgba(5, 12, 35, .85); }
+    .od-thanks-sign { margin: 1px 0 0; color: #ffd166; font-size: 12px; line-height: 1.55; letter-spacing: .1em; text-shadow: 0 1px 6px rgba(5, 12, 35, .7); }
+    .od-thanks-actions { position: relative; z-index: 2; display: flex; gap: 10px; width: 100%; }
+    .od-thanks-btn { position: relative; flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; padding: 9px 12px; border-radius: 11px; font: inherit; font-size: 12.5px; line-height: 1.45; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; overflow: visible; transition: transform .16s ease, filter .16s ease, box-shadow .2s ease; }
+    .od-thanks-btn-star { border: 1px solid rgba(255, 248, 214, .75); background: repeating-linear-gradient(120deg, rgba(255, 255, 255, .16) 0 5px, transparent 5px 12px), linear-gradient(145deg, #ffecad 0%, #ffc857 52%, #f0a020 100%); color: #2a1608; box-shadow: 0 4px 14px rgba(245, 166, 35, .32), inset 0 1px 0 rgba(255, 255, 255, .55); }
+    .od-thanks-btn-star:hover { transform: translateY(-1px); filter: brightness(1.06) saturate(1.05); box-shadow: 0 6px 18px rgba(255, 190, 80, .44), inset 0 1px 0 rgba(255, 255, 255, .65); }
+    .od-thanks-btn-tip { border: 1px solid rgba(255, 224, 138, .62); background: radial-gradient(circle at 18% 18%, rgba(255, 255, 255, .22) 0 1.6px, transparent 2.4px), repeating-linear-gradient(120deg, rgba(255, 255, 255, .08) 0 5px, transparent 5px 12px), linear-gradient(145deg, #ff4d63 0%, #c21b4a 55%, #861035 100%); color: #fff7e6; box-shadow: 0 4px 14px rgba(227, 57, 80, .32), inset 0 1px 0 rgba(255, 255, 255, .22); }
+    .od-thanks-btn-tip:hover { transform: translateY(-1px); filter: brightness(1.08) saturate(1.05); box-shadow: 0 6px 18px rgba(227, 57, 80, .45), inset 0 1px 0 rgba(255, 255, 255, .3); }
     .od-thanks-btn:active { transform: translateY(0) scale(.97); }
-    .od-thanks-staricon { flex: none; display: block; }
+    .od-thanks-btn-label { position: relative; z-index: 1; }
+    .od-thanks-staricon, .od-thanks-gifticon { position: relative; z-index: 1; flex: none; display: block; }
+    .od-thanks-staricon { filter: drop-shadow(0 1px 1px rgba(110, 60, 0, .3)); }
+    .od-thanks-gifticon { filter: drop-shadow(0 1px 2px rgba(70, 8, 25, .35)); }
+    .od-thanks-btn-spark { position: absolute; display: block; pointer-events: none; z-index: 2; background: linear-gradient(135deg, #fffdf0, #fff3c4 45%, #ffd166); clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%); animation: od-tipbtn-twinkle 2.5s ease-in-out infinite; filter: drop-shadow(0 0 4px rgba(255, 224, 138, .95)); }
+    .od-thanks-btn-spark-a { top: -5px; right: -4px; width: 10px; height: 10px; }
+    .od-thanks-btn-spark-b { bottom: -4px; left: -3px; width: 6px; height: 6px; background: linear-gradient(135deg, #eaffff, #7bf0e6); filter: drop-shadow(0 0 3px rgba(120, 240, 230, .9)); animation-delay: .9s; }
     .od-tip-stage { position: relative; display: flex; align-items: flex-start; justify-content: center; width: 100%; }
     .od-tip-platforms { align-self: center; }
     .od-tip-amounts { position: absolute; right: calc(50% + 98px); top: 0; display: flex; flex-direction: column; gap: 8px; width: 72px; }
@@ -5222,13 +5449,15 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-libtab-edit { opacity: 1; pointer-events: auto; }
 }
     @media (max-width: 420px) {
+      .od-modal-about.od-modal-thanks { width: calc(100vw - 24px); }
       .od-thanks-actions { flex-direction: column; }
       .od-thanks-btn { width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-track, .od-thanks-star { animation: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-track, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-bough, .od-thanks-snowman, .od-thanks-corner-tree, .od-thanks-corner-tree .od-tree-ornament, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow, .od-thanks-sleigh-fly { animation: none; }
       .od-tipbtn-shine { display: none; }
+      .od-thanks-snow, .od-thanks-sleigh-fly { display: none; }
       .od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }
       .od-thanks-track { position: static; padding-top: 18px; padding-bottom: 18px; will-change: auto; }
     }
