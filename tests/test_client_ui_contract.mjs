@@ -96,10 +96,15 @@ assert.ok(!source.includes('HeartIcon') && !source.includes("title: '赞赏支�
 assert.match(source, /\.od-about-tipbtn \{[^}]*background: linear-gradient/, 'Tip button should have a jewel background');
 assert.match(source, /\.od-about-tipbtn::before \{[^}]*background: conic-gradient/, 'Tip button should have an iridescent rim');
 const tipButtonCss = source.slice(source.indexOf('@keyframes od-tipbtn-breathe'), source.indexOf('.od-tipbtn-spark-c'));
-assert.ok(!source.includes('od-tipbtn-spin') && !tipButtonCss.includes('rotate('), 'Tip button should not spin');
+const tipButtonRules = tipButtonCss.split('\n').filter((line) => line.includes('.od-about-tipbtn'));
+assert.ok(!source.includes('od-tipbtn-spin') && !tipButtonRules.some((line) => line.includes('rotate(')), 'Tip button container should not spin');
+assert.ok(source.includes('function TipReindeer') && (source.match(/h\(TipReindeer/g) || []).length === 2, 'Santa sleigh should have two reindeer');
+assert.ok(source.includes('function TipSleighLeg') && source.includes('od-tipbtn-leg-a') && source.includes('od-tipbtn-leg-b') && source.includes('@keyframes od-tipbtn-gallop-a') && source.includes('@keyframes od-tipbtn-gallop-b'), 'Reindeer legs should animate');
+assert.ok(source.includes('function TipTree') && (source.match(/h\(TipTree/g) || []).length === 2 && source.includes('od-tipbtn-snowflake') && source.includes('@keyframes od-tipbtn-snowfall') && source.includes('od-tipbtn-star'), 'Sleigh scene should include Christmas trees, snow and stars');
 assert.match(source, /\.od-tipbtn-scene \{[^}]*overflow: hidden;/, 'Sleigh animation should stay inside the icon');
+assert.match(source, /\.od-tipbtn-scene \{[^}]*border-radius: 8px;[^}]*overflow: hidden;/, 'Sleigh scene should be clipped to the button interior');
 assert.match(source, /\.od-tipbtn-sleigh-run \{[^}]*animation: od-tipbtn-sleigh-ride/, 'Tip button should run the Santa sleigh animation');
-assert.ok(source.includes('@keyframes od-tipbtn-sleigh-ride') && source.includes('26% { transform: translate(4px, 0); opacity: 1; }') && source.includes('58% { transform: translate(4px, 0); opacity: 1; }'), 'Santa sleigh should pause at the center');
+assert.ok(source.includes('@keyframes od-tipbtn-sleigh-ride') && source.includes('26% { transform: translate(8px, 0); opacity: 1; }') && source.includes('58% { transform: translate(8px, 0); opacity: 1; }'), 'Santa sleigh should pause at the center');
 assert.match(source, /\.od-tipbtn-shine \{[^}]*overflow: hidden;/, 'Tip button shine should be clipped inside the button');
 assert.match(source, /\.od-tipbtn-shine::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
 assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');

@@ -1030,29 +1030,118 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function TipSleighLeg({ x, y, phase }) {
+      return h('g', { transform: `translate(${x} ${y})` },
+        h('g', { className: `od-tipbtn-leg od-tipbtn-leg-${phase}` },
+          h('path', { d: 'M-0.8 0 Q-0.9 3.8 -0.5 7 L0.7 7.2 Q0.9 3.8 0.8 0 Z', fill: '#d59a52' }),
+          h('rect', { x: '-0.9', y: '6.6', width: '2', height: '1.5', rx: '0.45', fill: '#3c2a1e' }),
+        ),
+      );
+    }
+
+    function TipReindeer({ x, y, phase }) {
+      const alt = phase === 'a' ? 'b' : 'a';
+      return h('g', { transform: `translate(${x} ${y})` },
+        h(TipSleighLeg, { x: -2.7, y: 0.9, phase }),
+        h(TipSleighLeg, { x: -1.3, y: 0.9, phase: alt }),
+        h(TipSleighLeg, { x: 1.7, y: 0.9, phase: alt }),
+        h(TipSleighLeg, { x: 3.0, y: 0.9, phase }),
+        h('ellipse', { cx: 0, cy: 0, rx: 4.4, ry: 2.6, fill: '#f4b861' }),
+        h('ellipse', { cx: -0.2, cy: 0.9, rx: 3.1, ry: 0.95, fill: '#ffdda0', opacity: '0.8' }),
+        h('path', { d: 'M-2.2 -2.5 Q0 -3.4 2.2 -2.3 L1.8 -0.8 Q0 -1.6 -1.8 -0.8 Z', fill: '#e94b5a' }),
+        h('path', { d: 'M2.5 -1.0 Q4.1 -3.3 5.2 -5.4 L7 -4.6 Q6.4 -2.1 5.1 0 Z', fill: '#e8ad5a' }),
+        h('ellipse', { cx: 6.3, cy: -5.1, rx: 2.25, ry: 1.7, fill: '#f2c27a', transform: 'rotate(16 6.3 -5.1)' }),
+        h('path', { d: 'M4.9 -6.3 4.4 -8.1 6 -6.9 Z', fill: '#d99a4e' }),
+        h('circle', { cx: 6.1, cy: -5.5, r: '0.4', fill: '#2a1a12' }),
+        h('circle', { cx: 8.4, cy: -4.4, r: '0.72', fill: '#ff5c6c' }),
+        h('path', { d: 'M5.8 -6.8 Q5.2 -9 6.4 -10.4 M5.5 -7.8 4.4 -8.6 M6.2 -8.9 7.4 -9.2 M6.9 -6.5 Q7.3 -8.4 8.5 -9.3 M7.9 -8 8.7 -8.4', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.9', strokeLinecap: 'round' }),
+        h('circle', { cx: -4.3, cy: -1.1, r: '0.95', fill: '#fff3d6' }),
+        h('path', { d: 'M2.9 -3.6 Q4.3 -1.8 5.1 0', fill: 'none', stroke: '#e94b5a', strokeWidth: '0.8', strokeLinecap: 'round' }),
+        h('circle', { cx: 4.1, cy: -1.2, r: '0.6', fill: '#ffd166' }),
+      );
+    }
+
+    function TipTree({ x, y, scale }) {
+      return h('g', { transform: `translate(${x} ${y}) scale(${scale})` },
+        h('rect', { x: '-1', y: '-8', width: '2', height: '8', rx: '0.4', fill: '#6b3f2a' }),
+        h('path', { d: 'M0 -22 L-8.8 -3 H8.8 Z', fill: '#0f735a' }),
+        h('path', { d: 'M0 -27 L-6.6 -9.5 H6.6 Z', fill: '#148a69' }),
+        h('path', { d: 'M0 -32 L-4.2 -16.5 H4.2 Z', fill: '#1ea27a' }),
+        h('path', { d: 'M-8.8 -3 Q0 -6 8.8 -3 M-6.6 -9.5 Q0 -12 6.6 -9.5 M-4.2 -16.5 Q0 -18.6 4.2 -16.5', fill: 'none', stroke: '#effcff', strokeWidth: '1.5', strokeLinecap: 'round' }),
+        h('circle', { cx: '-4.5', cy: '-10.5', r: '1.15', fill: '#ff5c6c' }),
+        h('circle', { cx: '4.4', cy: '-12.3', r: '1.05', fill: '#ffd166' }),
+        h('circle', { cx: '-2.2', cy: '-6.4', r: '1', fill: '#5fe3d4' }),
+        h('circle', { cx: '3.4', cy: '-5.6', r: '0.95', fill: '#ff8bd8' }),
+        h('circle', { cx: '-4.2', cy: '-17', r: '0.9', fill: '#ffd166' }),
+        h('circle', { cx: '2.8', cy: '-21.5', r: '0.85', fill: '#5fe3d4' }),
+        h('path', { d: 'M0 -37.5 1.1 -34.8 3.8 -33.7 1.1 -32.6 0 -29.9 -1.1 -32.6 -3.8 -33.7 -1.1 -34.8Z', fill: '#ffe08a' }),
+      );
+    }
+
     function TipSleighIcon() {
-      return h('svg', {
-        className: 'od-tipbtn-scene', viewBox: '0 0 32 24', width: 28, height: 21, 'aria-hidden': true,
-      },
-        h('g', { className: 'od-tipbtn-sleigh-run' },
-          h('path', { d: 'M14.4 10 Q18 8.3 21.2 9.5', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.6', strokeLinecap: 'round' }),
-          h('path', { d: 'M16.4 12.4 15.8 16.2M18 12.6 17.9 16.5M20 12.4 20.4 16.1M21.4 11.8 22 15.7', fill: 'none', stroke: '#ffd98a', strokeWidth: '0.85', strokeLinecap: 'round' }),
-          h('ellipse', { cx: '18.8', cy: '10.6', rx: '3.1', ry: '2', fill: '#ffd98a' }),
-          h('path', { d: 'M20.5 10 21.8 7.1 23.1 7.5 22.1 10.5Z', fill: '#ffd98a' }),
-          h('ellipse', { cx: '22.3', cy: '7.2', rx: '1.45', ry: '1.05', fill: '#ffe7b8' }),
-          h('circle', { cx: '23.5', cy: '7.5', r: '0.55', fill: '#ff5c6c' }),
-          h('path', { d: 'M21.9 6.1 21.5 4.5M22 5.1 22.9 4.2M22.5 6.2 23.5 5.3', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.55', strokeLinecap: 'round' }),
-          h('circle', { cx: '15.8', cy: '9.5', r: '0.6', fill: '#fff3d6' }),
-          h('path', { d: 'M1.3 17.6 Q4.6 19 13.2 17.7 M1.3 17.6 Q0.4 16.2 1.4 15.2', fill: 'none', stroke: '#ffd166', strokeWidth: '1', strokeLinecap: 'round' }),
-          h('path', { d: 'M2.2 10.4 Q1.2 13.2 4 14.5 H13 Q14.5 14.5 14.5 12.8 V10.4 H9.4 L8.2 8.8 H3.4 Z', fill: '#e94b5a', stroke: '#ffd166', strokeWidth: '0.6', strokeLinejoin: 'round' }),
-          h('rect', { x: '4.2', y: '7.6', width: '2.8', height: '2.7', rx: '0.4', fill: '#5fe3d4' }),
-          h('path', { d: 'M5.6 7.6 V10.3 M4.2 8.95 H7', fill: 'none', stroke: '#fff3d6', strokeWidth: '0.5' }),
-          h('path', { d: 'M9.6 14.2 Q9.3 10.8 11 10.3 Q12.8 10.3 12.6 14.2 Z', fill: '#f04e5e' }),
-          h('circle', { cx: '11', cy: '8.2', r: '1.55', fill: '#ffd9b8' }),
-          h('path', { d: 'M9.5 8.9 Q10.9 11.1 12.6 8.9 Q12.3 10.8 11 10.8 Q9.7 10.8 9.5 8.9Z', fill: '#ffffff' }),
-          h('path', { d: 'M9.3 7.9 Q10.2 5.5 12.5 5.8 Q13.1 6.9 12.2 7.9 Z', fill: '#e94b5a' }),
-          h('path', { d: 'M9.4 8.1 Q10.8 8.8 12.4 8.1', fill: 'none', stroke: '#ffffff', strokeWidth: '0.65', strokeLinecap: 'round' }),
-          h('circle', { cx: '13.1', cy: '5.8', r: '0.55', fill: '#ffffff' }),
+      const tipStars = [[6, 8, 0.7, 0], [15, 5, 0.45, 0.7], [25, 10, 0.55, 1.4], [36, 5, 0.45, 0.3], [43, 12, 0.5, 1.9], [61, 9, 0.45, 1.1], [61, 23, 0.35, 0.5]];
+      const tipSnow = [[4, 8, 0.9, 4.8, -0.4], [13, 24, 0.65, 5.8, -2.2], [21, 40, 0.85, 5.1, -1.2], [30, 14, 0.7, 6.2, -3.1], [38, 34, 0.95, 4.9, -0.9], [46, 20, 0.6, 5.5, -2.6], [55, 44, 0.8, 5.3, -1.7], [60, 10, 0.65, 4.6, -3.4]];
+      return h('span', { className: 'od-tipbtn-scene', 'aria-hidden': true },
+        h('svg', { viewBox: '0 0 64 64', width: 30, height: 30, 'aria-hidden': true },
+          h('defs', null,
+            h('linearGradient', { id: 'od-tipnight', x1: '0', y1: '0', x2: '0', y2: '64', gradientUnits: 'userSpaceOnUse' },
+              h('stop', { stopColor: '#17153f' }),
+              h('stop', { offset: '0.58', stopColor: '#1b3a62' }),
+              h('stop', { offset: '1', stopColor: '#0f4a57' }),
+            ),
+            h('linearGradient', { id: 'od-tipsnow', x1: '0', y1: '48', x2: '0', y2: '64', gradientUnits: 'userSpaceOnUse' },
+              h('stop', { stopColor: '#dff6ff' }),
+              h('stop', { offset: '1', stopColor: '#9fd4ec' }),
+            ),
+          ),
+          h('rect', { x: 0, y: 0, width: 64, height: 64, fill: 'url(#od-tipnight)' }),
+          tipStars.map(([cx, cy, r, delay], index) => h('circle', {
+            key: `od-star-${index}`, className: 'od-tipbtn-star', cx, cy, r, fill: '#fff7d6',
+            style: { animationDelay: `${delay}s` },
+          })),
+          h('circle', { cx: 51, cy: 12, r: 9.5, fill: '#ffe9a6', opacity: '0.12' }),
+          h('circle', { cx: 51, cy: 12, r: 5.1, fill: '#fff3c4' }),
+          h('circle', { cx: 49.2, cy: 10.6, r: 1.1, fill: '#f0dba0', opacity: '0.55' }),
+          h('circle', { cx: 52.7, cy: 13.8, r: 0.85, fill: '#f0dba0', opacity: '0.5' }),
+          h('path', { d: 'M0 47 Q10 41 21 45.5 Q31 49 41 44.5 Q52 40.5 64 46.5 V64 H0 Z', fill: '#7ab7d6', opacity: '0.55' }),
+          h(TipTree, { x: 9.5, y: 51, scale: 0.9 }),
+          h(TipTree, { x: 54.5, y: 52, scale: 1 }),
+          h('path', { d: 'M0 52 Q10 49 23 51.5 Q36 54.5 49 50.5 Q57 48 64 51.5 V64 H0 Z', fill: 'url(#od-tipsnow)' }),
+          h('path', { d: 'M0 57 Q14 54 29 56.5 Q44 59 64 55.5 V64 H0 Z', fill: '#eafaff', opacity: '0.7' }),
+          h('g', { className: 'od-tipbtn-sleigh-run' },
+            h('path', { d: 'M15.6 39.4 Q23 36.4 30.1 39.6', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.7', strokeLinecap: 'round', opacity: '0.9' }),
+            h('path', { d: 'M30.3 39.6 Q37 36.9 43.1 39.2', fill: 'none', stroke: '#ffe7b8', strokeWidth: '0.7', strokeLinecap: 'round', opacity: '0.9' }),
+            h(TipReindeer, { x: 26, y: 41, phase: 'b' }),
+            h(TipReindeer, { x: 39, y: 40.5, phase: 'a' }),
+            h('path', { d: 'M1.3 48.4 Q4.6 50.2 16.6 48.8 M1.3 48.4 Q0.2 47 1.5 45.6', fill: 'none', stroke: '#ffd166', strokeWidth: '1.1', strokeLinecap: 'round' }),
+            h('path', { d: 'M2 41 Q1 44.2 3.6 45.6 H15.6 Q17.5 45.6 17.5 43.3 V39.8 H10.6 L9.1 37.8 H3 Z', fill: '#0f7a5e', stroke: '#ffd166', strokeWidth: '0.9', strokeLinejoin: 'round' }),
+            h('path', { d: 'M3.1 39.2 Q2.4 35.8 4.2 34.4 Q6.1 34 6.4 36.6 L6.6 40 Z', fill: '#a86a38' }),
+            h('path', { d: 'M3.4 36.1 Q4.6 36.7 5.9 36.1', fill: 'none', stroke: '#ffe08a', strokeWidth: '0.6' }),
+            h('path', { d: 'M8.2 45 Q7.8 40.2 10.2 39.2 Q13 39.2 13.4 44.4 Z', fill: '#ff334d' }),
+            h('path', { d: 'M8.4 43.3 Q10.7 44.4 13.2 43.4', fill: 'none', stroke: '#ffffff', strokeWidth: '1.05', strokeLinecap: 'round' }),
+            h('path', { d: 'M8.5 42.1 Q10.7 43 13 42.2', fill: 'none', stroke: '#2a1a12', strokeWidth: '0.9' }),
+            h('rect', { x: '10', y: '41.5', width: '1.6', height: '1.4', rx: '0.25', fill: '#ffd166' }),
+            h('path', { d: 'M12.3 40.2 Q13.8 40.8 15.1 39.7', fill: 'none', stroke: '#ff334d', strokeWidth: '1.8', strokeLinecap: 'round' }),
+            h('circle', { cx: '15.4', cy: '39.6', r: '0.6', fill: '#ffd9b8' }),
+            h('circle', { cx: '10.8', cy: '34.9', r: '2.35', fill: '#ffe0c2' }),
+            h('circle', { cx: '9.4', cy: '35.8', r: '0.5', fill: '#ff9aa0', opacity: '0.7' }),
+            h('circle', { cx: '12.2', cy: '35.8', r: '0.5', fill: '#ff9aa0', opacity: '0.7' }),
+            h('circle', { cx: '9.9', cy: '34.7', r: '0.38', fill: '#24130c' }),
+            h('circle', { cx: '11.7', cy: '34.7', r: '0.38', fill: '#24130c' }),
+            h('circle', { cx: '10.8', cy: '35.55', r: '0.52', fill: '#f2746b' }),
+            h('circle', { cx: '10.8', cy: '36.65', r: '0.6', fill: '#ffb3aa', opacity: '0.85' }),
+            h('path', { d: 'M8.0 35.8 Q10.7 38.4 13.6 35.8 Q13.4 40.1 10.8 42.2 Q8.0 40.1 8.0 35.8 Z', fill: '#ffffff' }),
+            h('path', { d: 'M9.0 36 Q10.8 37.4 12.6 36', fill: 'none', stroke: '#ffffff', strokeWidth: '1.3', strokeLinecap: 'round' }),
+            h('path', { d: 'M8.3 34.6 Q9.1 30.5 11.8 29.2 Q13.7 30.3 12.9 32.5 L13.1 34.7 Z', fill: '#ff334d' }),
+            h('path', { d: 'M8.0 34.5 Q10.6 33.35 13.1 34.5 L12.9 35.9 Q10.4 34.8 8.1 35.9 Z', fill: '#ffffff' }),
+            h('circle', { cx: '13.8', cy: '31.2', r: '1', fill: '#ffffff' }),
+            h('rect', { x: '4.1', y: '38.1', width: '2.8', height: '2.5', rx: '0.35', fill: '#3bd6c6' }),
+            h('path', { d: 'M5.5 38.1 V40.6 M4.1 39.35 H6.9', fill: 'none', stroke: '#fff3d6', strokeWidth: '0.45' }),
+          ),
+          tipSnow.map(([cx, cy, r, dur, delay], index) => h('circle', {
+            key: `od-snow-${index}`, className: 'od-tipbtn-snowflake', cx, cy, r, fill: '#ffffff', opacity: '0.82',
+            style: { animationDuration: `${dur}s`, animationDelay: `${delay}s` },
+          })),
         ),
       );
     }
@@ -4869,7 +4958,11 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
     @keyframes od-tipbtn-breathe { 0%, 100% { box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); } 50% { box-shadow: 0 3px 16px rgba(92, 63, 255, .58), 0 0 24px rgba(255, 139, 216, .4), inset 0 1px 0 rgba(255, 255, 255, .3); } }
     @keyframes od-tipbtn-shine { 0%, 55% { transform: translateX(-160%) skewX(-18deg); opacity: 0; } 65% { opacity: 1; } 85%, 100% { transform: translateX(320%) skewX(-18deg); opacity: 0; } }
-    @keyframes od-tipbtn-sleigh-ride { 0% { transform: translate(-27px, 0); opacity: 0; } 5% { opacity: 1; } 26% { transform: translate(4px, 0); opacity: 1; } 58% { transform: translate(4px, 0); opacity: 1; } 82% { transform: translate(35px, 0); opacity: 1; } 84%, 100% { transform: translate(35px, 0); opacity: 0; } }
+    @keyframes od-tipbtn-sleigh-ride { 0% { transform: translate(-52px, 0); opacity: 0; } 5% { opacity: 1; } 26% { transform: translate(8px, 0); opacity: 1; } 58% { transform: translate(8px, 0); opacity: 1; } 82% { transform: translate(64px, 0); opacity: 1; } 84%, 100% { transform: translate(64px, 0); opacity: 0; } }
+    @keyframes od-tipbtn-gallop-a { 0% { transform: rotate(24deg); } 6.5% { transform: rotate(-24deg); } 13% { transform: rotate(24deg); } 19.5% { transform: rotate(-24deg); } 26% { transform: rotate(0deg); } 58% { transform: rotate(0deg); } 64.5% { transform: rotate(24deg); } 71% { transform: rotate(-24deg); } 77.5% { transform: rotate(24deg); } 84%, 100% { transform: rotate(0deg); } }
+    @keyframes od-tipbtn-gallop-b { 0% { transform: rotate(-24deg); } 6.5% { transform: rotate(24deg); } 13% { transform: rotate(-24deg); } 19.5% { transform: rotate(24deg); } 26% { transform: rotate(0deg); } 58% { transform: rotate(0deg); } 64.5% { transform: rotate(-24deg); } 71% { transform: rotate(24deg); } 77.5% { transform: rotate(-24deg); } 84%, 100% { transform: rotate(0deg); } }
+    @keyframes od-tipbtn-snowfall { from { transform: translateY(-64px); } to { transform: translateY(64px); } }
+    @keyframes od-tipbtn-star-soft { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
     @keyframes od-tipbtn-twinkle { 0%, 100% { transform: scale(.55); opacity: .55; } 50% { transform: scale(1.15); opacity: 1; } }
     .od-about-tipbtn { position: relative; isolation: isolate; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 10px; background: linear-gradient(145deg, #2a1a63 0%, #103c52 55%, #54204a 100%); color: #fff; font: inherit; line-height: 1; cursor: pointer; overflow: visible; box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); animation: od-tipbtn-breathe 3.8s ease-in-out infinite; transition: transform .18s ease, filter .2s ease; }
     .od-about-tipbtn::before { content: ''; position: absolute; inset: -1.5px; border-radius: 11.5px; padding: 1.5px; background: conic-gradient(from 0deg, #8b6cff, #36e6d2, #ffe08a, #ff8bd8, #8b6cff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; pointer-events: none; z-index: 2; }
@@ -4877,8 +4970,14 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-tipbtn-shine::after { content: ''; position: absolute; top: -30%; bottom: -30%; left: 0; width: 42%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .58), transparent); opacity: 0; animation: od-tipbtn-shine 4.8s ease-in-out infinite; }
     .od-about-tipbtn:hover { transform: translateY(-1px) scale(1.08); filter: brightness(1.1) saturate(1.1); box-shadow: 0 5px 18px rgba(92, 63, 255, .55), 0 0 26px rgba(255, 139, 216, .45), inset 0 1px 0 rgba(255, 255, 255, .32); }
     .od-about-tipbtn:active { transform: translateY(0) scale(.95); }
-    .od-tipbtn-scene { position: relative; z-index: 1; display: block; width: 28px; height: 21px; overflow: hidden; pointer-events: none; filter: drop-shadow(0 0 3px rgba(255, 224, 138, .45)); }
-    .od-tipbtn-sleigh-run { animation: od-tipbtn-sleigh-ride 6.8s ease-in-out infinite; transform: translate(4px, 0); }
+    .od-tipbtn-scene { position: absolute; left: 1px; top: 1px; z-index: 1; display: block; width: 30px; height: 30px; border-radius: 8px; overflow: hidden; pointer-events: none; }
+    .od-tipbtn-scene svg { display: block; width: 100%; height: 100%; }
+    .od-tipbtn-sleigh-run { animation: od-tipbtn-sleigh-ride 6.8s ease-in-out infinite; transform: translate(8px, 0); }
+    .od-tipbtn-leg { transform-box: fill-box; transform-origin: 50% 0%; }
+    .od-tipbtn-leg-a { animation: od-tipbtn-gallop-a 6.8s ease-in-out infinite; }
+    .od-tipbtn-leg-b { animation: od-tipbtn-gallop-b 6.8s ease-in-out infinite; }
+    .od-tipbtn-snowflake { animation: od-tipbtn-snowfall linear infinite; }
+    .od-tipbtn-star { animation: od-tipbtn-star-soft 3.4s ease-in-out infinite; }
     .od-tipbtn-spark { position: absolute; display: block; pointer-events: none; z-index: 4; background: linear-gradient(135deg, #fffdf0, #ffe08a 48%, #ff9edb); clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%); animation: od-tipbtn-twinkle 2.6s ease-in-out infinite; }
     .od-tipbtn-spark-a { top: -5px; right: -6px; width: 10px; height: 10px; filter: drop-shadow(0 0 4px rgba(255, 214, 120, .95)); }
     .od-tipbtn-spark-b { bottom: -3px; left: -4px; width: 7px; height: 7px; background: linear-gradient(135deg, #e8ffff, #67f0e6); filter: drop-shadow(0 0 3px rgba(92, 233, 224, .9)); animation-delay: .9s; }
@@ -5018,7 +5117,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-spark { animation: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark { animation: none; }
       .od-tipbtn-shine { display: none; }
     }
     /* Dark-theme overrides that the DSH token set does not yet cover. */
