@@ -90,12 +90,16 @@ assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactro
   && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Tip button should sit right of contact developer, below the GitHub repository link');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
 assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'aria-label': '赞赏支持'")
-  && source.includes('h(TipGemIcon)') && source.includes('od-tipbtn-spark-a') && source.includes('od-tipbtn-shine'), 'Developer row should show a decorated gem tip button');
+  && source.includes('h(TipSleighIcon)') && source.includes('od-tipbtn-spark-a') && source.includes('od-tipbtn-shine')
+  && !source.includes('TipGemIcon') && !source.includes('od-tipbtn-gem'), 'Developer row should show the decorated Santa sleigh tip button');
 assert.ok(!source.includes('HeartIcon') && !source.includes("title: '赞赏支持'"), 'Tip button should have no heart or hover tooltip');
 assert.match(source, /\.od-about-tipbtn \{[^}]*background: linear-gradient/, 'Tip button should have a jewel background');
 assert.match(source, /\.od-about-tipbtn::before \{[^}]*background: conic-gradient/, 'Tip button should have an iridescent rim');
 const tipButtonCss = source.slice(source.indexOf('@keyframes od-tipbtn-breathe'), source.indexOf('.od-tipbtn-spark-c'));
 assert.ok(!source.includes('od-tipbtn-spin') && !tipButtonCss.includes('rotate('), 'Tip button should not spin');
+assert.match(source, /\.od-tipbtn-scene \{[^}]*overflow: hidden;/, 'Sleigh animation should stay inside the icon');
+assert.match(source, /\.od-tipbtn-sleigh-run \{[^}]*animation: od-tipbtn-sleigh-ride/, 'Tip button should run the Santa sleigh animation');
+assert.ok(source.includes('@keyframes od-tipbtn-sleigh-ride') && source.includes('26% { transform: translate(4px, 0); opacity: 1; }') && source.includes('58% { transform: translate(4px, 0); opacity: 1; }'), 'Santa sleigh should pause at the center');
 assert.match(source, /\.od-tipbtn-shine \{[^}]*overflow: hidden;/, 'Tip button shine should be clipped inside the button');
 assert.match(source, /\.od-tipbtn-shine::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
 assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');
