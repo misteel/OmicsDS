@@ -37,7 +37,7 @@ assert.ok(source.includes("'aria-labelledby': 'od-about-title'"), 'About modal n
 assert.match(source, /\.od-modal-about \{ width: min\(420px, 100%\);/, 'About modal should stay compact');
 assert.match(source, /\.od-aboutbtn \{[^}]*position: relative;[^}]*overflow: visible;[^}]*width: 21px;[^}]*height: 21px;[^}]*border: 0;[^}]*border-radius: 5px;/, 'About button should be 3/4 of its former 28px size, borderless and allow the hat to overflow');
 assert.ok(source.includes('.od-aboutbtn .od-abouticon { display: block; width: 11.25px; height: 11.25px; flex: none; }'), 'About icon should scale down to 3/4 with the button');
-assert.ok(source.includes('function AboutSantaHat()') && source.includes("className: 'od-aboutbtn-hat'") && source.includes('h(InfoIcon), h(AboutSantaHat)'), 'About button should wear a clickable Christmas hat');
+assert.ok(source.includes('function AboutSantaHat()') && source.includes("className: 'od-aboutbtn-hat'") && source.includes('h(InfoIcon), aboutEggClicked ? null : h(AboutSantaHat)'), 'About button should wear a clickable Christmas hat only until the egg button is first clicked');
 assert.ok(source.includes('@keyframes od-abouthat-sway')
   && /\.od-aboutbtn-hat \{[^}]*position: absolute;[^}]*top: -16px;[^}]*right: -4px;[^}]*width: 27px;[^}]*height: 23px;[^}]*transform: rotate\(-4deg\);[^}]*animation: od-abouthat-sway/.test(source)
   && source.includes("viewBox: '0 0 40 36'") && source.includes('@keyframes od-abouthat-sway { 0%, 100% { transform: rotate(-6deg) translateY(0); } 50% { transform: rotate(-1deg) translateY(-1px); } }')
@@ -45,6 +45,18 @@ assert.ok(source.includes('@keyframes od-abouthat-sway')
   && source.includes('.od-aboutbtn:hover .od-aboutbtn-hat, .od-aboutbtn:focus-visible .od-aboutbtn-hat { animation-duration: 1.15s; }'),
   'Christmas hat should perch on the About button with a gentle sway that livens on hover/focus');
 assert.ok(source.includes(', .od-aboutbtn-hat, .od-tipbtn-shine::after'), 'Reduced motion should stop the Christmas hat sway');
+assert.ok(source.includes("const ABOUT_EGG_CLICKED_KEY = 'omicsds.thanksEggClicked';")
+  && source.includes('function readAboutEggClicked()') && source.includes('function writeAboutEggClicked()')
+  && source.includes('const [aboutEggClicked, setAboutEggClicked] = React.useState(readAboutEggClicked);')
+  && source.includes('onClick: openThanksEgg'),
+  'About hat dismissal should persist separately from the snow switch in local storage');
+const openThanksEggSource = source.slice(source.indexOf('const openThanksEgg = React.useCallback'), source.indexOf('const backToAbout = React.useCallback'));
+assert.ok(openThanksEggSource.includes('writeAboutEggClicked();') && openThanksEggSource.includes('setAboutEggClicked(true);')
+  && openThanksEggSource.includes("openAboutView('thanks');") && openThanksEggSource.includes('}, [openAboutView]);'),
+  'First click on the rounded egg button should persist dismissal, hide the hat immediately and open the thanks page');
+assert.ok(source.includes("window.localStorage.getItem(ABOUT_EGG_CLICKED_KEY) === '1'")
+  && source.includes("|| window.localStorage.getItem(SNOW_EGG_STORAGE_KEY) === '1'"),
+  'Prior use of the snow switch (only reachable through the egg button) should also count as an egg click for hiding the hat');
 assert.ok(source.includes('useDialogFocus(Boolean(aboutOpen), aboutDialogRef)'), 'About modal needs focus trapping');
 assert.ok(source.includes('ABOUT_HEALTH_TIMEOUT_MS = 5000'), 'About health lookup should have a short timeout');
 assert.ok(source.includes("api('/health', { signal: request.signal })"), 'About health lookup should cancel on close');
@@ -119,7 +131,7 @@ assert.match(source, /\.od-tipbtn-shine \{[^}]*overflow: hidden;/, 'Tip button s
 assert.match(source, /\.od-tipbtn-shine::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
 assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');
 assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("aboutView === 'thanks' ? '致用户'")
-  && source.includes("onClick: () => openAboutView('thanks')"), 'Christmas button should open the 致用户 subpage first');
+  && source.includes('onClick: openThanksEgg'), 'Christmas button should open the 致用户 subpage first');
 const thanksSource = source.slice(source.indexOf('const thanksView ='), source.indexOf('const tipQr = tipQrSelection'));
 const aboutModalStart = source.indexOf('const aboutModal = aboutOpen ?');
 const aboutModalSource = source.slice(aboutModalStart, source.indexOf('if (!state.catalog && state.loading) {', aboutModalStart));

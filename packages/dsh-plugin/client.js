@@ -1538,6 +1538,22 @@ window.__ModuleLoader__.load({
 
     const SNOW_EGG_STORAGE_KEY = 'omicsds.thanksSnowOn';
     const SNOW_ELAPSED_STORAGE_KEY = 'omicsds.thanksSnowElapsed';
+    const ABOUT_EGG_CLICKED_KEY = 'omicsds.thanksEggClicked';
+    function readAboutEggClicked() {
+      try {
+        return window.localStorage.getItem(ABOUT_EGG_CLICKED_KEY) === '1'
+          || window.localStorage.getItem(SNOW_EGG_STORAGE_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+    function writeAboutEggClicked() {
+      try {
+        window.localStorage.setItem(ABOUT_EGG_CLICKED_KEY, '1');
+      } catch {
+        /* Best effort persistence; the hat still hides for the current session. */
+      }
+    }
     function readSnowEggOn() {
       try {
         return window.localStorage.getItem(SNOW_EGG_STORAGE_KEY) === '1';
@@ -3462,6 +3478,7 @@ window.__ModuleLoader__.load({
       const [feedbackDetails, setFeedbackDetails] = React.useState('');
       const [feedbackError, setFeedbackError] = React.useState('');
       const [snowEggOn, setSnowEggOn] = React.useState(readSnowEggOn);
+      const [aboutEggClicked, setAboutEggClicked] = React.useState(readAboutEggClicked);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
@@ -3501,6 +3518,11 @@ window.__ModuleLoader__.load({
         if (view === 'tip') { setTipPlatform('alipay'); setTipAmount(null); }
         setAboutView(view);
       }, []);
+      const openThanksEgg = React.useCallback(() => {
+        writeAboutEggClicked();
+        setAboutEggClicked(true);
+        openAboutView('thanks');
+      }, [openAboutView]);
       const backToAbout = React.useCallback(() => {
         const returnTo = aboutReturnFocusRef.current === 'thanks' ? 'tip' : aboutReturnFocusRef.current;
         setFeedbackError('');
@@ -4587,7 +4609,7 @@ window.__ModuleLoader__.load({
               type: 'button', ref: aboutButtonRef, className: 'od-aboutbtn',
               onClick: openAbout,
               'aria-label': '关于 OmicsDS', title: '关于 OmicsDS', 'aria-haspopup': 'dialog',
-            }, h(InfoIcon), h(AboutSantaHat)),
+            }, h(InfoIcon), aboutEggClicked ? null : h(AboutSantaHat)),
           ),
           h('div', { className: 'od-sub' }, hud),
         ),
@@ -4731,7 +4753,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', className: 'od-about-tipbtn', 'data-about-action': 'tip',
               'aria-label': '赞赏支持',
-              onClick: () => openAboutView('thanks'),
+              onClick: openThanksEgg,
             }, h('span', { className: 'od-tipbtn-shine', 'aria-hidden': true }), h(TipSleighIcon),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-a', 'aria-hidden': true }),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-b', 'aria-hidden': true }),
