@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": {
+    "en": "OmicsDS",
+    "zh": "OmicsDS"
+  },
+  "description": {
+    "en": "OmicsDS plugins and tools for DeepSeek Harness.",
+    "zh": "面向 DeepSeek Harness 的 OmicsDS 本地组学数据管理插件与工具。"
+  },
+  "plugins": [
+    {
+      "name": "omicsds-dsh-plugin",
+      "title": {
+        "en": "OmicsDS",
+        "zh": "OmicsDS"
+      },
+      "description": {
+        "en": "Browse, edit, download and manage local omics dataset libraries in DSH. Guides installation of the compatible OmicsDS CLI and Skill.",
+        "zh": "在 DSH 中浏览、编辑、下载与管理本地组学数据集库，并引导安装兼容的 OmicsDS CLI 与 Skill。"
+      },
+      "icon": "packages/dsh-plugin/icon.svg",
+      "author": "misteel",
+      "homepage": "https://github.com/misteel/OmicsDS#readme",
+      "repository": {
+        "url": "https://github.com/misteel/OmicsDS",
+        "directory": "packages/dsh-plugin"
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798560509,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.3 || ^0.4.0-alpha.2"
+          }
+        }
+      ]
+    }
+  ]
+}

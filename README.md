@@ -1,206 +1,174 @@
+<div align="center">
+
 # OmicsDS
 
-OmicsDS（中文说明：组学数据管理）是面向个人与小型团队的本地组学数据资产管理工具：区分来源数据、稳定可复用的早期产物与项目下游结果，提供可独立运行的 CLI、自动生成的 `INDEX.xlsx`、DSH 插件和数据管理 Skill。
+**本地优先的组学数据资产管理工具 · Local-first omics data asset manager**
 
-> **状态：v1.0.0（首个稳定版发布候选）。** 核心 CLI、DSH 插件（本地数据集浏览、受控编辑、下载/删除与回收站管理、新建/登记库；首次使用门禁、按插件兼容范围校验的 CLI/Skill 托管安装、修复提示与更新检查）与数据管理 Skill 已实现并通过全套自动回归；安装、升级、回滚与已知限制见 [1.0.0 发行说明](docs/release-notes-1.0.0.md)。最终标签与发布以维护者确认为准。
+[![GitHub release](https://img.shields.io/github/v/release/misteel/OmicsDS)](https://github.com/misteel/OmicsDS/releases)
+[![PyPI version](https://img.shields.io/pypi/v/omicsds)](https://pypi.org/project/omicsds/)
+[![npm version](https://img.shields.io/npm/v/omicsds-dsh-plugin)](https://www.npmjs.com/package/omicsds-dsh-plugin)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![License: GPLv3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-## 已具备
+[功能](#功能) · [组成](#组成) · [安装](#安装) · [快速开始](#快速开始) · [文档](#文档) · [开发](#开发)
 
-- 多库注册表（保存在本机 SSD，不依赖数据盘在线）；所有库地位平等，不设默认库、主库或其他角色
-- 新建空库 / 登记已有库 / 重命名库显示名 / 库状态查看（`library.yaml`、目录骨架、README）
-- 数据集 `dataset.yaml` + `components.tsv` + 可选 `downloads.tsv` / `component_files.tsv`、自产资产 `asset.yaml` 的读取与校验
-- 本地目录缓存 + 离线库缓存元数据
-- `search` / `show`：按 ID、别名、论文、组件名/用途等检索，支持筛选与跨库重复提示
-- 每个在线库自动生成 `INDEX.xlsx`（Datasets / Components / Derived_Assets，带筛选、冻结表头）
-- 迁移 dry-run 规划：只读源目录 + 盘点清单，输出 JSON/Markdown 计划，不复制/删除源数据
-- `migrate apply`：按计划把指定数据集迁入库（复制 → 逐文件 SHA-256 校验 → bundle/manifest/dataset 文档 → 原子就位，拒绝覆盖已有数据集）；支持 `datasets/public`、`datasets/own`、`references` 与 `legacy`
-- **迁移复核门禁**：`--decisions <review_decisions.json>` 只放行 `verified/high` 的 `copy_all` / `copy_with_exclusions`；后者按源相对路径 glob 排除重复/残留并记录依据，未匹配任何文件的规则会报错并清理 staging；`partial/unverified`、缺失决定或 `merge_versions` 不会自动当作已验证排除处理
-- **多版本数据集**：已核验的 `merge_versions` 版本组可合并为一个 dataset 记录，保留各版本文件与 `versions` / `aliases` / `merged_from_dataset_ids` 元数据，并拒绝把成员单独迁移造成重复记录
-- **可复用资产晋升**（`asset add`）：把工作区中稳定的大型早期产物复制进 `derived/<asset_id>/files/`，逐文件 SHA-256 校验并写 `asset.yaml`、`manifest.tsv`、`README.md`，记录 `derived_from` / project / run / reuse_notes；源文件保留不删除
-- **内容下载与自适应代理（`download`）**：支持两条互补来源——组件级 `bulk_source` 运行时批量来源（PRIDE、ENCODE、GDC 开放文件、GEO/GSM 样本级补充文件、CATlas）与数据集根目录 `downloads.tsv` 静态逐文件直链；两者并存时优先运行时，运行时解析失败且存在静态清单时记录任务告警后回退。下载时向官方 API/目录解析文件清单并校验文件数与总字节，再按单文件顺序写入暂存区、校验实际大小与 SHA-256（单任务、单文件顺序写入，不依赖库所在磁盘类型）；全部成功后才写 `manifest.tsv` / `bundle.yaml`、`component_files.tsv` 文件归属，并原子更新 `components.tsv`、`dataset.yaml` 与生成说明。启动下载前检查目标磁盘剩余空间（不足时中止并报告需要/可用字节）；运行时解析与文件下载共用同一按代理配置构建的 opener。下载任务状态持久化在本机 SSD，支持 HTTP Range 与 `.part` 断点续传、静态与运行时来源单文件自动续传重试（仅连续无新字节才耗尽预算）、手动暂停/继续与取消；关闭 DSH 或中断后，只有重新打开插件且任务所属库在线时才会自动续传，库离线时保留分片等待。每次任务开始时自动检测代理（系统代理或环境变量），未开代理则直连；无弹出设置窗口，显式覆盖通过 `OMICSDS_PROXY` 环境变量完成。代理连接失败不会静默改走直连。SRA/ENA 等超大原始 reads 不纳入插件一键下载：界面提供来源页面链接并提示手动下载或由 Agent 协助下载，下载后的组件可通过 `omicsds ingest` 录入；不再规划为 Phase 2 一键模式。
-- **安全删除与回收站（按组件内容根）**：一个组件只能是一个文件或一个文件夹，不同组件的内容根不能相等、嵌套或重叠；`component_files.tsv` 拒绝同一文件重复归属、同一组件跨 bundle 或嵌套/重叠的内容根。`delete content` 物理删除归属于该组件的全部文件并释放空间；组件条目仍保留在数据集中，状态改为未下载，`downloads.tsv` 与来源链接保留以便之后重新下载，其他组件状态与文件不动。旧数据无文件归属时，仅当组件目录与同 bundle 其他活跃组件目录/内容根不重叠才按独占文件夹推断；目录相等、嵌套或包含其他组件内容时拒绝整目录删除，需先拆分到互不重叠的独立文件夹或独立 bundle。`delete dataset` 永久删除 `bundles/` 内容文件并清除失效文件归属，将数据集壳子（`dataset.yaml`、`components.tsv`、`downloads.tsv`、`README.md`）移入库内 `.omics-library/trash/`，保留 `derived/` 并提示引用它的资产；`trash list` / `trash restore` 可查看并恢复到列表，恢复后组件为未下载状态，可重新下载内容；`trash purge` 可在明确确认后永久清空回收站壳子（不影响已删除的内容文件或库内其他数据）。破坏性命令均支持 `--dry-run` 预览，实际删除/清空必须显式传 `--yes`。
-- `verify`：检查在线库的 dataset bundle、references、legacy 与 derived manifest；加 `--hash` 时重算并校验 SHA-256
-- **DSH 插件**（`packages/dsh-plugin/`）：左侧栏「OmicsDS」原生风格页面，以缓存优先加载并保持视图，支持顶部并列切换所有库/单个库、全部/公共数据/私有数据分类、常驻的数据类型与物种筛选、分列列表、详情页签、受控的数据集信息编辑、从详情直达数据/组件文件目录、库显示名重命名、按数据集归属的可复用资产、离线库提示和带原生文件夹选择的「添加库」（弹窗内切换新建空库或登记已有库）；主页标题旁提供更小的无描边「关于」按钮（已缩为原 28px 的 3/4 即 21px，正上方戴红白直立圣诞帽吸引点击，轻微摇摆、悬停聚焦加快，减少动态效果时静止；帽子只在尚未点击过关于页圆角矩形彩蛋按钮时显示，首次点击后立即隐藏并持久记录，此后不再显示），打开极简关于页展示产品定位、`Version x.x.x` 及其右侧 `许可` 按钮（打开「版本与许可」子页展示版权、无担保声明与 GNU GPLv3 许可说明）、并排的产品介绍/GitHub 仓库、并排的隐私声明/问题反馈与带邮件图标的联系开发者按钮（其右侧为无悬停提示的圣诞雪橇赞赏彩蛋按钮：保留静态虹彩光环、按钮内裁切扫光与探出边界的星芒，内部改为圣诞老人与雪橇（两只驯鹿、奔跑腿部动画、圣诞树、月亮星空、雪地与飘雪背景）在图标内横穿并在中央短暂停留的微动画，整体不旋转）；点击后先进入「致用户」子页——弹窗左上角不再显示「致用户」标题，原标题位置改为「返回关于」按钮，其右侧紧邻一个默认关闭的 34×20px 下雪彩蛋开关（开启后回到插件页面即开始飘雪，雪花会随停留时间缓慢堆积在卡片之外的标题、按钮、标签页、搜索框、筛选器、标签等元素上；所有卡片类容器（详情/编辑大卡片、数据集列表、空态、提示条、弹层）只在其最外顶边积雪，内部文字、标签、分段标题、标签页和按钮等均不参与积雪，切换界面后积雪即时重扫跟随；开关状态与已累积时长保存在本地存储中，切出插件再切回仍保持下雪并继续积雪，关闭开关即清除积雪；滚动致谢文案末尾用两行介绍该下雪彩蛋开关及玩法）；整个弹窗以圣诞冬夜为主题（花环彩灯与铃铛吊饰、两侧大型精致圣诞树（分层枝叶、积雪、串灯、彩球、垂饰、糖果杖、树顶星与红金花盆）、层叠波纹雪丘、左侧雪堆上的雪人、双礼物盒、44 片更大更密的飘雪（含虚化大雪花）、极光、星芒，以及从整个界面最左边缘驶入、最右边缘驶出并从画面中部穿过的大圣诞老人与两只驯鹿雪橇（整屏裁切）；树、雪堆、礼物与花环等装饰可跨出窗口边界，两个主按钮顶部积雪），致谢词头尾相接无缝循环滚动（文案集中维护在 THANKS_CREDITS，上下边缘渐隐，滚动主标题「致用户」），下方圣诞风「去 GitHub 给我 Star」在新标签页打开仓库、「打赏开发者」进入赞赏支持页；版本按钮打开「版本与更新」子页并立即检查插件更新、CLI 与 Skill 的存在状态和版本；发现兼容当前 DSH 的新版本时在版本按钮前显示向上箭头并强调、在关于按钮上显示更新标记；产品介绍页可通过按钮在产品介绍与使用教程之间切换；隐私声明说明本地数据不上传、Skill/CLI 协助 Agent 进行本地查询/下载/整理/规范录入、API 来源方的隐私政策，以及插件下载链接由 Agent 在录入时整理、OmicsDS 只负责解析和下载；问题反馈提供 GitHub Issue 与开发者邮件两个预填出口（无自建服务器，由用户确认提交/发送；邮件按钮由 Host 调起系统默认邮件客户端），GitHub 仓库入口在新标签页打开仓库；联系开发者按钮点击复制专用反馈邮箱，其右侧圣诞彩蛋按钮打开「致用户」页，再由「打赏开发者」进入赞赏页（平台切换条居中排列支付宝/微信、默认显示支付宝；支付宝二维码始终保持水平居中，¥1/¥5/¥10/¥20 四个定额按钮与「其他金额」按钮绝对定位避让在二维码左侧纵向排列，定额切换对应收款码并在二维码下方只显示金额“¥X”，「其他金额」与未选择时展示通用收款码并在二维码下方显示“赞赏支持 OmicsDS”，不提示手动输入金额；微信仅展示赞赏码，二维码下方只显示“赞赏支持 OmicsDS”；不再提供自定义输入与骰子，两个标签共用同一布局尺寸），首次使用时按插件声明的 CLI/Skill 兼容范围校验：当 CLI 或 Skill 缺失或不在兼容范围内时，插件只显示欢迎/安装页（无跳过、稍后或关闭入口），展示项目介绍、Python、CLI、Skill、DSH 状态与兼容范围；用户点击安装/修复后由 Host 在用户目录创建隔离 venv 安装目标工具版本 CLI，并备份后复制随插件包内置的 Skill，校验新装组件版本在兼容范围内后才进入主界面；兼容组件保留原样不重装。同一插件版本周期内不再重复弹欢迎门禁，后台每 30 秒及页面恢复可见时检测组件，缺失或不兼容时在主界面顶部显示「OmicsDS 组件需要修复」提示条与「修复组件」对话框。开发用可编辑 CLI、自定义 CLI 路径与系统 PATH 中的 CLI 默认保留且不自动替换；仅插件托管的 CLI 在需要安装/修复时自动升级；轻量写入只等待小文件与缓存，全库扫描和索引重建在后台单飞任务中完成，不阻塞界面操作
-- **数据管理 Skill**（`skills/omicsds/`）：本地数据核查、复用检查、面向界面的短文案约定与项目收尾建议（不负责联网找候选数据集）
+</div>
+
+---
+
+OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据整理成**可查询、可追溯、可复用**的本地数据资产库。它由三部分组成：在 DeepSeek Harness（DSH）中提供可视化界面的插件、负责数据读写与下载管理的 Python CLI，以及指导 Agent 按统一规范操作数据的 Skill。
+
+> 当前版本：**v1.0.0**（2026-12-30 发布）。详见 [1.0.0 发行说明](docs/release-notes-1.0.0.md)。
+
+## 功能
+
+- **DSH 原生界面**：在 DSH 中浏览本地全部库与数据集，支持按库范围、数据类型和物种筛选，分列列表、详情页签与受控的元数据编辑。
+- **本地优先、离线可用**：注册表与目录缓存存放在本机；外置盘离线时仍可查看已缓存的元数据。
+- **结构化数据管理**：每个数据集由 `dataset.yaml`、组件清单、bundle 与可复用资产组成，并自动生成 `INDEX.xlsx`。
+- **可追溯的内容下载**：支持静态直链清单与运行时批量来源，断点续传、暂停/继续/取消下载、SHA-256 校验；任务在后台独立运行。
+- **安全的删除与回收站**：按组件内容根精确删除到库内回收站，可恢复、永久清空或仅删除本地内容；删除前均预览并要求确认。
+- **迁移与核验**：`migrate` 按计划执行「复制 → 逐文件校验 → 原子入库」；`verify --hash` 逐文件校验完整性。
+- **版本兼容范围**：插件声明 CLI 与 Skill 的兼容范围；只更新插件时，仍在兼容范围内的 CLI 与 Skill 无需重装。
+- **数据管理 Skill**：指导 Agent 按统一规范做本地数据核查、复用检查、元数据编辑与项目收尾。
+
+## 组成
+
+| 组件 | 位置 | 说明 |
+| --- | --- | --- |
+| DSH 插件 | `packages/dsh-plugin/`（npm：`omicsds-dsh-plugin`） | 在 DSH 左侧栏提供 OmicsDS 页面、首次门禁、组件安装/修复与更新检查 |
+| CLI | `src/omicsds/`（PyPI：`omicsds`） | 数据读写、下载、迁移、删除、索引与校验 |
+| Skill | `skills/omicsds/` | 随插件打包并安装到 `~/.agents/skills/omicsds/`，规范 Agent 操作流程 |
+
+CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过 `omicsds.toolchain` 声明目标工具版本与兼容范围（当前 `version: 1.0.0`、`compatible: ^1.0.0`）。
+
+## 安装
+
+### 方式一：通过 DSH 插件安装（推荐）
+
+1. 打开 DSH 的 **Plugins → Discover**，点击 **Add index source**，添加 OmicsDS 插件索引：
+
+   ```text
+   https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json
+   ```
+
+2. 在列表中选中 **OmicsDS**，点击 **Install** 并确认。
+3. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎/安装页，点击「安装 CLI 与 Skill 1.0.0」；插件会创建隔离的 Python 环境（默认 `<home>/runtime/cli-venv`，Windows 下 `<home>` 为 `%LOCALAPPDATA%\OmicsDS`），从 PyPI 安装 `omicsds==1.0.0`，并把随插件打包的 Skill 安装到 `~/.agents/skills/omicsds/`。
+
+要求：系统已安装 **Python 3.10+**（仅在需要安装/修复 CLI 时使用）。插件包已内置 Skill，但不包含 Python 或 CLI 依赖。
+
+> **首次门禁**：当 CLI 或 Skill 缺失、或版本不在插件声明的兼容范围内时显示，没有跳过入口；工具完整且兼容后通过一次。同一插件版本周期内欢迎门禁不会重复出现；若之后后台检测到 CLI/Skill 丢失或不兼容，主界面顶部会显示修复提示条与「修复组件」对话框，只安装/修复缺失或不兼容的组件。
+
+插件也发布在 npm：`omicsds-dsh-plugin@1.0.0`，可由 DSH 插件管理器从 npm 安装。
+
+### 方式二：手动安装 CLI 与 Skill
+
+```powershell
+# 安装 CLI（Python 3.10+）
+python -m pip install "omicsds==1.0.0"
+omicsds --version
+
+# 获取 Skill 与仓库文档
+git clone https://github.com/misteel/OmicsDS.git
+```
+
+Skill 通常由 DSH 插件在欢迎门禁或「修复组件」中自动写入；如需手动安装，可将仓库中的 `skills/omicsds/` 复制到 `~/.agents/skills/omicsds/`（或用 `config.skillDir` / `OMICSDS_SKILL_DIR` 指定位置）。安装后在新会话中输入 `/omicsds` 即可调用。
 
 ## 快速开始
 
-要求 Python 3.10+（已在 Python 3.10.20、3.11.15、3.12.14 上运行全量测试；3.14.5 已做隔离安装验证）。当前完整实测环境为 Windows 11 + DSH 0.4.0-rc.1，DSH 0.3.x 轻量兼容的隔离验证范围见下文；Windows 10 未做兼容性测试，macOS/Linux 尚未适配与验证。安装依赖包含 `PyYAML`、`openpyxl`、`PySocks`（用于 SOCKS 代理支持），正常安装会一并安装；仅在手动隔离依赖等原因缺少 `PySocks` 时，SOCKS 代理会给出缺包/安装提示，HTTP/HTTPS 代理不受影响。
+### 使用 DSH 插件
 
-> **插件用户（1.0.0 候选）**：当前候选尚未发布到 npm/PyPI，可通过 DSH 的 Plugins 页面安装本地 `packages/dsh-plugin/` 目录。安装后在系统已有 Python 3.10+ 的前提下首次打开插件：若 CLI/Skill 缺失或不在插件声明的兼容范围内，会进入不可跳过的欢迎门禁，点击安装即可由插件在用户目录创建隔离 venv 安装目标工具版本的 CLI，并写入随包内置的 Skill；工具完整且兼容即通过，该插件版本周期内不再出现欢迎门禁，后续若后台检测到组件缺失或不兼容，主界面顶部会显示「OmicsDS 组件需要修复」提示条与「修复组件」对话框。以下命令面向开发与手动安装，发布后普通用户可在 DSH 中经 npm/插件索引安装插件，无需克隆仓库。
+打开左侧栏「OmicsDS」后：
 
-```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -e .
-.venv\Scripts\omicsds.exe library create --path X:\OmicsStore --name "组学数据仓库"
-.venv\Scripts\omicsds.exe library status
-.venv\Scripts\omicsds.exe library rename --id <库 ID> --name "新的库显示名称"
-.venv\Scripts\omicsds.exe search 示例关键词
-.venv\Scripts\omicsds.exe show GSE12345
-.venv\Scripts\omicsds.exe refresh
-.venv\Scripts\omicsds.exe verify --hash
-.venv\Scripts\omicsds.exe download <dataset_id> --library X:\OmicsStore --component <component_id>
-.venv\Scripts\omicsds.exe ingest <dataset_id> --library X:\OmicsStore --component <component_id> --source <已下载文件或文件夹> --dry-run
-.venv\Scripts\omicsds.exe delete content <dataset_id> --library X:\OmicsStore --component <component_id> --dry-run
-.venv\Scripts\omicsds.exe delete dataset <dataset_id> --library X:\OmicsStore --dry-run
-.venv\Scripts\omicsds.exe trash list --library X:\OmicsStore
-```
+- 通过顶部标签切换「所有库」或单个库；用「全部 / 公共数据 / 私有数据」、数据类型与物种筛选数据集；
+- 点击数据集进入详情，查看概览、内容、版本与可复用资产；点击「编辑信息」可修改名称、数据类型、Assay、物种、标签与简介；
+- 在「内容」页签下载未下载的组件、暂停/继续/取消下载，或删除本地内容；
+- 点击「添加库」新建空库或登记已有库；在「回收站」恢复条目或清空回收站；
+- 在「关于」页面点击 `Version x.x.x` 打开「版本与更新」，查看 CLI/Skill 兼容范围、目标工具版本并检查更新；右侧的 `许可` 按钮打开「版本与许可」。
 
-- **平台支持范围**：当前完整实测为 Windows 11 + DSH `0.4.0-rc.1`；DSH `0.3.0-rc.5` 已完成隔离轻量实机验证（web profile + Chrome：插件通过版本检查并进入配置、Host `/omicsds/api/health` 返回 200、客户端面板（显示名现为「OmicsDS」）与「添加库」弹窗渲染）。插件 `engines.dsh` 声明 `^0.3.0-rc.3 || ^0.4.0-alpha.2`，其中 `0.3.0-rc.3`/`rc.4` 未单独实机测试，0.3.x 的完整数据读写、下载/删除、打开文件夹和桌面版原生目录选择器尚未端到端验收，详见下文「旧版 DSH 0.3.x 轻量兼容」。Windows 10 未做兼容性测试（发布说明需如实声明），macOS/Linux 未适配也未验证。代码含部分 POSIX 分支（文件锁、主目录、CLI 路径、进程终止回退），但没有在 macOS 运行过测试，且 macOS 默认的大小写不敏感文件系统与当前归属等比较规则尚未适配。DSH 插件包包含界面、Host 代码与随包内置的 Skill，但不包含 Python `omicsds` CLI 及其依赖；首次打开时的欢迎门禁可在用户确认后自动安装匹配版本的托管 CLI 与 Skill（需要系统 Python 3.10+、可用的 PyPI 或本地 wheel，以及 HTTPS 发布清单可达）。当前发布清单默认读取仓库 `main` 分支的 `release.json`；仓库未公开、清单不可达或尚无更新时只影响更新提示，不影响首次安装与本地数据管理。macOS/Linux 用户仍需先完成独立适配与验证（自动安装逻辑含 POSIX 分支，但本轮只在 Windows 实测）。
-- 本机注册表/缓存默认位于 `%LOCALAPPDATA%\OmicsDS`（非 Windows 为 `~/.local/share/omicsds`），可用环境变量 `OMICSDS_HOME` 覆盖。
-- 迁移 dry-run：
+### 常用 CLI 命令
 
 ```powershell
-.venv\Scripts\omicsds.exe migrate plan `
-  --source <旧盘数据目录> `
-  --inventory <盘点清单 CSV> `
-  --out <计划输出目录> `
-  --target X:\OmicsStore
+# 新建 / 查看 / 登记库
+omicsds library create --path X:\OmicsStore --name "组学数据仓库"
+omicsds library status
+omicsds library register --path X:\ExistingLibrary
+
+# 检索与查看数据集
+omicsds search 关键词
+omicsds show GSE12345
+
+# 刷新、核验、下载与删除预览
+omicsds refresh
+omicsds verify --hash
+omicsds download <dataset_id> --library X:\OmicsStore --component <component_id>
+omicsds delete content <dataset_id> --library X:\OmicsStore --component <component_id> --dry-run
+omicsds delete dataset <dataset_id> --library X:\OmicsStore --dry-run
+
+# 录入已有文件为组件（先预览再执行）
+omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> --source <文件或目录> --dry-run
+omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> --source <文件或目录>
 ```
 
-- 迁移执行（仅迁入确认过的数据集；会逐文件校验并拒绝覆盖已有数据集）：
+## 版本与兼容
 
-```powershell
-.venv\Scripts\omicsds.exe migrate apply `
-  --plan <计划输出目录>\migration_plan.json `
-  --library X:\OmicsStore `
-  --dataset <dataset_id> `
-  --meta <补全元数据 YAML> `
-  --decisions <复核决策 JSON，仅带复核标记的数据集需要>
-```
+当前版本：CLI `1.0.0` · Skill `1.0.0` · DSH 插件 `1.0.0`。
 
-复核结论只有达到 `verified/high` 才能被自动应用；排除的文件仍保留在旧盘、不复制进新库；迁移后的 `dataset.yaml`（或 `reference.yaml`）会保存 `migration_decision` 供追溯。`references` / `legacy` 归档不需要元数据 YAML。
+- CLI 与 Skill 作为**同一套工具链**以相同版本号成对发布；插件拥有独立版本号。
+- 插件清单声明目标工具版本与兼容的 SemVer 范围；`release.json` 中的每个发布版本携带相同的 `toolchain` 约定。
+- 只更新插件时，只要现有 CLI/Skill 仍在兼容范围内就自动通过，不会要求重装；只有缺失或不在兼容范围内时才进行安装/修复。
+- 安装/修复只处理缺失或不兼容的组件；兼容的 CLI/Skill 保留原样。
 
-`migrate plan` 可用可选的 `--review-flags <mapping.json>` 传入私有复核标记（`dataset_id -> 说明`）；真实数据集的复核标记不随公开代码分发。
+更新检查由插件 Host 请求公开的 `release.json`（默认 `https://raw.githubusercontent.com/misteel/OmicsDS/main/release.json`）并筛选兼容版本；插件自身不替换运行文件，更新交由 DSH 插件管理器完成。
 
-## 界面文案与展示字段
+## 数据安全
 
-为让插件保持简洁可读，元数据可使用两个可选短字段（旧数据缺少时保持兼容）：
+- 数据始终位于用户自己的本地库中，OmicsDS 不上传数据、不包含遥测。
+- 删除数据集、删除本地内容、恢复或清空回收站前都会显示预览或要求明确确认；永久清空回收站需使用 `--yes`。
+- 写操作使用后台队列、文件锁与缓存/索引的原子更新，失败时回滚并提示；下载支持续传与校验。
+- 请勿对同一个库并行运行多个写操作，也不要让多个 Agent 同时写同一个库。
 
-- `dataset.yaml` 的 `summary_short`：一句面向用户的简介，说明是什么数据、可用于什么；`summary` 保留完整说明，在详情页折叠展示。
-- `components.tsv` 的 `purpose_short`：组件的简短用途标签；完整 `purpose`、`scope`、`notes` 保留，核验证据与技术细节放在 `notes` 中按需展开。
-- `components.tsv` 的 `local_dir`：该组件本地文件所在的目录，相对 `bundles/<bundle_id>/files/`，使用正斜杠；未下载组件留空。
-- 组件 `name` 只写简洁且可独立识别组件的名称，不把文件清单、数量、平台标记等塞进括号；这些细节写在 `scope`、`notes` 或 `local_dir` 中。界面原样展示真实组件名称，不再用展示层隐藏来掩盖元数据问题。
+## 文档
 
-### 库内数据路径
-
-实际数据文件保留在 `<库>/datasets/<origin>/<dataset_id>/bundles/<bundle_id>/files/`，不直接混入数据集目录。数据集目录中的 `dataset.yaml`、`components.tsv` 描述内容，bundle 目录中的 `bundle.yaml`、`manifest.tsv` 记录批次、版本、大小与校验和；这种分层支持多来源、多版本和迁移溯源，因此不把数据平铺到数据集根目录。
-
-插件把底层结构隐藏在一次点击之后：详情页「打开数据文件夹」直接进入主 bundle 的 `files/`；组件的「打开所在文件夹」读取 `local_dir`，直接进入该组件文件所在子目录。当前数据集中每个数据集只有一个 `migrated-001` bundle；未来数据出现多个 bundle 时，组件入口仍按各自 `bundle_id` 定位，数据集入口使用第一个有本地文件的 bundle。缺少 `local_dir` 的旧组件回退到 bundle 的 `files/` 根目录。目录定位只读，不移动或改写数据文件。
-
-没有短字段时，界面会保守提炼展示文案：简介先去括号中的文件/统计清单和尾部本地状态注记，再取概述性短分句；组件用途优先取「用于……」的任务短语，否则取简短首分句。完整 `summary` / `purpose` / `scope` / `notes` 原文保留在展开视图中，提炼只影响展示，不改写本地元数据。
-
-### 下载清单 `downloads.tsv` 与代理
-
-数据集根目录的 `downloads.tsv` 登记未下载内容的逐文件直接下载源，列固定为：
-
-```text
-component_id | path | url | size_bytes | sha256
-```
-
-- 一个组件可登记多行文件；`path` 相对新 bundle 的 `files/`，必须是安全的正斜杠相对路径，拒绝绝对路径、盘符与 `..`。`url` 只接受 `http(s)://` 直接文件地址，不接受落地页作为直链；自动重定向同样逐跳只允许 http/https，拒绝 `https→http` 降级、带 userinfo 的地址与超过 5 跳的跳转（主机名含 `ftp` 的 HTTPS 地址如 NCBI GEO 使用的 `https://ftp.ncbi.nlm.nih.gov/...` 不受影响）。`size_bytes` 与 `sha256` 可选；提供时下载后必须匹配，否则不落正式目录。
-- 未登记 `downloads.tsv` 的组件不代表一定没有直链，插件不会猜测或抓取 `source_url` 网页，也不统一称作「未登记直接下载源」：`components.tsv` 的可选列 `download_source_status` 用机器码记录获取方式，界面据此显示准确标签与悬停说明——`too_many_files`「文件较多，仅提供来源页」、`study_level_only`「原始 reads，请手动或 Agent 协助下载」、`controlled_access`「受控访问，无公开直链」、`auth_required`「需登录认证，未登记直链」、`private_no_public_url`「私有数据，无公开直链」、`local_generated`「本地自生，无公开直链」、`archive_package`「仅官方整包，未逐文件登记」、`ambiguous_source`「来源待确认，未登记直链」、`no_public_direct_url`「无公开直链」；只有未归类的才回落为「未登记直接下载源」。补录既有直接清单时须逐项核对官方 API/目录中的直接文件地址、安全路径与可确认大小；MD5 等非 SHA-256 校验值不得填入 `sha256`，无法确认的校验值留空，由下载完成后计算并写入 manifest；受控访问与私有来源不登记直链。安装/升级不会改动现有元数据。目录缓存只保存每组件的下载统计（文件数、字节、SHA-256 数量、完整性、预计大小），不内嵌逐文件清单或路径数组；详情展开「查看文件清单」时由 Host 分页读取 `downloads.tsv`（默认每页 100 条，可加载更多），避免大量直链拖慢页面。元数据写入和下载队列均为单任务串行、下载按单文件顺序写入与校验，作为所有磁盘类型通用的保守默认；不假设库所在磁盘是 HDD/SSD，也不默认并发写盘。
-- **运行时批量来源 `bulk_source`**：在 `components.tsv` 的可选列写单行 JSON 描述（来源 provider、编号/实验集合/筛选条件、`expected_file_count`、`expected_bytes`），不预存逐文件链接；catalog 暴露 `download_bulk_ready`、`download_expected_files`。支持 `pride`（PXD + 类别/后缀）、`encode`（ENCSR 实验集合 + released 公开文件过滤）、`gdc`（开放 `file_id` 集合或官方开放清单 + 排除项）、`geo`（GSE + GSM 级补充文件后缀）、`catlas`（官方目录 + 后缀）。解析结果文件数或总字节与描述符不符时中止且不写半成品 bundle；运行时描述无效但存在静态清单时记录告警并使用静态清单；两者都没有则拒绝。运行时来源只记录公开文件清单和可确认的官方地址，受控/私有/需登录来源不纳入。
-- 未纳入运行时批量模式的原始测序 reads（当前主要为 SRA/ENA 原始 reads）只保留研究级获取信息（GEO/SRA/ENA/BioProject 编号、来源页与核对摘要），不登记逐文件直链，插件中不显示下载按钮，界面提供来源页面并提示从来源页面手动下载或由 Agent 协助下载（下载后可用 `omicsds ingest` 录入）；源站没有官方单文件整合包直链时，不把返回 URL 列表的 API 当数据直链。已纳入 `bulk_source` 的 ENCODE 原始 reads 聚合组件由运行时来源解析后下载；组件本身是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip）时仍正常登记。
-- 每个下载成功的组件进入一个新的 `dl-*` bundle；文件实际大小与 SHA-256 始终写入该 bundle 的 `manifest.tsv`，并原子更新组件状态、`dataset.yaml` 与 README。`downloads.tsv` 保留，便于删除本地内容或恢复回收站后重新下载。
-- **手动/Agent 协助下载后的组件录入（`ingest`）**：SRA/ENA 等超大原始 reads 不纳入插件一键下载；从来源页面或 Agent 获取文件后，可运行 `omicsds ingest <dataset_id> --library <库路径> --component <内容 ID> --source <本地文件或文件夹> [--dry-run] --json`。命令只读复制源文件到新的 `ing-*` bundle（不修改源文件），单文件顺序复制并计算 SHA-256，写入 `manifest.tsv` / `bundle.yaml`（来源 `local_ingest`）、文件归属和组件/数据集元数据；源路径不存在、组件已下载或存在未完成下载任务时会拒绝录入，空间不足时中止且不复制文件。
-- **代理**：下载默认自动模式。每次任务开始时重新解析，不缓存启动时端口：`OMICSDS_PROXY` 覆盖 → `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` → 操作系统代理（Windows 实时读取系统代理开关与地址）；都没有则直连。`OMICSDS_PROXY=none` 可强制直连，`OMICSDS_PROXY=http://127.0.0.1:<端口>` 可显式指定代理。TUN 全局代理通常表现为直连；仅配置 PAC 而不提供普通代理地址时不会解析 PAC 脚本，请使用 TUN 或显式 `OMICSDS_PROXY`。自动或显式检测到代理后，连接失败不会静默回退直连；运行时来源解析与文件下载共用同一 opener 和代理配置，不单独绕过代理；请检查代理端口或切换网络后重试。HTTP/HTTPS 与 SOCKS（PySocks）代理均支持，任务标签和错误信息不写入代理凭据。
-- **后台、暂停、取消与续传**：插件把下载交给独立于元数据写/索引队列、且与页面挂载解耦的单飞后台进程（Host 以分离进程启动 worker，不等待页面轮询或保持 UI 打开）。任务状态写入本机 `download-jobs/<任务ID>.json`，数据先进入库内 `staging/downloads/<任务ID>/`。切出数据集/插件面板、切换页签或重新加载界面不会取消或终止任务；任务仍由 Host 跟踪，返回页面后从轮询恢复显示。右上角「下载目录」面板可对排队中/下载中的任务点「暂停」保留 `.part`，稍后「继续下载」；对已暂停任务可继续；取消会终止下载进程并清理未完成分片与任务记录；每张下载卡片上都有带常亮浅红底的垃圾桶图标按钮用于删除该记录（进行中任务需先暂停或取消，暂停/失败记录删除时会清理暂存分片），面板顶部还有浅红底文字按钮「删除全部记录」（保留进行中的任务）。静态与运行时来源的单文件中途断连都会在任务内从 `.part` 自动续传：断连后先等 2 秒，若连续没有读到新字节，重试等待按 2/4/8/16/30 秒递增，连续 5 次重试仍无任何新字节才标记失败并等待手动重试；只要某次续传收到新字节，连续无进展计数清零并继续自动续传，不会因反复掉线累计耗尽；连接建立阶段另有最多 5 次短退避重试。若 DSH 或系统强制终止了下载进程，已下载字节保留为 `.part`，只有在**重新打开插件且任务所属库在线**时才自动重新排队并续传，库离线时保持等待；服务器不支持 Range 时该文件从头重下；全部文件校验通过前不会创建 bundle 或改动正式元数据。暂停、失败或已取消的任务不会自动恢复。
-- **安全停止与目录刷新状态**：下载 worker 在开始、读/复用暂存、每个分块、重试前、校验前与提交前协作式检查暂停/取消请求；若请求恰在最后写入元数据的提交阶段到达，不会强杀写入，界面显示「正在完成最后写入」并禁用暂停/取消，等待提交完成后如实提示结果；若任务已完成，暂停/取消返回「已完成」而不会删除任务记录。提交阶段会延迟 Ctrl+C/SIGTERM 等优雅终止信号（`taskkill /F`、断电等强制终止无法延迟，仍属已知边界）。下载完成但目录刷新失败时，任务保留 `refresh_status=failed` 与错误信息，Client 显示「刷新失败」并保留待补偿状态，可手动刷新重试；不会在 60 秒后把已下载组件误回退为可再次下载。Host 在目录读取/轮询时对刷新为 `pending`/`failed` 的已完成任务自动排一次补偿刷新（每个任务在当前 Host 会话最多自动排一次；若下载恰在另一个刷新进行中完成，可能合并一次，必要时手动刷新或下次打开补偿），刷新成功后原子更新为 `done`。
-
-### 文件归属 `component_files.tsv`
-
-旧结构中 `components.tsv` 的 `local_dir` 只记录“组件所在文件夹”，无法在目录重叠时判断内容属于谁。新模型在数据集根目录增加可选的 `component_files.tsv`，明确每个已下载组件的内容由哪些具体文件组成，并保证一个组件就是一个文件或一个文件夹：
-
-```text
-component_id | bundle_id | path
-```
-
-- `path` 相对 `bundles/<bundle_id>/files/`，必须是安全的正斜杠相对路径；同一 `bundle_id+path` 只允许出现一次，即每个物理文件只能归属一个组件；同一组件只能出现在一个 bundle 中。
-- 内容根规则：组件只有一行归属时，内容根就是该文件；有多行时，取这些文件的最近共同父文件夹（若横跨多个顶层目录，则为 bundle 的 `files/` 根）。同一组件的路径不得互相嵌套；同一 bundle 内不同组件的内容根不能相等、互为祖先/后代或重叠。同一父文件夹下互不包含的兄弟内容根允许共存，例如两个各自只有单个文件的组件位于同一目录，或两个互不包含的兄弟文件夹分别归属不同组件。
-- 下载任务成功后自动为新下载的每个组件写入对应文件行；每个下载组件使用独立 bundle，天然满足内容根互不重叠。组件删除时同步移除目标组件的归属行，其他组件的归属不动。数据集删除/入回收站时清除壳子里的 `component_files.tsv`，避免恢复后留下指向已删除 bundle 的失效记录。
-- 旧数据集没有该文件时，仅当某活跃组件的 `local_dir` 与同 bundle 所有其他活跃组件目录及内容根都不重叠，才允许兼容推断该独占文件夹；若目录相等/祖先/后代、包含其他组件内容根或没有显式归属，删除预览会返回不可删除，提示将组件文件拆分到互不重叠的独立文件夹或独立 bundle，不再按目录整组删除。清单中的孤立文件（不属于任何活跃组件）永不因组件删除而清除。
-- 归属表非法（同一文件重复归属、同一组件跨 bundle、内容根相等/嵌套/重叠）时，读取归属与删除预览/执行都会拒绝且不改动任何文件。删除单个组件：物理删除归属于它的全部文件并释放空间，从 manifest 去掉这些记录并更新 bundle 统计；其他组件文件与状态不动。目标组件保留在 `components.tsv` 中并恢复 `not_downloaded`、清空 `bundle_id` / `local_dir` / `local_size_gib`；来源链接、`downloads.tsv` 与其他元数据保留，以便之后重新下载。bundle 无剩余文件且无其他活跃组件时才移除整个 bundle。
-
-### 删除、回收站与恢复
-
-- **删除数据集**：`delete dataset <dataset>` 会永久删除 `bundles/` 下的内容数据文件，并先/期间将整个数据集壳子移入库内 `.omics-library/trash/<回收站ID>/dataset/`。壳子保留 `dataset.yaml`、`components.tsv`、`downloads.tsv`、`README.md` 及所有非 `bundles/` 文件；组件在壳子中重置为未下载，`derived/` 资产不删除，若资产的 `derived_from` 引用被删数据集会在预览中列出。恢复只需 `trash restore <回收站ID> --library <库根目录>`；目标路径已存在时拒绝覆盖并保留回收站条目。
-- **二次确认**：CLI 的实际删除必须传 `--yes`，否则只报错不执行；先用 `--dry-run` 查看预览。插件中「删除数据集」先打开影响预览，再点击明确标注「确认删除数据集」的红色最终按钮；「删除本地内容」同理。操作提交后进入后台队列，由 Host 调用 CLI 执行并刷新目录缓存与索引。
-
-### 并发写入、崩溃恢复与状态核实
-
-- **跨进程文件锁（K1/K5）**：工具内的写操作接入跨进程文件锁。库内元数据写入（编辑、下载/ingest 提交、删除/恢复/清空、迁移、资产写入等）使用按库区分的文件锁；`catalog.json`、`registry.yaml` 与 `INDEX.xlsx` 等本机共享状态读改写使用状态锁。锁支持进程内重入与跨进程排队，进程退出时由操作系统释放；锁文件位于系统临时目录 `omicsds-locks/` 与 `<home>/locks/`，不写入库目录。等待超时会明确提示「另一个操作正在写入」，不要删除锁文件或并行重试。锁约束的是本工具/Skill 的写入路径；手动直接改 YAML 或不受控外部程序不在锁的保护范围内。Skill 已写入并发使用约束：同库写操作排队，只读查询可并行，不要让多个 Agent/终端同时写同一库或同一数据集。
-- **写任务持久化与待处理操作（K4）**：Host 在受理元数据写任务前先把意图原子写入 `<home>/write-jobs/job-<N>.json`（`omics-write-job/v1`）。若 DSH 在任务完成前退出，重启后不会自动重放；`/catalog`、`/catalog/poll` 返回 `pending_writes`，界面顶部显示「待处理操作（N）」按钮与模态框，列出待处理任务并允许「继续」或「取消」。继续只接受校验通过的记录（每种任务类型严格校验参数前缀与必要参数）；若原进程仍存活（`process_alive=true`）则拒绝操作并提示等待。恢复的破坏性操作（删除数据集、删除本地内容、永久清空回收站）继续前会按磁盘事实重新核对是否已完成，未完成则重新展示当前预览并再次确认；已完成的记录直接标记「已完成/无需再执行」并移除。恢复（restore）、编辑、重命名等非破坏操作继续前也会先核对当前实际状态（例如回收站条目是否仍存在）。继续后的任务保留原 `job-<N>` ID 避免碰撞。
-- **本地状态核实（K7）**：`catalog` 的 `local_state` 始终由 `components.tsv` 的 `local_status` 推导，`dataset.yaml` 中旧的显式 `local_state` 不再覆盖组件事实。`refresh` 会只读核实活跃组件（`downloaded`/`partial`）的内容根（文件或文件夹）是否存在，并输出组件级 `local_verified`（`true`/`false`/`null`）、`local_verified_at`、`local_verification_error` 与数据集级 `local_state_verified`、`last_verified_at`、`verification_warnings`。`local_verified=false` 表示登记为已下载/部分下载但未找到内容根，界面以警告态显示「登记状态待核实/待核实（缺文件）」，不会显示为绿色可用，也不会因此出现下载按钮（避免误覆盖）；本项只核对内容根是否存在，不逐文件重算哈希，完整校验使用 `omicsds verify --hash`。
-- **迁移自动归属（K7）**：`omicsds migrate apply` 在无歧义时自动生成 `component_files.tsv`：迁移数据集只有一个活跃组件时，全部迁移文件归该组件；有多个活跃组件时，只有每个组件都有非空且文件集合互不重叠的 `local_dir` 且文件能唯一匹配到对应目录，才生成逐文件归属。成功时同步设置活跃组件的 `bundle_id`、`local_dir`、`local_size_gib`，结果包含 `ownership_generated`、`ownership_rows`；无法唯一判断时不猜测归属，保留旧独占目录推断并在结果给出 `ownership_note`，需人工按实际文件补齐归属或拆分目录后再删除。
-
-可复用资产晋升（仅在用户确认后执行；不会删除源文件）：
-
-```powershell
-.venv\Scripts\omicsds.exe asset add `
-  --library X:\OmicsStore `
-  --source <稳定早期产物路径> `
-  --title "<标题>" --description "<用途>" --asset-type filtered_h5ad `
-  --derived-from <dataset_id> --project <项目> --run <run> --status reusable
-```
-
-完整设计见 [设计稿](docs/design/2026-12-25-组学数据管理方案设计稿.md)，实现进度见 [实现计划](docs/implementation-plan.md)。
-
-## DSH 插件
-
-插件是 `packages/dsh-plugin/` 下的独立 DSH bundle（`omicsds-dsh-plugin`）。在 DSH 的 Plugins 页面使用本地目录安装，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。
-
-- 界面直接使用 DSH 原生颜色、字体、输入与表面层，不引入独立主题；计数胶囊、标签、次要文字、边框与弹窗遮罩/阴影在浅色和深色主题下使用自适应对比度（浅色主题下不再出现白底白字或不可见胶囊）；
-- 插件 `1.0.0` 声明兼容 DSH `^0.3.0-rc.3 || ^0.4.0-alpha.2`（完整实机验证：`0.4.0-rc.1`；`0.3.0-rc.5` 轻量实机验证见下条）：Host 使用标准具名 `apply` + `inject: ['webServer']` 导出，待 HTTP 服务就绪后注册 27 条路由（新增只读 `/library/inspect` 用于登记已有库时预读库名称、按需分页读取组件下载文件清单的 `/dataset/downloads`、删除下载记录的 `/download/remove`，恢复崩溃前待处理写任务的 `POST /write-jobs/resolve`，本机邮件反馈的 `POST /open-mailto`，以及组件状态 `GET /components/status`、组件安装任务 `POST /components/install` 与更新检查 `GET /updates/check`），并沿用 DSH 的默认鉴权策略；
-- **首次使用门禁与自动安装**：每个插件在 `package.json` 的 `omicsds.toolchain` 中声明工具链契约：`version` 是安装/修复使用的 CLI 与 Skill 目标工具版本（当前 `1.0.0`），`compatible` 是插件兼容的 SemVer 范围（当前 `^1.0.0`，即 `>=1.0.0 <2.0.0`）。门禁只有一个判断点——CLI 与 Skill 是否都已安装且版本在兼容范围内（Host 计算 `ready`）；插件自身版本独立，只更新插件时只要工具仍在兼容范围内就无需重装。每个插件版本（首次安装或每次更新后）在没有该版本的通过记录时执行一次校验：首次读取状态期间显示中性的「正在检查本机组件状态…」页面（不是欢迎门禁）；若工具已经完整且兼容则直接通过并记录，若缺失或不在兼容范围内则只渲染欢迎/安装页，介绍 OmicsDS 的插件、Python CLI 与 Skill 三部分，并列出 Python 运行环境、CLI、Skill、DSH 版本状态与兼容范围；页面不提供跳过、稍后或关闭入口（Esc 也不关闭）。一旦工具完整且兼容，就把当前插件版本写入 `localStorage`（`omicsds.gatePassedVersion`）并记入当前客户端会话；在该插件版本周期内门禁不再出现——切出再切回、重新加载插件/页面、重启 DSH 都不会重新弹出欢迎门禁。**同版本周期内后台检测到 CLI/Skill 缺失或不再兼容时**，不会重新弹门禁，而是在主界面顶部显示「OmicsDS 组件需要修复」提示条与「修复组件」按钮；点击后打开修复对话框列出 Python/CLI/Skill 状态、兼容范围与目标工具版本，只安装/修复缺失或不兼容的组件，兼容的组件保留原样；成功后对话框自动关闭并提示已恢复兼容。后台检测仅在已通过插件版本且无安装任务运行时进行：每 30 秒静默请求一次状态，页面从隐藏变为可见时立即检查，页签隐藏时跳过。只有插件更新到新版本后（记录的通过版本与新插件版本不一致）才重新执行一次校验；若新插件兼容范围仍接受现有工具则自动通过，否则门禁出现并保持到 CLI 与 Skill 更新到兼容的工具链版本。开发调试如需在同版本下重新触发门禁，可移除该 `localStorage` 键。主按钮按缺失项显示「安装 CLI 与 Skill <工具目标版本> / 安装 Skill <工具目标版本> / 安装 CLI <工具目标版本>」；点击后 Host 在 `<home>/runtime/cli-venv` 创建隔离 venv，并通过 pip 安装 `omicsds==<工具目标版本>`（或用 `config.cliWheel`/`OMICSDS_CLI_WHEEL` 指定本地 wheel），同时把随插件打包的 Skill（版本等于工具目标版本）备份旧目录后复制到 `~/.agents/skills/omicsds/`（或 `config.skillDir`/`OMICSDS_SKILL_DIR`），校验新安装的 CLI 与 Skill 版本等于目标工具版本且落在兼容范围内才标记安装完成；已在兼容范围内的 CLI/Skill 不重装、不备份。安装任务单飞运行并显示阶段与错误；找不到 Python 3.10+、pip 失败、版本不符或 Skill 校验失败时门禁保持，提供可操作的中文错误与重试。详细日志与备份位于 `<home>/runtime/`；安装不会修改本地库数据。
-- **开发 / 自定义 CLI 与托管 CLI 的边界**：检测顺序为显式 `config.cli`/`OMICSDS_CLI`（自定义路径）→ 插件托管的 `<home>/runtime/cli-venv` → 仓库 `.venv`（开发用可编辑安装）→ PATH 中的 `omicsds`。可编辑安装与自定义路径不会在安装或修复时被覆盖；CLI 版本在兼容范围内时门禁/修复只补齐缺失或不兼容的 Skill，不创建托管 venv、不重装 CLI。可编辑或 PATH 中的 CLI 不在兼容范围内时，用户点击安装会在确认后创建并使用托管 CLI（不删除原安装）；显式自定义 CLI 不在兼容范围内时门禁与 Host 都拒绝自动替换，并提示把该 CLI 更新到兼容范围或移除自定义路径配置。版本与更新页对非托管 CLI 标注「开发/自定义安装，自动更新已跳过」；只有托管 CLI 会在用户确认的安装/修复中按目标工具版本更新。
-- **版本策略、兼容范围与更新检查**：CLI 与 Skill 作为同一套工具链以工具版本号成对发布（当前 `1.0.0`）；DSH 插件有独立版本号，并通过 `package.json.omicsds.toolchain` 声明其可用的 CLI/Skill 兼容范围与默认目标工具版本；`release.json` 每个 release 同样携带 `toolchain` 字段。只更新插件（如插件 `1.0.1`/`1.1.0`）可保持 `toolchain` 不变，用户现有 CLI/Skill 仍在兼容范围内时不会要求重装；只有插件需要新工具链时才提升 `toolchain.version`/`compatible` 并同步发布 CLI 与 Skill。旧清单缺少 `toolchain` 时安全回退为“目标=插件版本、范围仅匹配该精确版本”。点击「关于」中的版本按钮打开「版本与更新」子页，重新读取组件状态与 `release.json`（默认 `https://raw.githubusercontent.com/misteel/OmicsDS/main/release.json`，可用 `config.releaseUrl`/`OMICSDS_RELEASE_URL` 覆盖），按当前运行中的 DSH 版本与每个 release 的 `engines.dsh` 做 SemVer 兼容筛选（支持 `||`、空格比较、`^`/`~` 与预发布版本的同版本元组规则），取兼容的最高版本。发现更新时版本按钮前显示向上箭头并强调，关于按钮上显示更新标记；插件自身的更新引导用户去 DSH 的 Plugins → Installed（npm 安装副本会在打开列表时检查 registry 更新）或 Discover 插件市场完成，插件不覆盖自己的运行文件；插件升级到新版本后首次打开只重新校验一次——现有 CLI 与 Skill 仍在兼容范围内则自动通过，只有缺失或不兼容时才进入欢迎门禁并按新工具链目标安装/修复。清单请求只由 Host 发起，仅允许 HTTPS（本机回环地址允许 HTTP 用于测试），具有 8 秒默认超时（可用 `config.updateTimeoutMs` 调整）、大小与结构校验，不后台轮询。
-- **旧版 DSH 0.3.x 轻量兼容**：不需要维护两套 Host/Client、新增依赖或构建分支。DSH 0.3.x 同代 Cordis 4.2.1/Loader 1.2.1 与 0.4 一样接受当前具名 `apply` + `inject: ['webServer']`；Client 使用的 `slots`、`uiWorkspace` 与 `--dsw-alias-*` 变量均延续自 0.3.x 时代接口，`desktopFiles`/`uiWorkspace` 仍为可选服务。2026-12-28 使用隔离的 `DSH_HOME` 在 DSH `0.3.0-rc.5` web profile + Chrome 中验证：原 `^0.4.0-alpha.2` 声明会被跳过，扩展后的声明通过版本检查并进入配置；旧版 Web 启动后 `/omicsds/api/health` 返回 200，侧栏插件面板（显示名现为「OmicsDS」）与「添加库」弹窗渲染正常。声明的 `0.3.0-rc.3`/`rc.4` 未单独启动验收（与 rc.5 共用 Cordis 4.2.1/Loader 1.2.1）；0.3.x 的完整数据读写、下载/删除、打开文件夹与桌面版目录选择器未做端到端验收，原生目录选择器在本次浏览器模式测试中停留在「选择中…」（可手填路径）。若要对外表述为“0.3.x 完整实测支持”，需先在旧版 Desktop 环境补做这些验收；
-- **性能、后台任务与状态保持**：进入页面时直接读取本地目录缓存，不触发全库扫描；轻量写入走“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台派生任务”：编辑信息、重命名、新建/登记库提交后前端立即返回，不等待磁盘；由 Host 后台队列执行真实写入，成功后再排队重建 `INDEX.xlsx` 或扫描新库，连续任务合并。若后台写入失败，前端自动重新读取缓存并回滚乐观修改，同时提示错误；后台任务进行中可继续浏览和编辑。主滚动区预留稳定滚动条槽并限制横向溢出，切换「概览 / 内容 / 版本 / 可复用资产」不会因滚动条出现而横向跳动；切到其他页面再回来会立即恢复原库范围、分类、搜索、筛选、排序、当前详情与详情页签，并恢复列表/详情/编辑的滚动位置；组件门禁通过记录按插件版本持久化（`localStorage` + 模块内存），同一版本周期内切回面板、重载页面或重启 DSH 都直接进入主界面，不再出现欢迎门禁（首次校验期间仅显示中性检查状态），后台每 30 秒静默刷新组件状态：同一插件版本周期内若发现 CLI/Skill 缺失或不再兼容，主界面顶部显示「OmicsDS 组件需要修复」提示条与「修复组件」对话框（不会重新弹出欢迎门禁），修复完成后提示自动消失；安装任务与更新检查结果同样在模块内缓存；后台请求不会因切出而取消；从数据集详情返回列表时恢复离开前的滚动位置。下载完成后由独立 CLI 进程更新元数据并刷新目录；`component_files.tsv` 的同组件路径嵌套校验采用祖先路径集合的线性检查，避免大量归属记录导致长时间刷新等待；界面在目录更新完成前在下载按钮内显示加载动画；
-- **顶部刷新按钮兼作后台状态指示**：右上角保持紧凑尺寸，无任务时显示「刷新」，可手动启动后台刷新；只要有元数据后台任务（保存/重命名/创建库/登记库/扫描库/刷新/更新索引/删除/恢复/清空回收站）进行中，按钮内只显示加载动画并禁用重复触发，不显示状态文字，列表仍可操作；下载任务由旁边的下载图标单独指示，不再和元数据任务混用刷新按钮。完成或失败通过右下角提示反馈。标题下的统计行也不追加后台状态文字；
-- **右上角下载目录与常驻回收站**：新增常驻下载图标按钮，点击展开「下载目录」面板，列出每个下载任务的数据集、组件、所属库、状态、进度条、字节/当前文件/连接或重试阶段说明与错误，并可直接暂停、继续、取消下载或重试下载；每张卡片带常亮浅红底的垃圾桶图标按钮删除该任务记录（进行中记录禁用，需先暂停或取消），面板顶部提供浅红底文字按钮「删除全部记录」（保留进行中任务）；无任务时面板显示空状态。有排队中/下载中任务时，下载图标中的箭头做向下循环动画并在按钮角标显示进行中数量；暂停、失败或已完成但无进行中任务时图标静止。回收站按钮也始终显示（带垃圾桶图标，有回收站条目时附数量胶囊），即使为空也可打开弹窗查看空状态；
-- **自动检测磁盘与目录变化**：页面可见时每 2.5 秒轻量检查目录快照、注册表与各库标记文件，不扫描数据文件；进入页面/读取缓存与生成修订签名只读取 SSD 上的注册表与 `catalog.json`，不触碰外置数据盘；轮询中的库标记存在性检查改为异步非阻塞，不卡住 Host 事件循环，也不让进入页面等待休眠硬盘唤醒。插拔库自动更新在线/离线状态；Agent/Skill 用 CLI 新增、编辑、下载或登记数据并刷新目录后，打开中的插件自动更新列表，不弹确认横幅、不需要手动点「刷新」。发现状态变化或点击「刷新」时只启动后台任务并立即返回，后台任务期间右上角按钮只显示加载动画，任务完成后再读取新快照。自动任务失败后短暂退避再重试，切到后台时暂停检查；即使外置硬盘处于休眠，第一次写入也由后台队列等待磁盘唤醒并完成，前端不再等待；
-- **顶部库范围**始终并列显示「所有库」及每个已登记库，并带数据集数量：在线状态只显示绿色圆点，不显示“在线”文字；离线库保留状态点并额外标注「离线」。点击即可切换范围。库是平等的数据位置，没有默认库或主从角色。在线库标签在悬停（或键盘聚焦到按钮）时显示右侧铅笔重命名图标，选中但未悬停时不常显；不新增顶部按钮，悬停提示只显示「重命名」。点击后直接在标签原位切换为名称输入框与确认/取消按钮，不弹出对话框；Enter 确认、Esc 取消；名称没有变化时只退出编辑，不提交后台任务。它只修改该库的**显示名称**：名称同时写入本机注册表和库内 `.omics-library/library.yaml`，并同步更新生成说明与本地目录缓存中的显示名；确认时只处理这些小文件，不扫描数据集、不重建 `INDEX.xlsx`，因此不必等待数据盘。不重命名磁盘文件夹、不改库 ID 或数据集路径。名称随库标记保存，换电脑登记该库时沿用同一名称；离线库不显示重命名入口；
-- **列表按列组织**：数据集（标题、来源与紧凑论文引用）、数据类型、物种、可用内容、大小；跨库查看「所有库」且存在多个库时增加「所在库」列。物种在列表、筛选与详情中统一显示元数据中的英文/拉丁学名，不再映射成中文俗名；日常列表不再显示内部 ID，搜索仍可命中，详情页以「内部 ID」说明其用途。数据类型优先使用元数据 `data_type`，未填写时再从 Assay 概括；标题中已有的类型前缀只在展示层拆到独立列，元数据原文不改写；
-- 工具区只保留两行：第一行左侧为「全部 / 公共数据 / 私有数据」三个大类，右侧为搜索框；第二行直接内联显示「数据类型」与「物种」两个下拉筛选，最右侧是排序，不再显示结果数量或“筛选”按钮。大类切换复用添加库弹窗同款分段控件（独立选中块、轻量过渡、浅/深主题清晰）；所有下拉（筛选、排序与编辑表单）替换为 DSH 原生风格的自定义可访问列表菜单：圆角触发器带箭头与旋转过渡，弹出层使用 `--dsw-alias-bg-layer-1`/`--dsw-alias-bg-base` 混合的深色中性表面（深色主题下比卡片更深）、细边框、圆角与阴影，选中项有品牌色勾选，支持方向键/Home/End/Enter/Space/Esc/首字母定位与点击外部关闭；编辑表单中的数据类型/物种同时改用该菜单。不按所属类型、Assay 或标签细分，也不把原始数据、资料待补、多版本等内部信息当作顶层分类；关键词高亮与库范围联动保留；
-- **可编辑信息**：详情页「编辑信息」在页面内切换到表单，不弹窗；可修改名称（必填）、数据类型（必填，自定义下拉菜单列出全部已有类型，并可选「输入新类型…」）、Assay、物种、标签、简短简介与完整说明；字段均预填当前值，简短简介会回填详情当前显示的文本（旧数据由完整说明自动提炼的版本也会带入），物种以英文/拉丁学名下拉菜单添加，可连续追加多个、移除或输入其他名称。除名称与数据类型外均可留空；点击保存/按确认时先与初始值比较，**没有任何字段变化则只退出编辑，不发送请求、不入队、不触发索引重建**；有变化时保存不等待硬盘，列表、详情、搜索与筛选立即按新值更新（乐观更新），后台队列随后写 `dataset.yaml` 并就地更新目录缓存中的该数据集记录，再重建 `INDEX.xlsx`；若后台写入失败自动回滚并提示。ID、来源、Accession、论文引文、文件内容、路径、本地状态、组件与资产不会被此表单修改；详情返回按钮使用线性箭头图标，文案为「返回列表」（编辑页为「返回详情」）；进入详情、切换页签、编辑表单与弹窗内容使用轻量淡入/位移动画，系统减少动态效果时停用；
-- **本地文件链接**：在线库详情右上角「打开数据文件夹」直接打开主 bundle 的 `bundles/<bundle_id>/files/`；展开已下载或部分下载的组件可点「打开所在文件夹」，按 `local_dir` 进入组件文件目录。Host 只允许打开已登记、在线库中通过 catalog 与路径校验且实际存在的目录，并校验 `local_dir` 与真实路径均位于该 bundle 的 `files/` 内，再经 DSH `desktopFiles` 服务交给桌面文件管理器；离线、目录缺失或环境不支持时以浮层说明。详情操作区按钮间距与顶部操作区统一为 8px；
-- **内容下载与本地内容删除**：详情「内容」页签中，未下载且可下载的内容（已登记 `downloads.tsv` 静态源或带有效 `bulk_source` 运行时来源）在组件行右侧显示圆角长方形下载按钮（沿用原有按钮样式）：空闲显示「下载」，已暂停显示「继续下载」，失败显示「重试下载」；点击后等待响应、排队、解析来源清单或准备下载时，按钮内显示与「刷新」相同的旋转加载动画；只有真正有数据进入后才切换为同尺寸的百分比圆环（圆环按实际进度填充并显示百分比数字，不再旋转加载）；下载完成并等待目录/录入更新时重新显示旋转加载动画；失败原因仍在展开区与悬停提示中给出。详情页签同一行右侧的批量入口显示带下载图标的「可下载（N）」按钮（不额外占用内容区顶部空间，页签轨道不显示滚动条）；即使数据集内已有其他组件正在下载，仍可对剩余未下载组件发起批量下载，并在候选含任一超过 1 GiB 的文件或预计总量超过 1 GiB（包括静态清单合计）时弹出确认框。已下载/部分下载的内容提供「删除本地内容」。单个内容下载前无需确认弹窗或选择代理；点击批量入口时，若任一文件超过 1 GiB 或候选预计总量超过 1 GiB，会先弹窗列出全部下载项并默认全选，由用户勾选确认后再创建任务，不满足大文件/大总量条件时直接提交。任务自动检测网络；内容展开后可查看静态文件清单、文件数、已知大小与 SHA-256 覆盖情况，带 `bulk_source` 的组件显示「运行时批量获取 · 预计 N 个文件 · 预计下载大小约 X」，并标明下载时解析官方清单并校验文件数与总字节，若同时保留静态清单则标为兜底；未逐文件登记时区域标题为「获取方式」，按 `download_source_status` 显示具体状态（如「文件较多，仅提供来源页」「原始 reads，请手动或 Agent 协助下载」「受控访问，无公开直链」），并在同一区域给出来源页面链接；不提供一键下载的原始 reads 同时提示从来源页面手动下载或由 Agent 协助下载，下载后可用 `omicsds ingest` 录入；已下载且有文件归属的组件可展开查看「归属于此内容的 N 个文件」。已下载/部分下载组件在展开区显示「下载源」的文件数、已知大小、SHA-256 覆盖情况与文件清单（运行时来源显示预计文件数与大小），并提示删除本地内容后可重新下载。未登记逐文件直链且不可运行时获取的原始 reads 或超过 20 个文件的组件显示「预计下载大小约 X」（来自已核对的预计文件数与总字节，未知则不显示）与获取说明；有直接清单的组件在下载前显示文件数与已登记大小，大小未知时明确标注「已知至少」。`local_status=unknown` 的组件显示为「待核实」并带悬停说明（尚未核实本地是否存在，可能未下载、未逐项核对或需受控访问）。来源链接按资源类型与编号生成可区分标签（如 `ENCODE · ENCSR...`、`GEO · GSE...`、`PRIDE · PXD...`、`ENA · ERP...`、`BioStudies · E-MTAB-...`、`PubMed · PMID`、`DOI · ...`、`CELLxGENE · 集合 ...`），重名时追加序号，悬停显示完整 URL。下载开始前检查目标盘容量，不足时直接中止；常规进度提示不显示代理地址、协议、端口或目标盘可用空间（仅容量不足等错误中报告需要/可用字节）；下载目录面板保留任务状态文字、当前文件、连接/重试阶段说明与错误，并可「暂停」「取消下载」「继续下载」「重试下载」，每张卡片右上提供常亮浅红底的垃圾桶图标按钮删除该记录，面板顶部提供浅红底文字按钮「删除全部记录」（保留进行中任务）。下载任务独立于元数据队列，由持久化 JSON 任务文件驱动独立 CLI 进程；切出页面不会取消任务，返回后仍显示同一进度直至完成。运行时解析与文件下载共用同一代理 opener，静态与运行时来源遇到连接中断都会在任务内自动从 `.part` 续传：仅连续 5 次重试均无新字节时才标记失败等待手动重试（等待按 2/4/8/16/30 秒递增），某次续传收到新字节即清零无进展计数并继续；下载成功后自动写入 `component_files.tsv`；关闭 DSH 时任务与 `.part` 保留，只有重新打开插件且库在线时才自动接续。进行中或已暂停的下载会阻止同一内容/数据集的删除，完成后目录缓存与索引自动刷新。删除本地内容后，目录已刷新的旧下载任务不会再被当作“等待目录更新”，组件按钮恢复为可下载，批量入口的剩余可下载数量也包含该组件。离线库不显示下载与删除入口；
-- **删除二次确认与回收站**：详情右上角「删除数据集」与组件「删除本地内容」按钮使用常亮的浅红底色便于识别；点击后先请求安全预览，弹窗简短展示将删除的内容 bundle/文件数、需保留的 `derived/` 可复用资产，仅在不可删除时展开具体原因；只有点击明确的「确认删除数据集」/「确认删除本地内容」才提交后台任务；点击删除入口或确认删除后按钮内会显示旋转加载动画；确认删除后前端立即按成功删除更新界面（组件变为未下载、数据集移出列表）并关闭弹窗，实际删除交给后台队列，由右上角刷新按钮展示后台进行状态；后台失败时自动重读目录回滚乐观更新并提示错误。删除确认弹窗保持简短：只显示删除对象、将删除的文件数与大小，以及可展开的文件清单，不再重复内部 bundle/manifest 说明；删除本地内容即使同时移除空 bundle，也只重置该组件的本地状态，组件名称、用途、来源与下载清单仍保留，之后可重新下载；删除整个数据集并恢复时同样保留组件信息。旧数据没有文件归属且目录重叠或包含其他组件内容时禁止删除并提示拆分到独立文件夹/独立 bundle；同一文件重复归属、同一组件跨 bundle、内容根相等或嵌套会被归属表校验拒绝。删除完成后数据集从列表消失；右上角始终常驻「回收站」按钮（有内容时附数量），弹窗展示已删除数据集的标题、ID、所在库、删除时间与已删除内容大小，可「恢复」到原库列表，恢复后组件为未下载状态并保留下载清单；离线库的回收站条目禁用恢复并提示先连接磁盘。弹窗底部提供「清空回收站（N）」，仅统计在线库条目；点击后进入二次确认页，列出各库将永久删除的壳子数量，确认后由后台清空在线库回收站，离线库条目保留。详情工具栏不再放置复制 ID/引用/路径按钮；
-- **待处理操作与状态提示**：存在上次退出前尚未完成的写任务时，顶部显示「待处理操作（N）」按钮（有记录时常驻，可关闭模态后再次打开）；模态列出任务类型、对象、状态与时间，提供「继续」与「取消」，键盘焦点约束在弹窗内、Esc 关闭不执行操作，破坏性操作继续时先展示当前预览与可展开清单，需二次确认。原进程仍在运行（`process_alive`）时禁止继续或取消并提示等待。下载按钮在任务处于提交阶段时显示「正在完成最后写入」且暂停/取消失效；目录刷新失败时组件与批量入口保留「目录待刷新/刷新失败」提示并支持重试刷新；本地状态核实为缺失时列表/详情显示「登记状态待核实」警告与「最近核实」时间，不冒充可用状态。
-- **通知不打断浏览**：保存、下载控制、手动刷新等短暂反馈显示在右下角浮层，不占页面布局、不挤动内容、不拦截点击；只有离线、目录读取失败或跨库重复等需要用户知晓的持续状态才保留顶部提示条；
-- 可复用资产只属于对应数据集，在详情页签内显示来源、项目、Run、状态与复用说明；主界面不再设独立的资产浏览页；
-- 右上角只保留一个「添加库」按钮（空状态也使用同一按钮），打开模态后在顶部用分段选项切换「新建空库 / 登记已有库」，调用 `omicsds` CLI（确认后入队执行，只初始化/登记，不搬数据）。两种模式都有「库根目录」与「库名称」：新建为空时按路径/文件夹名预填；登记已有库输入或选择路径后由 Host 只读调用 `omicsds library inspect` 读取库内标记名称并预填（读不到有效标记时回落文件夹名），用户可修改且手动修改后不再被自动覆盖；`library register --name` 在名称与库内标记不同时复用重命名流程，仅修改显示名称并同步库标记/注册表/README，不移动文件夹、不改库 ID 或数据。两种模式共用同一张卡片尺寸与底部操作区，切换时不再改变卡片高度，只播放轻量淡入/位移动画；卡片在“减少动态效果”下停用动画。路径既可手动填写，也可点击「选择文件夹…」调用 DSH 原生目录选择器；模态使用半透明模糊遮罩保留页面上下文。新建空库只核对名称与路径，不询问库角色或默认库；最终确认仍在模态内完成，可返回修改并保留输入，Esc 关闭；确认后对话框立即关闭、不等硬盘，刷新按钮切换为加载动画；创建成功后新库标签自动出现并选中，登记成功后先出现库标签并继续后台扫描，数据集完成后自动显示，失败则提示且保留原状态；
-- 插件自动发现 CLI 的顺序：显式 `config.cli` / 环境变量 `OMICSDS_CLI`（自定义路径，始终优先且不会被自动替换）→ 插件托管的 `<home>/runtime/cli-venv` → 仓库 `.venv`（开发用可编辑安装）→ PATH 中的 `omicsds`。数据目录注册表与托管运行环境默认位于 `%LOCALAPPDATA%\OmicsDS`（非 Windows 为 `~/.local/share/omicsds`，或 `OMICSDS_HOME`）。可用 `config.python`/`OMICSDS_PYTHON` 指定 Python 3.10+，`config.skillDir`/`OMICSDS_SKILL_DIR` 指定 Skill 目录，`config.cliWheel`/`OMICSDS_CLI_WHEEL` 指定本地 CLI wheel，`config.pipIndexUrl`/`OMICSDS_PIP_INDEX_URL` 指定 pip 镜像源，`config.releaseUrl`/`OMICSDS_RELEASE_URL` 指定更新清单地址。
-
-## 数据管理 Skill
-
-Skill 自 `1.0.0` 起在 frontmatter 中声明 `version: 1.0.0`，与 CLI 同属工具链版本（二者保持同步）；DSH 插件版本独立，并通过 `package.json.omicsds.toolchain` 声明兼容范围；插件包内置一份与 `skills/omicsds/` 字节一致的副本（`packages/dsh-plugin/skill/omicsds/`）。普通用户通过欢迎门禁或主界面「修复组件」安装/修复时，Host 会自动备份旧目录并把内置 Skill 写入技能目录，无需手动复制；开发或手动安装时，把 `skills/omicsds/` 复制到 Agent 的 skills 目录（本机为 `~/.agents/skills/omicsds/`，也可用 `config.skillDir`/`OMICSDS_SKILL_DIR` 指定），新会话即可在技能目录中看到 `omicsds`，在对话中输入 `/omicsds` 即可调用。它会指导 Agent 使用 `omicsds` 做本地核查、复用检查、按主题式标题与短文案规范写元数据、统一用英文/拉丁学名记录物种、登记完整的未下载内容、运行时批量来源与静态直链清单、录入后刷新目录以及给出收尾建议。Skill 同时写明并发写入与锁的约束（同库写操作排队，不要用多个子代理/终端/DSH 窗口并行写同一库或同一数据集）、迁移自动归属与状态核实口径、K2/K3 下载停止与刷新状态行为、K6 重定向限制，以及重启后待处理写任务需用户确认的流程。下载支持 `bulk_source` 运行时批量来源优先、`downloads.tsv` 静态逐文件直链兜底；SRA/ENA 等超限、受控、私有或未纳入运行时模式的来源不提供一键下载，需从来源页面手动下载或由 Agent 协助下载后通过 `omicsds ingest` 录入；联网核对直接地址属于单独的数据核查任务。删除数据集、删除本地内容、恢复回收站、永久清空回收站前都必须先展示预览或条目并经用户明确确认，实际执行时才使用 `--yes`。数据集标题只保留简洁研究主题，不照搬论文标题，也不把 accession、样本数、交付编号或文件清单写进标题；这些细节分别保留在 `study`、`accession`、`summary` 与组件字段中。Skill 还要求 Agent 在需要与用户讨论或请用户决定时优先调用选择框（DSH 中为 `ask_user_question`）给出选项与推荐，而不是用开放式文字反复询问；可复用资产（derived 资产）由 Agent 主动判断并给出推荐，实际晋升（`omicsds asset add`）必须经用户明确确认。
-
-## 仓库边界
-
-- 本仓库只包含程序、模板、通用文档和脱敏示例；`audit/`（私有盘点、决策记录）已被 `.gitignore` 排除。
-- 不提交真实组学数据、合作项目资料、本机路径、密钥或大文件。
-- 用户数据保存在各自的本地库中，由用户自行管理。
+- [1.0.0 发行说明](docs/release-notes-1.0.0.md)：功能、安装、升级、回滚与已知限制
+- [DSH 插件详细说明](packages/dsh-plugin/docs/DETAIL.md)：界面行为、组件安装/修复、更新检查与 Host 接口
+- [关于页与版本更新设计](docs/superpowers/specs/2026-12-28-omicsds-about-page-design.md)
+- [发布准备计划](docs/release-readiness-plan.md) · [实施记录](docs/implementation-plan.md)
+- [更新清单](release.json) · [DSH 插件索引](index.json)
 
 ## 开发
 
 ```powershell
-.venv\Scripts\python -m unittest discover -s tests -v
-node tests/test_dsh_plugin.mjs
-node tests/test_dsh_plugin_components.mjs
-node tests/test_dsh_plugin_write_recovery.mjs
-node tests/test_dsh_plugin_download_refresh.mjs
-node tests/test_dsh_plugin_client_recovery.mjs
-node tests/test_dsh_plugin_workflow.mjs
-node tests/test_skill_contract.mjs
-node tests/test_license_contract.mjs
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .
+.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## License
+Node 测试位于 `tests/test_*.mjs`，可逐个运行，例如：
 
-GPL-3.0-or-later
+```powershell
+node tests/test_client_ui_contract.mjs
+node tests/test_dsh_plugin_components.mjs
+node tests/test_dsh_plugin.mjs
+```
 
-Copyright (C) 2026 misteel.
+开发插件时，可在 DSH 的 Plugins 页面安装本地 `packages/dsh-plugin/` 目录，或由 Agent 通过 `plugin_manager install_bundle` 安装该目录。环境变量（`OMICSDS_HOME`、`OMICSDS_CLI`、`OMICSDS_PYTHON`、`OMICSDS_SKILL_DIR`、`OMICSDS_RELEASE_URL` 等）与内部实现细节见插件 [DETAIL](packages/dsh-plugin/docs/DETAIL.md)。
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE) for the full license text.
+构建发布物：
+
+```powershell
+.venv\Scripts\python.exe -m build
+.venv\Scripts\python.exe -m twine check dist\*
+cd packages\dsh-plugin
+npm.cmd pack
+```
+
+## 贡献与反馈
+
+- 问题反馈与功能建议：[GitHub Issues](https://github.com/misteel/OmicsDS/issues)
+- 提交问题时请勿包含真实库路径、数据内容、访问令牌或其他敏感信息。
+
+## 许可证
+
+[GPL-3.0-or-later](LICENSE) © 2026 misteel.
+
+Copyright (C) 2026 misteel. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE) for the full license text.
