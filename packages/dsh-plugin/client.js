@@ -2485,6 +2485,7 @@ window.__ModuleLoader__.load({
       const [actionBusy, setActionBusy] = React.useState(false);
       const [aboutOpen, setAboutOpen] = React.useState(false);
       const [aboutView, setAboutView] = React.useState('home');
+      const [introTab, setIntroTab] = React.useState('concept');
       const [aboutInfo, setAboutInfo] = React.useState({ status: 'idle', data: null });
       const [feedbackKind, setFeedbackKind] = React.useState('bug');
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
@@ -2499,6 +2500,7 @@ window.__ModuleLoader__.load({
       const closeAbout = React.useCallback(() => {
         setAboutOpen(false);
         setAboutView('home');
+        setIntroTab('concept');
         setFeedbackKind('bug');
         setFeedbackTitle('');
         setFeedbackDetails('');
@@ -2513,12 +2515,14 @@ window.__ModuleLoader__.load({
       const openAbout = React.useCallback(() => {
         setDownloadPanelOpen(false);
         setAboutView('home');
+        setIntroTab('concept');
         setAboutInfo({ status: 'idle', data: null });
         setAboutOpen(true);
       }, []);
       const openAboutView = React.useCallback((view) => {
         aboutReturnFocusRef.current = view;
         setFeedbackError('');
+        if (view === 'intro') setIntroTab('concept');
         setAboutView(view);
       }, []);
       const backToAbout = React.useCallback(() => {
@@ -3652,7 +3656,10 @@ window.__ModuleLoader__.load({
       const aboutVersion = aboutVersionLabel(aboutInfo);
       const aboutUrls = aboutGithubUrls(aboutInfo);
       const feedbackEmail = aboutFeedbackEmail();
-      const aboutViewTitle = aboutView === 'privacy' ? '隐私声明' : aboutView === 'feedback' ? '问题反馈' : '关于 OmicsDS';
+      const aboutViewTitle = aboutView === 'privacy' ? '隐私声明'
+        : aboutView === 'feedback' ? '问题反馈'
+          : aboutView === 'intro' ? (introTab === 'tutorial' ? '使用教程' : '产品介绍')
+            : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
@@ -3708,6 +3715,16 @@ window.__ModuleLoader__.load({
           }, aboutVersion),
           h('div', { className: 'od-about-pair' },
             h('button', {
+              type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'intro',
+              onClick: () => openAboutView('intro'),
+            }, '产品介绍'),
+            h('a', {
+              className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
+              title: '在浏览器打开 GitHub 仓库',
+            }, 'GitHub 仓库'),
+          ),
+          h('div', { className: 'od-about-pair' },
+            h('button', {
               type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'privacy',
               onClick: () => openAboutView('privacy'),
             }, '隐私声明'),
@@ -3716,10 +3733,6 @@ window.__ModuleLoader__.load({
               onClick: () => openAboutView('feedback'),
             }, '问题反馈'),
           ),
-          h('a', {
-            className: 'od-about-linkbtn', href: aboutUrls.repository, target: '_blank', rel: 'noreferrer noopener',
-            title: '在浏览器打开 GitHub 仓库',
-          }, 'GitHub 仓库'),
           h('div', { className: 'od-about-contactrow' },
             h('button', {
               type: 'button', className: 'od-about-linkbtn od-about-mailbtn',
@@ -3747,6 +3760,46 @@ window.__ModuleLoader__.load({
           ),
           h('p', null, '本插件不会额外收集遥测或使用统计，也不会在反馈中自动附带本地路径、数据集名称或文件内容。'),
         ),
+      );
+      const introConcept = h(React.Fragment, null,
+        h('p', { className: 'od-about-lead' }, '我们的目的是让生物医学科研人员能够高效和规范化管理分析过程中的大容量组学数据，告别既杂乱又爆满的硬盘。'),
+        h('p', null, 'OmicsDS 是一个本地优先的组学数据管理工具，把数据集、组件、来源和分析产出整理成可查询、可追溯的库，并让不再需要的本地文件能够安全释放。'),
+        h('h3', null, '管理理念'),
+        h('ul', null,
+          h('li', null, '规范先于堆积：数据进入库时就登记来源、类型、物种、组件与版本关系，方便自己或团队之后快速找到并理解数据。'),
+          h('li', null, '原始数据有边界：整理信息和编辑元数据通过明确入口完成，不随意移动或覆盖原始数据文件。'),
+          h('li', null, '磁盘可释放：不再需要的本地内容可以删除并释放空间，组件信息和可用来源保留，之后可重新下载或由 Agent 重新获取。'),
+        ),
+        h('h3', null, '运行逻辑'),
+        h('ul', null,
+          h('li', null, '以“库”为单位：每个库是一个独立的数据根目录，可包含公共数据集、自有/合作数据集以及可复用分析资产；本机注册表记录各库的位置与状态。'),
+          h('li', null, 'Agent、Skill 与 CLI 协作：Agent 理解需求并决定步骤，omics-data-steward Skill 约束流程，omicsds CLI 在本地执行查询、下载、登记、校验和受控整理。'),
+          h('li', null, '插件提供可视化与确认：OmicsDS 插件按本地缓存展示库与数据集，提供筛选、详情、信息编辑、下载控制和回收站操作；扫描与写入在后台完成。'),
+        ),
+      );
+      const introTutorial = h(React.Fragment, null,
+        h('p', null, '按下面的顺序开始使用 OmicsDS。'),
+        h('ol', null,
+          h('li', null, h('strong', null, '添加库：'), '在面板右上角点击“添加库”，新建空库或登记已有库；库是后续所有数据集与资产的根目录。'),
+          h('li', null, h('strong', null, '录入数据：'), '在对话中告诉 Agent 你的目标，例如“帮我把这个目录里的组学数据登记到 OmicsDS”；Agent 会按 Skill 规范使用 CLI 完成整理、下载、录入与校验。'),
+          h('li', null, h('strong', null, '浏览与筛选：'), '在顶部切换库和“全部 / 公共数据 / 私有数据”，按数据类型、物种筛选，或搜索名称、ID、论文与标签；点击数据集进入详情。'),
+          h('li', null, h('strong', null, '下载与清理：'), '在详情页开始下载，在右上角“下载目录”查看进度、暂停、继续或取消；删除本地内容会释放文件但保留组件信息，删除数据集会先进入“回收站”，可恢复或清空。'),
+        ),
+        h('p', null, '需要更多帮助时，可通过“问题反馈”联系开发者，或查看“GitHub 仓库”中的项目文档。'),
+      );
+      const introView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('div', { className: 'od-mode-switch od-about-kinds', role: 'group', 'aria-label': '产品介绍内容' },
+          h('button', {
+            type: 'button', className: `od-mode-tab${introTab === 'concept' ? ' od-mode-tab-on' : ''}`,
+            'aria-pressed': introTab === 'concept', onClick: () => setIntroTab('concept'),
+          }, '产品介绍'),
+          h('button', {
+            type: 'button', className: `od-mode-tab${introTab === 'tutorial' ? ' od-mode-tab-on' : ''}`,
+            'aria-pressed': introTab === 'tutorial', onClick: () => setIntroTab('tutorial'),
+          }, '使用教程'),
+        ),
+        h('div', { className: 'od-about-copy' }, introTab === 'tutorial' ? introTutorial : introConcept),
       );
       const feedbackView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
@@ -3802,7 +3855,10 @@ window.__ModuleLoader__.load({
         h('div', {
           className: `od-about-body od-modal-modebody${aboutView === 'home' ? '' : ' od-about-body-detail'}`,
         },
-          aboutView === 'privacy' ? privacyView : (aboutView === 'feedback' ? feedbackView : aboutHome),
+          aboutView === 'privacy' ? privacyView
+            : aboutView === 'feedback' ? feedbackView
+              : aboutView === 'intro' ? introView
+                : aboutHome,
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -4664,7 +4720,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-linkbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
 .od-about-linkbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
 .od-about-pair { display: flex; align-items: stretch; gap: 8px; width: 100%; }
-.od-about-pair .od-about-linkbtn { flex: 1; width: auto; min-width: 0; padding-left: 8px; padding-right: 8px; }
+.od-about-pair .od-about-linkbtn { flex: 1; width: auto; min-width: 0; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
 .od-about-mailbtn { gap: 6px; }
 .od-about-mailicon { flex: none; }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
@@ -4678,7 +4734,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy p { margin: 0; }
 .od-about-copy .od-about-lead { color: var(--dsw-alias-label-primary); font-weight: 550; }
 .od-about-copy h3 { margin: 3px 0 0; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
-.od-about-copy ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
+.od-about-copy ul, .od-about-copy ol { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.od-about-copy ul { padding-left: 18px; }
+.od-about-copy ol { padding-left: 20px; }
+.od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
 .od-about-form { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
 .od-about-kinds { max-width: 100%; }

@@ -45,6 +45,10 @@ assert.ok(source.includes("'od-about-linkbtn'"), 'About page should render compa
 assert.match(source, /\.od-about-linkbtn \{[^}]*border: 0;/, 'Placeholder About buttons must be borderless');
 assert.match(source, /\.od-about-links \{[^}]*width: min\(176px, 100%\)/, 'About buttons should be narrower than the old full-width stack');
 assert.ok(source.includes("'隐私声明'"), 'About page should use the label 隐私声明');
+assert.ok(source.includes("'产品介绍'") && source.includes("'使用教程'") && source.includes("'管理理念'") && source.includes("'运行逻辑'"), 'Product introduction page should cover philosophy, logic, and tutorial');
+assert.ok(source.includes('我们的目的是让生物医学科研人员能够高效和规范化管理分析过程中的大容量组学数据，告别既杂乱又爆满的硬盘。'), 'Product introduction should keep the user-provided purpose statement');
+assert.ok(source.includes("introTab === 'tutorial' ? introTutorial : introConcept") && source.includes("setIntroTab('tutorial')") && source.includes("setIntroTab('concept')"), 'Product introduction and tutorial should be switchable with buttons');
+assert.ok(!source.includes("openAboutView('tutorial')"), 'Tutorial should live inside the product introduction page, not as a separate About entry');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
 assert.ok(source.includes('onSubmit: submitFeedback'), 'Feedback form should submit through its handler');
 assert.ok(source.includes('通过 GitHub Issue 提交') && source.includes('给开发者发邮件'), 'Feedback form should offer GitHub Issue and email actions');
@@ -59,7 +63,13 @@ assert.ok(source.includes('可在打开的链接中上传视频或图片以帮�
 assert.ok(!source.includes('联系方式（可选）') && !source.includes('feedbackContact'), 'Feedback form should not collect a reporter contact');
 assert.ok(!source.includes('feedbackConsent') && !source.includes('我确认反馈中不包含') && !source.includes('od-about-consent') && !source.includes('请先确认反馈中不包含'), 'Feedback form should not ask for the removed sensitive-information confirmation');
 assert.ok(!source.includes('由 OmicsDS 关于页预填'), 'Feedback body should not include the removed footer statement');
-assert.ok(source.includes("className: 'od-about-pair'") && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Privacy and feedback should share one row');
+assert.ok((source.match(/className: 'od-about-pair'/g) || []).length === 2 && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Intro/GitHub and privacy/feedback should each share one row');
+{
+  const homeSource = source.slice(source.indexOf('const aboutHome ='), source.indexOf('const privacyView ='));
+  assert.ok(homeSource.indexOf("'产品介绍'") < homeSource.indexOf("'GitHub 仓库'")
+    && homeSource.indexOf("'GitHub 仓库'") < homeSource.indexOf("'隐私声明'")
+    && homeSource.indexOf("'隐私声明'") < homeSource.indexOf("'问题反馈'"), 'Home entries should be ordered intro + GitHub repository, then privacy + feedback');
+}
 assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact developer should pair the button with a compact placeholder button');
 assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactrow')
   && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Placeholder should sit right of contact developer, below the GitHub repository link');
