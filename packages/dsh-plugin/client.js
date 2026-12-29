@@ -3802,7 +3802,7 @@ window.__ModuleLoader__.load({
               type: 'button', className: 'od-about-tipbtn', 'data-about-action': 'tip',
               'aria-label': '赞赏支持',
               onClick: () => openAboutView('tip'),
-            }, h(TipGemIcon),
+            }, h('span', { className: 'od-tipbtn-shine', 'aria-hidden': true }), h(TipGemIcon),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-a', 'aria-hidden': true }),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-b', 'aria-hidden': true }),
               h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-c', 'aria-hidden': true }),
@@ -3890,11 +3890,9 @@ window.__ModuleLoader__.load({
       const tipQrAlt = tipPlatform === 'wechat'
         ? '微信赞赏码'
         : (tipHasPreset ? `支付宝 ¥${tipAmount} 固定金额收款码` : '支付宝通用收款码');
-      const tipQrCaption = tipPlatform === 'wechat'
-        ? '赞赏支持 OmicsDS'
-        : tipHasPreset
-          ? `¥${tipAmount}`
-          : '';
+      const tipQrCaption = tipPlatform === 'alipay' && tipHasPreset
+        ? `¥${tipAmount}`
+        : '赞赏支持 OmicsDS';
       const tipView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('div', { className: 'od-mode-switch od-about-kinds od-tip-platforms', role: 'group', 'aria-label': '赞赏平台' },
@@ -4863,13 +4861,13 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
 .od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
     @keyframes od-tipbtn-breathe { 0%, 100% { box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); } 50% { box-shadow: 0 3px 16px rgba(92, 63, 255, .58), 0 0 24px rgba(255, 139, 216, .4), inset 0 1px 0 rgba(255, 255, 255, .3); } }
-    @keyframes od-tipbtn-spin { to { transform: rotate(360deg); } }
-    @keyframes od-tipbtn-shine { 0%, 55% { transform: translateX(-160%) rotate(18deg); opacity: 0; } 65% { opacity: 1; } 85%, 100% { transform: translateX(160%) rotate(18deg); opacity: 0; } }
-    @keyframes od-tipbtn-float { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-1px) rotate(2deg); } }
-    @keyframes od-tipbtn-twinkle { 0%, 100% { transform: scale(.55) rotate(0deg); opacity: .55; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+    @keyframes od-tipbtn-shine { 0%, 55% { transform: translateX(-160%) skewX(-18deg); opacity: 0; } 65% { opacity: 1; } 85%, 100% { transform: translateX(320%) skewX(-18deg); opacity: 0; } }
+    @keyframes od-tipbtn-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+    @keyframes od-tipbtn-twinkle { 0%, 100% { transform: scale(.55); opacity: .55; } 50% { transform: scale(1.15); opacity: 1; } }
     .od-about-tipbtn { position: relative; isolation: isolate; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 10px; background: linear-gradient(145deg, #2a1a63 0%, #103c52 55%, #54204a 100%); color: #fff; font: inherit; line-height: 1; cursor: pointer; overflow: visible; box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); animation: od-tipbtn-breathe 3.8s ease-in-out infinite; transition: transform .18s ease, filter .2s ease; }
-    .od-about-tipbtn::before { content: ''; position: absolute; inset: -1.5px; border-radius: 11.5px; padding: 1.5px; background: conic-gradient(from 0deg, #8b6cff, #36e6d2, #ffe08a, #ff8bd8, #8b6cff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; animation: od-tipbtn-spin 5.5s linear infinite; pointer-events: none; z-index: 2; }
-    .od-about-tipbtn::after { content: ''; position: absolute; inset: 0; border-radius: 10px; background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, .58) 48%, transparent 68%); clip-path: inset(0 round 10px); opacity: 0; animation: od-tipbtn-shine 4.8s ease-in-out infinite; pointer-events: none; z-index: 3; }
+    .od-about-tipbtn::before { content: ''; position: absolute; inset: -1.5px; border-radius: 11.5px; padding: 1.5px; background: conic-gradient(from 0deg, #8b6cff, #36e6d2, #ffe08a, #ff8bd8, #8b6cff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; pointer-events: none; z-index: 2; }
+    .od-tipbtn-shine { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; pointer-events: none; z-index: 3; }
+    .od-tipbtn-shine::after { content: ''; position: absolute; top: -30%; bottom: -30%; left: 0; width: 42%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .58), transparent); opacity: 0; animation: od-tipbtn-shine 4.8s ease-in-out infinite; }
     .od-about-tipbtn:hover { transform: translateY(-1px) scale(1.08); filter: brightness(1.1) saturate(1.1); box-shadow: 0 5px 18px rgba(92, 63, 255, .55), 0 0 26px rgba(255, 139, 216, .45), inset 0 1px 0 rgba(255, 255, 255, .32); }
     .od-about-tipbtn:active { transform: translateY(0) scale(.95); }
     .od-tipbtn-gem { position: relative; z-index: 1; display: block; filter: drop-shadow(0 0 4px rgba(255, 224, 138, .65)); animation: od-tipbtn-float 3.2s ease-in-out infinite; pointer-events: none; }
@@ -5012,8 +5010,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-about-tipbtn::before, .od-about-tipbtn::after, .od-tipbtn-gem, .od-tipbtn-spark { animation: none; }
-      .od-about-tipbtn::after { display: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-gem, .od-tipbtn-spark { animation: none; }
+      .od-tipbtn-shine { display: none; }
     }
     /* Dark-theme overrides that the DSH token set does not yet cover. */
     body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }

@@ -90,11 +90,14 @@ assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactro
   && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Tip button should sit right of contact developer, below the GitHub repository link');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
 assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'aria-label': '赞赏支持'")
-  && source.includes('h(TipGemIcon)') && source.includes('od-tipbtn-spark-a'), 'Developer row should show a decorated gem tip button');
+  && source.includes('h(TipGemIcon)') && source.includes('od-tipbtn-spark-a') && source.includes('od-tipbtn-shine'), 'Developer row should show a decorated gem tip button');
 assert.ok(!source.includes('HeartIcon') && !source.includes("title: '赞赏支持'"), 'Tip button should have no heart or hover tooltip');
 assert.match(source, /\.od-about-tipbtn \{[^}]*background: linear-gradient/, 'Tip button should have a jewel background');
-assert.match(source, /\.od-about-tipbtn::before \{[^}]*animation: od-tipbtn-spin/, 'Tip button should have an animated rim');
-assert.match(source, /\.od-about-tipbtn::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
+assert.match(source, /\.od-about-tipbtn::before \{[^}]*background: conic-gradient/, 'Tip button should have an iridescent rim');
+const tipButtonCss = source.slice(source.indexOf('@keyframes od-tipbtn-breathe'), source.indexOf('.od-tipbtn-spark-c'));
+assert.ok(!source.includes('od-tipbtn-spin') && !tipButtonCss.includes('rotate('), 'Tip button should not spin');
+assert.match(source, /\.od-tipbtn-shine \{[^}]*overflow: hidden;/, 'Tip button shine should be clipped inside the button');
+assert.match(source, /\.od-tipbtn-shine::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
 assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');
 assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
 const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf('const feedbackView ='));
@@ -107,6 +110,7 @@ const tipCaptionSource = source.slice(source.indexOf('const tipQrCaption ='), so
 assert.ok(!source.includes('请扫码后手动输入金额') && !source.includes('手动输入金额'), 'Tip page should not prompt for manual amount entry');
 assert.ok(tipCaptionSource.includes("'赞赏支持 OmicsDS'") && !tipCaptionSource.includes('微信扫一扫'), 'WeChat caption should only show 赞赏支持 OmicsDS');
 assert.ok(tipCaptionSource.includes('? `¥${tipAmount}`') && !tipCaptionSource.includes('支付宝扫一扫') && !tipCaptionSource.includes('支付宝通用收款码') && !tipCaptionSource.includes('请选择金额'), 'Alipay caption should only show the preset amount');
+assert.ok(tipCaptionSource.includes(": '赞赏支持 OmicsDS'"), 'Alipay should fall back to 赞赏支持 OmicsDS when no preset amount is shown');
 assert.ok(source.includes("const [tipPlatform, setTipPlatform] = React.useState('alipay')") && source.includes("setTipPlatform('alipay'); setTipAmount(null);"), 'Tip page should open on Alipay by default');
 assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 5, 10, 20]')
   && source.includes("className: 'od-tip-amounts'")
