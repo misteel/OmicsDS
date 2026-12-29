@@ -327,8 +327,8 @@ try {
   assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version …');
   assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version —');
   assert.equal(
-    aboutVersionLabel({ status: 'ready', data: { plugin_version: '0.5.15' } }),
-    'Version 0.5.15',
+    aboutVersionLabel({ status: 'ready', data: { plugin_version: '1.0.0' } }),
+    'Version 1.0.0',
   );
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version —');
   const wechatQr = tipQrSelection('wechat', 5);

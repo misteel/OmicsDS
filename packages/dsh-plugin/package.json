@@ -1,6 +1,6 @@
 {
   "name": "omicsds-dsh-plugin",
-  "version": "0.5.15",
+  "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
   "type": "module",
