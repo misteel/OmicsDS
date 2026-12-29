@@ -46,7 +46,10 @@ assert.match(source, /\.od-about-linkbtn \{[^}]*border: 0;/, 'Placeholder About 
 assert.match(source, /\.od-about-links \{[^}]*width: min\(176px, 100%\)/, 'About buttons should be narrower than the old full-width stack');
 assert.ok(source.includes("'隐私声明'"), 'About page should use the label 隐私声明');
 assert.ok(source.includes("'产品介绍'") && source.includes("'使用教程'") && source.includes("'管理理念'") && source.includes("'运行逻辑'"), 'Product introduction page should cover philosophy, logic, and tutorial');
-assert.ok(source.includes('我们的目的是让生物医学科研人员能够高效和规范化管理分析过程中的大容量组学数据，告别既杂乱又爆满的硬盘。'), 'Product introduction should keep the user-provided purpose statement');
+assert.ok(source.includes('我们的目的是让生物医学科研人员能够高效和规范化管理分析过程中的大容量组学数据，告别杂乱且爆满的硬盘。'), 'Product introduction should keep the updated purpose statement');
+assert.ok(source.includes('Agent协助+本地优先') && source.includes('将数据集解构并整理成可视化、可查询、可追溯的结构化库'), 'Product introduction should describe Agent-assisted local-first management and the structured library');
+assert.ok(source.includes("'解放工作区："), 'Management philosophy should include freeing the workspace');
+assert.ok(source.includes("'使用场景'") && source.includes("'整理已有的大量杂乱数据：") && source.includes("'基本流程'"), 'Tutorial should include usage scenarios for existing messy accumulated data and the basic workflow');
 assert.ok(source.includes("introTab === 'tutorial' ? introTutorial : introConcept") && source.includes("setIntroTab('tutorial')") && source.includes("setIntroTab('concept')"), 'Product introduction and tutorial should be switchable with buttons');
 assert.ok(!source.includes("openAboutView('tutorial')"), 'Tutorial should live inside the product introduction page, not as a separate About entry');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
