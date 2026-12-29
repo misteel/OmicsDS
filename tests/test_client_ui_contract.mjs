@@ -122,11 +122,50 @@ assert.ok(aboutModalSource.includes("aboutView === 'thanks' ? 'od-modal-head od-
 assert.ok(aboutModalSource.includes("h('h2', { className: 'od-thanks-sr', id: 'od-about-title' }, aboutViewTitle)")
   && !thanksSource.includes('buttonRef: aboutBackRef') && !thanksSource.includes('返回关于'),
   'Thanks page should remove the visible 致用户 header title and keep only an accessible dialog label');
-assert.ok(source.includes('const [thanksSwitchOn, setThanksSwitchOn] = React.useState(false);')
-  && aboutModalSource.includes("role: 'switch', 'aria-checked': thanksSwitchOn ? 'true' : 'false'")
-  && aboutModalSource.includes("'aria-label': '附加功能开关'")
-  && aboutModalSource.includes('onClick: () => setThanksSwitchOn((on) => !on)'),
-  'Thanks header should include a small default-off switch button next to 返回关于');
+assert.ok(source.includes('const [snowEggOn, setSnowEggOn] = React.useState(readSnowEggOn);')
+  && aboutModalSource.includes("role: 'switch', 'aria-checked': snowEggOn ? 'true' : 'false'")
+  && aboutModalSource.includes("'aria-label': '下雪彩蛋开关'")
+  && aboutModalSource.includes('setSnowEggOn((on) => {') && aboutModalSource.includes('writeSnowEggOn(next);'),
+  'Thanks header should include a small default-off snow easter egg switch next to 返回关于');
+const closeAboutSource = source.slice(source.indexOf('const closeAbout = React.useCallback'), source.indexOf('const openAbout = React.useCallback'));
+const openAboutSource = source.slice(source.indexOf('const openAbout = React.useCallback'), source.indexOf('const openAboutView = React.useCallback'));
+assert.ok(!closeAboutSource.includes('setSnowEggOn(false)') && !openAboutSource.includes('setSnowEggOn(false)'), 'Snow easter egg should stay enabled when returning to the plugin page or reopening About');
+assert.ok(source.includes("const SNOW_EGG_STORAGE_KEY = 'omicsds.thanksSnowOn';")
+  && source.includes("const SNOW_ELAPSED_STORAGE_KEY = 'omicsds.thanksSnowElapsed';")
+  && source.includes('function readSnowEggOn()') && source.includes('function writeSnowEggOn(on)')
+  && source.includes('function readSnowElapsed()') && source.includes('function writeSnowElapsed(seconds)'),
+  'Snow switch and accumulation time should persist in local storage across plugin view switches');
+const snowLayerSource = source.slice(source.indexOf('function SnowLayer('), source.indexOf('function ThanksButtonSnow()'));
+assert.ok(source.includes('function SnowLayer({ paused = false })')
+  && snowLayerSource.includes("const root = canvas.closest('.od-root');")
+  && snowLayerSource.includes("canvas.getContext('2d')")
+  && snowLayerSource.includes("root.addEventListener('scroll', onScroll, true)")
+  && snowLayerSource.includes('new ResizeObserver(')
+  && snowLayerSource.includes('requestAnimationFrame(frame)'),
+  'Snow easter egg should run a viewport-clipped canvas snow simulation bound to the plugin root');
+assert.ok(snowLayerSource.includes('const CONTROL_SELECTOR =') && snowLayerSource.includes('const TEXT_SELECTOR =') && snowLayerSource.includes('const PANEL_SELECTOR =')
+  && snowLayerSource.includes('document.createRange()') && snowLayerSource.includes('getClientRects()')
+  && snowLayerSource.includes("ensureState(el, 'text'") && snowLayerSource.includes("ensureState(el, 'control'") && snowLayerSource.includes("ensureState(el, 'panel'")
+  && snowLayerSource.includes('let elapsed = readSnowElapsed();')
+  && snowLayerSource.includes('hit.st.bonus = Math.min(0.35, hit.st.bonus + hit.st.hitGain)')
+  && snowLayerSource.includes('const amount = Math.min(1, elapsed * s.st.rate + s.st.bonus);')
+  && snowLayerSource.includes('elapsed += dt;') && snowLayerSource.includes('writeSnowElapsed(elapsed);')
+  && snowLayerSource.includes('if (readSnowEggOn()) writeSnowElapsed(elapsed);')
+  && snowLayerSource.includes('drawCap(surfaces[i])') && snowLayerSource.includes('drawFlake(snowflakes[i])'),
+  'Snow should accumulate gradually on buttons, text lines and panels from persisted elapsed time, boosted by landing flakes');
+assert.ok(snowLayerSource.includes('if (now - lastPaint < 32) return;') && snowLayerSource.includes('dpr = Math.min(1.5, window.devicePixelRatio || 1);')
+  && snowLayerSource.includes('now - lastScan > 1500') && snowLayerSource.includes('const fontSizes = new WeakMap();'),
+  'Snow animation should stay light on the renderer: ~30fps, capped pixel ratio, throttled rescans and cached font sizes');
+assert.ok(snowLayerSource.includes("if (el.closest('.od-list') && !el.classList.contains('od-list')) continue;")
+  && snowLayerSource.includes("if (pausedRef.current) {") && snowLayerSource.includes('surfaces = [];'),
+  'Dataset list internals should never accumulate snow, and scanning should defer until back on the plugin page');
+assert.ok((source.match(/snowEggOn \? h\(SnowLayer, \{ paused: aboutOpen \}\) : null/g) || []).length === 2, 'Plugin root should mount the snow layer only while the easter egg switch is on and pause it behind About');
+assert.ok(source.includes('.od-snow-layer { position: absolute; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; }')
+  && source.includes('.od-snow-paused { opacity: 0; visibility: hidden; }')
+  && source.includes('.od-snow-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }')
+  && /\.od-root \{[^}]*position: relative;[^}]*display: flex;/.test(source),
+  'Snow overlay should be clipped to the plugin root, sit above plugin UI, ignore pointer events and pause cleanly');
+assert.ok(snowLayerSource.includes("window.matchMedia('(prefers-reduced-motion: reduce)').matches") && source.includes('.od-snow-layer { display: none; }'), 'Reduced motion should disable the snow simulation');
 assert.ok(source.includes('.od-thanks-headtools { display: flex; align-items: center; gap: 8px; min-width: 0; }')
   && /\.od-thanks-switch \{[^}]*width: 34px;[^}]*height: 20px;/.test(source)
   && source.includes('.od-thanks-switch-on .od-thanks-switch-knob { transform: translateX(14px);')

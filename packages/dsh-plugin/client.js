@@ -1499,6 +1499,384 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const SNOW_EGG_STORAGE_KEY = 'omicsds.thanksSnowOn';
+    const SNOW_ELAPSED_STORAGE_KEY = 'omicsds.thanksSnowElapsed';
+    function readSnowEggOn() {
+      try {
+        return window.localStorage.getItem(SNOW_EGG_STORAGE_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+    function writeSnowEggOn(on) {
+      try {
+        if (on) {
+          window.localStorage.setItem(SNOW_EGG_STORAGE_KEY, '1');
+          window.localStorage.removeItem(SNOW_ELAPSED_STORAGE_KEY);
+        } else {
+          window.localStorage.removeItem(SNOW_EGG_STORAGE_KEY);
+          window.localStorage.removeItem(SNOW_ELAPSED_STORAGE_KEY);
+        }
+      } catch {
+        /* Storage may be unavailable; the in-memory switch state still works for this session. */
+      }
+    }
+    function readSnowElapsed() {
+      try {
+        const value = Number(window.localStorage.getItem(SNOW_ELAPSED_STORAGE_KEY));
+        return Number.isFinite(value) && value > 0 ? Math.min(86400, value) : 0;
+      } catch {
+        return 0;
+      }
+    }
+    function writeSnowElapsed(seconds) {
+      try {
+        window.localStorage.setItem(SNOW_ELAPSED_STORAGE_KEY, String(Math.round(seconds * 10) / 10));
+      } catch {
+        /* Best effort persistence; snow still works without storage. */
+      }
+    }
+
+    function SnowLayer({ paused = false }) {
+      const canvasRef = React.useRef(null);
+      const pausedRef = React.useRef(paused);
+      pausedRef.current = paused;
+      React.useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return undefined;
+        const root = canvas.closest('.od-root');
+        if (!root) return undefined;
+        if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return undefined;
+
+        const CONTROL_SELECTOR = '.od-btn, .od-linkbtn, .od-chip, .od-tag, .od-tab, .od-mode-tab, .od-category, .od-libtab, .od-menutrigger, .od-iconbtn, .od-refreshbtn, .od-aboutbtn, .od-linkchip, .od-pendingwrites-btn, .od-morebtn, .od-input, .od-pickbtn, .od-edit-full, .od-closebtn, .od-species-chip';
+        const TEXT_SELECTOR = '.od-title, .od-sub, .od-section-title, .od-row-title, .od-row-paper, .od-detail-title, .od-detail-status, .od-empty-title, .od-label, .od-eyebrow, .od-lead, .od-asset-title, .od-comp-name, .od-listhead, .od-filter-label, .od-muted, .od-hint, .od-type-name, .od-cell-size, .od-cell-species, .od-truncate, .od-ready-detail, .od-row-assets, .od-fact-k, .od-fact-v';
+        const PANEL_SELECTOR = '.od-list, .od-empty, .od-notice, .od-tabpanel, .od-section, .od-editor-body, .od-asset, .od-comp, .od-block, .od-row, .od-download-pop, .od-menu-pop, .od-group';
+        const ALL_SELECTOR = `${CONTROL_SELECTOR}, ${TEXT_SELECTOR}, ${PANEL_SELECTOR}`;
+        const rand = (a, b) => a + Math.random() * (b - a);
+        const hash = (n) => {
+          const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+          return x - Math.floor(x);
+        };
+        const states = new WeakMap();
+        const fontSizes = new WeakMap();
+        const snowflakes = [];
+        let surfaces = [];
+        let elapsed = readSnowElapsed();
+        let cssW = 0;
+        let cssH = 0;
+        let dpr = 1;
+        let raf = 0;
+        let lastTime = 0;
+        let lastPaint = 0;
+        let lastScan = 0;
+        let persistAt = 0;
+        let scrollRaf = 0;
+
+        const sprite = document.createElement('canvas');
+        sprite.width = 64;
+        sprite.height = 64;
+        const spriteCtx = sprite.getContext('2d');
+        const spriteReady = Boolean(spriteCtx);
+        if (spriteCtx) {
+          const glow = spriteCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+          glow.addColorStop(0, 'rgba(255, 255, 255, 1)');
+          glow.addColorStop(0.42, 'rgba(255, 255, 255, 0.88)');
+          glow.addColorStop(0.75, 'rgba(245, 251, 255, 0.32)');
+          glow.addColorStop(1, 'rgba(235, 248, 255, 0)');
+          spriteCtx.fillStyle = glow;
+          spriteCtx.fillRect(0, 0, 64, 64);
+        }
+
+        const applySize = () => {
+          const w = root.clientWidth;
+          const hgt = root.clientHeight;
+          if (!w || !hgt) {
+            cssW = 0;
+            cssH = 0;
+            return false;
+          }
+          dpr = Math.min(1.5, window.devicePixelRatio || 1);
+          cssW = w;
+          cssH = hgt;
+          const pw = Math.max(1, Math.round(w * dpr));
+          const ph = Math.max(1, Math.round(hgt * dpr));
+          if (canvas.width !== pw || canvas.height !== ph) {
+            canvas.width = pw;
+            canvas.height = ph;
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          return true;
+        };
+
+        const spawnFlake = (f, fromTop) => {
+          if (!cssW || !cssH) return;
+          f.x = rand(-10, cssW + 10);
+          f.y = fromTop ? rand(-30, -6) : rand(-20, cssH * 0.96);
+          const big = Math.random() < 0.17;
+          f.r = big ? rand(2.6, 4.8) : rand(0.75, 2.2);
+          f.soft = big;
+          f.vy = big ? rand(16, 30) : rand(26, 54);
+          f.drift = rand(-7, 7);
+          f.sway = rand(5, 17);
+          f.swaySpeed = rand(0.6, 1.6);
+          f.phase = rand(0, Math.PI * 2);
+          f.alpha = big ? rand(0.42, 0.72) : rand(0.65, 0.96);
+        };
+
+        const ensureFlakes = () => {
+          const target = Math.max(40, Math.min(100, Math.round((cssW * cssH) / 14000)));
+          while (snowflakes.length < target) {
+            const f = {};
+            spawnFlake(f, false);
+            snowflakes.push(f);
+          }
+          if (snowflakes.length > target) snowflakes.length = target;
+        };
+
+        const ensureState = (el, kind, rate, maxT, hitGain) => {
+          let st = states.get(el);
+          if (!st) {
+            st = { kind, rate, maxT, hitGain, bonus: 0, seed: rand(1, 997) };
+            states.set(el, st);
+          }
+          return st;
+        };
+
+        const scan = () => {
+          if (!cssW || !cssH) return;
+          const rootRect = root.getBoundingClientRect();
+          const next = [];
+          const nodes = root.querySelectorAll(ALL_SELECTOR);
+          let count = 0;
+          for (const el of nodes) {
+            if (count > 520) break;
+            if (el.closest('.od-snow-layer, .od-modal-backdrop, .od-toast')) continue;
+            if (el.closest('.od-list') && !el.classList.contains('od-list')) continue;
+            const isControl = el.matches(CONTROL_SELECTOR);
+            const isText = !isControl && el.matches(TEXT_SELECTOR);
+            const isPanel = !isControl && !isText && el.matches(PANEL_SELECTOR);
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 8 || rect.height < 8) continue;
+            if (rect.bottom < rootRect.top - 4 || rect.top > rootRect.bottom + 4 || rect.right < rootRect.left - 2 || rect.left > rootRect.right + 2) continue;
+            if (isText) {
+              if (el.closest(CONTROL_SELECTOR)) continue;
+              if (!(el.textContent || '').trim()) continue;
+              const st = ensureState(el, 'text', 1 / 68, 2.6, 0.003);
+              let fontSize = fontSizes.get(el);
+              if (!fontSize) {
+                fontSize = parseFloat(window.getComputedStyle(el).fontSize) || 13;
+                fontSizes.set(el, fontSize);
+              }
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              const lines = Array.from(range.getClientRects()).filter((r) => r.width >= 10 && r.height >= 6 && r.height <= 60 && r.bottom > rootRect.top - 2 && r.top < rootRect.bottom + 2);
+              const used = [];
+              let lineIndex = 0;
+              for (const r of lines) {
+                if (lineIndex >= 3) break;
+                const lx = r.left - rootRect.left;
+                const ly = r.top - rootRect.top;
+                if (lx + r.width < 2 || lx > cssW - 2) continue;
+                if (used.some((u) => Math.abs(u.x - lx) < 5 && Math.abs(u.y - ly) < 5)) continue;
+                used.push({ x: lx, y: ly });
+                const drop = Math.max(0, Math.min(3, (r.height - fontSize) * 0.45));
+                count += 1;
+                next.push({ st, kind: 'text', x: lx, y: ly + drop, w: r.width, h: r.height, maxT: st.maxT, minCov: 0.35, maxCov: 0.98, inset: 0, seed: st.seed + lineIndex * 13.7 });
+                lineIndex += 1;
+              }
+              continue;
+            }
+            const x = rect.left - rootRect.left;
+            const y = rect.top - rootRect.top;
+            if (isControl) {
+              const narrow = rect.width < 46 || rect.height < 26;
+              const st = ensureState(el, 'control', narrow ? 1 / 62 : 1 / 52, narrow ? 3.2 : 4.8, narrow ? 0.004 : 0.006);
+              const inset = Math.min(8, Math.max(2, rect.height * 0.26));
+              count += 1;
+              next.push({ st, kind: 'control', x, y, w: rect.width, h: rect.height, maxT: st.maxT, minCov: 0.34, maxCov: 0.95, inset, seed: st.seed });
+            } else if (isPanel) {
+              const isRow = el.classList.contains('od-row');
+              const isPop = el.matches('.od-download-pop, .od-menu-pop');
+              const maxT = isRow ? 2.3 : (isPop ? 4.2 : (el.classList.contains('od-notice') ? 4.4 : 5.4));
+              const st = ensureState(el, 'panel', isRow ? 1 / 105 : 1 / 72, maxT, isRow ? 0.0025 : 0.004);
+              count += 1;
+              next.push({ st, kind: 'panel', x, y, w: rect.width, h: rect.height, maxT, minCov: isRow ? 0.2 : 0.16, maxCov: isRow ? 0.72 : 0.9, inset: isRow ? 10 : 8, seed: st.seed });
+            }
+          }
+          next.sort((a, b) => a.y - b.y || a.x - b.x);
+          surfaces = next;
+        };
+
+        const drawCap = (s) => {
+          const amount = Math.min(1, elapsed * s.st.rate + s.st.bonus);
+          if (amount <= 0.012) return;
+          const ease = 1 - Math.pow(1 - amount, 1.35);
+          const thick = s.maxT * ease;
+          if (thick < 0.45) return;
+          const cover = s.minCov + (s.maxCov - s.minCov) * (1 - Math.pow(1 - amount, 1.25));
+          const avail = Math.max(0, s.w - s.inset * 2);
+          const capW = avail * cover;
+          if (capW < 6) return;
+          const room = Math.max(0, avail - capW);
+          const x1 = s.x + s.inset + Math.min(room, Math.max(0, room / 2 + (hash(s.seed + 19.7) - 0.5) * avail * 0.24));
+          const y = s.y;
+          const seed = s.seed;
+          const lobes = Math.max(2, Math.min(7, Math.round(capW / 26)));
+          const minH = s.kind === 'text' ? 0.35 : 0.52;
+          ctx.beginPath();
+          ctx.moveTo(x1, y + thick * 0.34);
+          for (let i = 0; i < lobes; i += 1) {
+            const a = x1 + (capW * i) / lobes;
+            const b = x1 + (capW * (i + 1)) / lobes;
+            const mid = (a + b) / 2;
+            const h = thick * (minH + (1.04 - minH) * hash(seed + i * 7.31));
+            ctx.quadraticCurveTo(mid, y - h * 1.12, b, y - thick * 0.2);
+          }
+          const drips = 3 + Math.min(5, Math.floor(capW / 42));
+          for (let i = drips; i >= 0; i -= 1) {
+            const bx = x1 + (capW * i) / drips;
+            const by = y + thick * (0.38 + 0.25 * hash(seed + i * 5.17 + 2));
+            ctx.lineTo(bx, by);
+          }
+          ctx.quadraticCurveTo(x1 - thick * 0.35, y + thick * 0.4, x1, y + thick * 0.34);
+          ctx.closePath();
+          const grad = ctx.createLinearGradient(0, y - thick * 1.1, 0, y + thick * 0.7);
+          grad.addColorStop(0, 'rgba(255, 255, 255, 0.97)');
+          grad.addColorStop(0.58, 'rgba(246, 252, 255, 0.95)');
+          grad.addColorStop(1, 'rgba(196, 227, 250, 0.9)');
+          ctx.fillStyle = grad;
+          ctx.fill();
+          if (s.kind === 'text') {
+            ctx.strokeStyle = 'rgba(120, 166, 205, 0.25)';
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+          }
+        };
+
+        const drawFlake = (f) => {
+          if (f.soft && spriteReady) {
+            const size = f.r * 4.4;
+            ctx.globalAlpha = f.alpha;
+            ctx.drawImage(sprite, f.x - size / 2, f.y - size / 2, size, size);
+            ctx.globalAlpha = 1;
+          } else {
+            ctx.globalAlpha = f.alpha;
+            ctx.fillStyle = '#f8fdff';
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+        };
+
+        const frame = (now) => {
+          raf = window.requestAnimationFrame(frame);
+          if (pausedRef.current || document.visibilityState === 'hidden') {
+            lastTime = now;
+            return;
+          }
+          if (!cssW || !cssH || !canvas.isConnected) {
+            lastTime = now;
+            return;
+          }
+          if (now - lastPaint < 32) return;
+          let dt = (now - lastTime) / 1000;
+          lastTime = now;
+          lastPaint = now;
+          if (!Number.isFinite(dt) || dt < 0) dt = 0;
+          dt = Math.min(0.05, dt);
+          if (!lastScan || now - lastScan > 1500) {
+            scan();
+            lastScan = now;
+          }
+          for (const f of snowflakes) {
+            const prevY = f.y;
+            f.phase += dt * f.swaySpeed;
+            f.x += (f.drift + Math.sin(f.phase) * f.sway) * dt;
+            f.y += f.vy * dt;
+            if (f.x < -18) f.x = cssW + 18;
+            else if (f.x > cssW + 18) f.x = -18;
+            let hit = null;
+            for (let i = 0; i < surfaces.length; i += 1) {
+              const s = surfaces[i];
+              if (s.y < prevY - 1.5) continue;
+              if (s.y > f.y) break;
+              if (f.x < s.x + s.inset || f.x > s.x + s.w - s.inset) continue;
+              hit = s;
+              break;
+            }
+            if (hit) {
+              hit.st.bonus = Math.min(0.35, hit.st.bonus + hit.st.hitGain);
+              spawnFlake(f, true);
+            } else if (f.y > cssH + 12) {
+              spawnFlake(f, true);
+            }
+          }
+          elapsed += dt;
+          if (now - persistAt > 900) {
+            persistAt = now;
+            writeSnowElapsed(elapsed);
+          }
+          ctx.clearRect(0, 0, cssW, cssH);
+          for (let i = 0; i < surfaces.length; i += 1) drawCap(surfaces[i]);
+          for (let i = 0; i < snowflakes.length; i += 1) drawFlake(snowflakes[i]);
+        };
+
+        const refresh = () => {
+          if (!applySize()) return;
+          ensureFlakes();
+          if (pausedRef.current) {
+            surfaces = [];
+            lastScan = 0;
+            return;
+          }
+          scan();
+          lastScan = performance.now();
+        };
+        refresh();
+        let resizeObserver = null;
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObserver = new ResizeObserver(() => {
+            if (applySize()) {
+              ensureFlakes();
+              if (pausedRef.current) {
+                surfaces = [];
+                lastScan = 0;
+                return;
+              }
+              scan();
+              lastScan = performance.now();
+            }
+          });
+          resizeObserver.observe(root);
+        }
+        const onScroll = () => {
+          if (pausedRef.current || scrollRaf) return;
+          scrollRaf = window.requestAnimationFrame(() => {
+            scrollRaf = 0;
+            if (pausedRef.current) return;
+            scan();
+            lastScan = performance.now();
+          });
+        };
+        root.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', refresh);
+        raf = window.requestAnimationFrame(frame);
+        return () => {
+          if (readSnowEggOn()) writeSnowElapsed(elapsed);
+          window.cancelAnimationFrame(raf);
+          if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+          root.removeEventListener('scroll', onScroll, true);
+          window.removeEventListener('resize', refresh);
+          if (resizeObserver) resizeObserver.disconnect();
+        };
+      }, []);
+      return h('div', { className: `od-snow-layer${paused ? ' od-snow-paused' : ''}`, 'aria-hidden': true },
+        h('canvas', { ref: canvasRef, className: 'od-snow-canvas' }));
+    }
+
     function ThanksButtonSnow() {
       return h('svg', { className: 'od-thanks-btn-snow', viewBox: '0 0 200 22', preserveAspectRatio: 'none', 'aria-hidden': true },
         h('path', { d: 'M4 15 C3 9 12 6 22 8 C28 3 42 2 50 6 C58 2 72 2 80 6 C88 2 102 2 110 7 C118 3 132 3 140 7 C148 3 162 3 170 7 C178 4 191 5 195 10 C198 13 195 17 188 17 L180 17 C176 21 168 22 164 18 L150 18 C144 22 134 22 130 18 L116 18 C110 22 100 22 96 18 L82 18 C76 22 66 22 62 18 L48 18 C42 22 32 22 28 18 L15 18 C8 18 4 18 4 15 Z', fill: '#ffffff', opacity: '0.97' }),
@@ -3016,7 +3394,7 @@ window.__ModuleLoader__.load({
       const [feedbackTitle, setFeedbackTitle] = React.useState('');
       const [feedbackDetails, setFeedbackDetails] = React.useState('');
       const [feedbackError, setFeedbackError] = React.useState('');
-      const [thanksSwitchOn, setThanksSwitchOn] = React.useState(false);
+      const [snowEggOn, setSnowEggOn] = React.useState(readSnowEggOn);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
@@ -3033,7 +3411,6 @@ window.__ModuleLoader__.load({
         setFeedbackTitle('');
         setFeedbackDetails('');
         setFeedbackError('');
-        setThanksSwitchOn(false);
         requestAnimationFrame(() => {
           const trigger = aboutButtonRef.current;
           if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
@@ -3047,7 +3424,6 @@ window.__ModuleLoader__.load({
         setIntroTab('concept');
         setTipPlatform('alipay');
         setTipAmount(null);
-        setThanksSwitchOn(false);
         setAboutInfo({ status: 'idle', data: null });
         setAboutOpen(true);
       }, []);
@@ -4502,10 +4878,14 @@ window.__ModuleLoader__.load({
           aboutView === 'thanks' ? h('div', { className: 'od-thanks-headtools' },
             h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
             h('button', {
-              type: 'button', role: 'switch', 'aria-checked': thanksSwitchOn ? 'true' : 'false',
-              className: `od-thanks-switch${thanksSwitchOn ? ' od-thanks-switch-on' : ''}`,
-              'aria-label': '附加功能开关',
-              onClick: () => setThanksSwitchOn((on) => !on),
+              type: 'button', role: 'switch', 'aria-checked': snowEggOn ? 'true' : 'false',
+              className: `od-thanks-switch${snowEggOn ? ' od-thanks-switch-on' : ''}`,
+              'aria-label': '下雪彩蛋开关',
+              onClick: () => setSnowEggOn((on) => {
+                const next = !on;
+                writeSnowEggOn(next);
+                return next;
+              }),
             }, h('span', { className: 'od-thanks-switch-knob', 'aria-hidden': true })),
             h('h2', { className: 'od-thanks-sr', id: 'od-about-title' }, aboutViewTitle),
           ) : h('h2', { className: 'od-modal-title', id: 'od-about-title' }, aboutViewTitle),
@@ -4528,7 +4908,7 @@ window.__ModuleLoader__.load({
       )) : null;
 
       if (!state.catalog && state.loading) {
-        return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), aboutModal);
+        return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null, aboutModal);
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
@@ -5023,6 +5403,7 @@ window.__ModuleLoader__.load({
             }) : null,
           ),
         ),
+        snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null,
         dialogs,
         actionModal,
         writeModal,
@@ -5042,10 +5423,13 @@ window.__ModuleLoader__.load({
   --od-text-error: color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary));
   --od-shadow-sm: 0 4px 16px rgba(0, 0, 0, .16);
   --od-shadow-lg: 0 12px 34px rgba(0, 0, 0, .24), 0 2px 6px rgba(0, 0, 0, .10);
-  display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .od-root { color-scheme: light; }
 body[data-ds-dark-theme] .od-root { color-scheme: dark; }
+.od-snow-layer { position: absolute; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; }
+.od-snow-paused { opacity: 0; visibility: hidden; }
+.od-snow-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
 .od-head { position: relative; z-index: 10; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px 13px; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
@@ -5435,9 +5819,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     .od-thanks-switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; box-sizing: border-box; border-radius: 999px; border: 1px solid rgba(255, 224, 138, .32); background: rgba(255, 255, 255, .08); color: #fff7e6; font: inherit; cursor: pointer; transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }
     .od-thanks-switch:hover { border-color: rgba(255, 224, 138, .55); background: rgba(255, 255, 255, .14); }
     .od-thanks-switch-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(160deg, rgba(255, 247, 230, .85), rgba(255, 224, 138, .55)); box-shadow: 0 1px 3px rgba(0, 0, 0, .35); transition: transform .18s ease, background .18s ease; }
-    .od-thanks-switch-on { border-color: rgba(255, 247, 230, .9); background: linear-gradient(135deg, #ffe08a, #ffb347); box-shadow: 0 0 10px rgba(255, 209, 102, .5), inset 0 1px 0 rgba(255, 255, 255, .45); }
-    .od-thanks-switch-on .od-thanks-switch-knob { transform: translateX(14px); background: linear-gradient(160deg, #ffffff, #fff3d0); box-shadow: 0 1px 4px rgba(120, 70, 0, .4); }
-    .od-thanks-switch-on:hover { background: linear-gradient(135deg, #fff0b3, #ffc05c); border-color: #fff7e6; }
+    .od-thanks-switch-on { border-color: rgba(230, 247, 255, .95); background: linear-gradient(135deg, #f2fbff 0%, #a7e2ff 48%, #63bff7 100%); box-shadow: 0 0 12px rgba(150, 220, 255, .65), inset 0 1px 0 rgba(255, 255, 255, .7); }
+    .od-thanks-switch-on .od-thanks-switch-knob { transform: translateX(14px); background: radial-gradient(circle at 35% 30%, #ffffff, #dff4ff); box-shadow: 0 1px 4px rgba(30, 95, 140, .45); }
+    .od-thanks-switch-on:hover { background: linear-gradient(135deg, #f8fdff, #b9ebff 50%, #7ccaf9); border-color: #ffffff; }
     .od-modal-thanks .od-closebtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 224, 138, .35); background: rgba(255, 255, 255, .10); color: #fff7e6; line-height: 1; }
     .od-modal-thanks .od-closebtn:hover { background: rgba(255, 224, 138, .22); color: #fff; }
     .od-modal-thanks .od-modal-actions { display: none; }
@@ -5634,6 +6018,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
       .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
       .od-tipbtn-shine { display: none; }
       .od-thanks-snow { display: none; }
+      .od-snow-layer { display: none; }
       .od-thanks-santa-scene { left: 50%; margin-left: -190px; transform: none; }
       .od-thanks-viewport { overflow-y: auto; -webkit-mask-image: none; mask-image: none; background: rgba(8, 15, 40, .45); }
       .od-thanks-marquee { position: static; animation: none; will-change: auto; }
