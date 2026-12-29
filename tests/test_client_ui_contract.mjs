@@ -35,7 +35,16 @@ assert.ok(source.includes("'aria-label': '关于 OmicsDS'"), 'About button needs
 assert.ok(source.includes("className: `od-modal od-modal-about${aboutView === 'thanks' ? ' od-modal-thanks' : ''}`"), 'About modal semantics should remain present');
 assert.ok(source.includes("'aria-labelledby': 'od-about-title'"), 'About modal needs a labelled dialog title');
 assert.match(source, /\.od-modal-about \{ width: min\(420px, 100%\);/, 'About modal should stay compact');
-assert.match(source, /\.od-aboutbtn \{[^}]*width: 28px;[^}]*border: 0;/, 'About button should stay compact and borderless');
+assert.match(source, /\.od-aboutbtn \{[^}]*position: relative;[^}]*overflow: visible;[^}]*width: 21px;[^}]*height: 21px;[^}]*border: 0;[^}]*border-radius: 5px;/, 'About button should be 3/4 of its former 28px size, borderless and allow the hat to overflow');
+assert.ok(source.includes('.od-aboutbtn .od-abouticon { display: block; width: 11.25px; height: 11.25px; flex: none; }'), 'About icon should scale down to 3/4 with the button');
+assert.ok(source.includes('function AboutSantaHat()') && source.includes("className: 'od-aboutbtn-hat'") && source.includes('h(InfoIcon), h(AboutSantaHat)'), 'About button should wear a clickable Christmas hat');
+assert.ok(source.includes('@keyframes od-abouthat-sway')
+  && /\.od-aboutbtn-hat \{[^}]*position: absolute;[^}]*top: -16px;[^}]*right: -4px;[^}]*width: 27px;[^}]*height: 23px;[^}]*transform: rotate\(-4deg\);[^}]*animation: od-abouthat-sway/.test(source)
+  && source.includes("viewBox: '0 0 40 36'") && source.includes('@keyframes od-abouthat-sway { 0%, 100% { transform: rotate(-6deg) translateY(0); } 50% { transform: rotate(-1deg) translateY(-1px); } }')
+  && source.includes("cx: '20', cy: '4.2', r: '4'")
+  && source.includes('.od-aboutbtn:hover .od-aboutbtn-hat, .od-aboutbtn:focus-visible .od-aboutbtn-hat { animation-duration: 1.15s; }'),
+  'Christmas hat should perch on the About button with a gentle sway that livens on hover/focus');
+assert.ok(source.includes(', .od-aboutbtn-hat, .od-tipbtn-shine::after'), 'Reduced motion should stop the Christmas hat sway');
 assert.ok(source.includes('useDialogFocus(Boolean(aboutOpen), aboutDialogRef)'), 'About modal needs focus trapping');
 assert.ok(source.includes('ABOUT_HEALTH_TIMEOUT_MS = 5000'), 'About health lookup should have a short timeout');
 assert.ok(source.includes("api('/health', { signal: request.signal })"), 'About health lookup should cancel on close');

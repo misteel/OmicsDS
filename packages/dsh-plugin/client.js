@@ -1011,12 +1011,47 @@ window.__ModuleLoader__.load({
 
     function InfoIcon() {
       return h('svg', {
-        viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
+        className: 'od-abouticon', viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
         fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
       },
         h('circle', { cx: 10, cy: 10, r: 7.25 }),
         h('path', { d: 'M10 9.2v4.3' }),
         h('circle', { cx: 10, cy: 6.3, r: 0.85, fill: 'currentColor', stroke: 'none' }),
+      );
+    }
+
+    function AboutSantaHat() {
+      return h('svg', {
+        className: 'od-aboutbtn-hat', viewBox: '0 0 40 36', 'aria-hidden': true, focusable: 'false',
+      },
+        h('defs', null,
+          h('linearGradient', { id: 'od-abouthat-red', x1: '12', y1: '6', x2: '28', y2: '32', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#ff7884' }),
+            h('stop', { offset: '0.5', stopColor: '#e42b46' }),
+            h('stop', { offset: '1', stopColor: '#9f112c' }),
+          ),
+          h('linearGradient', { id: 'od-abouthat-fur', x1: '10', y1: '22', x2: '30', y2: '35', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { stopColor: '#ffffff' }),
+            h('stop', { offset: '1', stopColor: '#d5e8f6' }),
+          ),
+        ),
+        h('path', { d: 'M8.4 29 C8.6 24.5 10 20.2 12.3 16.2 C14.2 12.9 16.9 9.5 20 6.6 C23.1 9.5 25.8 12.9 27.7 16.2 C30 20.2 31.4 24.5 31.6 29 Z', fill: 'url(#od-abouthat-red)' }),
+        h('path', { d: 'M14.2 27.5 C14.6 21.8 16.6 16.2 19.4 11.6', fill: 'none', stroke: '#ffffff', strokeWidth: '1.6', strokeLinecap: 'round', opacity: '0.24' }),
+        h('path', { d: 'M25.6 27.8 C25.2 22.8 23.6 18 21.2 14.2', fill: 'none', stroke: '#8f1028', strokeWidth: '1.4', strokeLinecap: 'round', opacity: '0.3' }),
+        h('path', { d: 'M5.4 27.4 C6.2 25 9.4 23.7 12.6 24.2 C14.8 23 17.4 23 19.9 23.9 C22.4 23 25 23 27.2 24.2 C30.4 23.7 33.6 25 34.4 27.4 C34.7 30.6 31.5 32.8 27.4 32.5 C25.6 33.6 22.8 33.7 20 33.2 C17.2 33.7 14.4 33.6 12.6 32.5 C8.5 32.8 5.3 30.6 5.4 27.4 Z', fill: 'url(#od-abouthat-fur)' }),
+        h('ellipse', { cx: '8.8', cy: '28.2', rx: '3.3', ry: '2.8', fill: '#ffffff' }),
+        h('ellipse', { cx: '13', cy: '26.6', rx: '3.6', ry: '3', fill: '#ffffff' }),
+        h('ellipse', { cx: '17.7', cy: '25.8', rx: '3.6', ry: '3', fill: '#ffffff' }),
+        h('ellipse', { cx: '22.3', cy: '25.8', rx: '3.6', ry: '3', fill: '#ffffff' }),
+        h('ellipse', { cx: '27', cy: '26.6', rx: '3.6', ry: '3', fill: '#ffffff' }),
+        h('ellipse', { cx: '31.2', cy: '28.2', rx: '3.3', ry: '2.8', fill: '#ffffff' }),
+        h('path', { d: 'M9 29.5 C10.4 30.8 12.4 31.2 14 30.6 M15.2 29.6 C16.4 30.8 18.2 31 19.6 30.2 M21 29.4 C22.2 30.6 24 30.8 25.4 30 M26.4 29.2 C27.4 30 28.8 30.2 30 29.6', fill: 'none', stroke: '#c8dff3', strokeWidth: '0.9', strokeLinecap: 'round', opacity: '0.8' }),
+        h('circle', { cx: '20', cy: '4.2', r: '4', fill: 'url(#od-abouthat-fur)' }),
+        h('circle', { cx: '16.8', cy: '4.6', r: '1.7', fill: '#ffffff' }),
+        h('circle', { cx: '23.2', cy: '4.6', r: '1.7', fill: '#f4fbff' }),
+        h('circle', { cx: '20', cy: '1.9', r: '1.8', fill: '#ffffff' }),
+        h('circle', { cx: '20', cy: '6.8', r: '1.6', fill: '#edf7ff' }),
+        h('circle', { cx: '18.8', cy: '2.8', r: '1.2', fill: '#ffffff', opacity: '0.9' }),
       );
     }
 
@@ -4552,7 +4587,7 @@ window.__ModuleLoader__.load({
               type: 'button', ref: aboutButtonRef, className: 'od-aboutbtn',
               onClick: openAbout,
               'aria-label': '关于 OmicsDS', title: '关于 OmicsDS', 'aria-haspopup': 'dialog',
-            }, h(InfoIcon)),
+            }, h(InfoIcon), h(AboutSantaHat)),
           ),
           h('div', { className: 'od-sub' }, hud),
         ),
@@ -5466,7 +5501,11 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-heading { min-width: 0; }
 .od-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0; }
 .od-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.od-aboutbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; box-sizing: border-box; flex: none; border: 0; border-radius: 7px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; line-height: 1; cursor: pointer; }
+.od-aboutbtn { position: relative; overflow: visible; display: inline-flex; align-items: center; justify-content: center; width: 21px; height: 21px; padding: 0; box-sizing: border-box; flex: none; border: 0; border-radius: 5px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; line-height: 1; cursor: pointer; }
+.od-aboutbtn .od-abouticon { display: block; width: 11.25px; height: 11.25px; flex: none; }
+.od-aboutbtn-hat { position: absolute; top: -16px; right: -4px; width: 27px; height: 23px; overflow: visible; z-index: 2; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); transform: rotate(-4deg); transform-origin: 50% 92%; animation: od-abouthat-sway 3.6s ease-in-out infinite; }
+.od-aboutbtn:hover .od-aboutbtn-hat, .od-aboutbtn:focus-visible .od-aboutbtn-hat { animation-duration: 1.15s; }
+    @keyframes od-abouthat-sway { 0%, 100% { transform: rotate(-6deg) translateY(0); } 50% { transform: rotate(-1deg) translateY(-1px); } }
 .od-aboutbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
 .od-aboutbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
 .od-sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--od-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -6047,7 +6086,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn, .od-thanks-switch, .od-thanks-switch-knob { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-aboutbtn-hat, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
       .od-tipbtn-shine { display: none; }
       .od-thanks-snow { display: none; }
       .od-snow-layer { display: none; }
