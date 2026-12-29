@@ -43,15 +43,10 @@ CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过
 
 ## 安装
 
-### 方式一：通过 DSH 插件安装（推荐）
+### 方式一：在 DSH 中直接安装 npm 包（推荐）
 
-1. 打开 DSH 的 **Plugins → Discover**，点击 **Add index source**，添加 OmicsDS 插件索引：
-
-   ```text
-   https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json
-   ```
-
-2. 在列表中选中 **OmicsDS**，点击 **Install** 并确认。
+1. 打开 DSH 左侧的 **Plugins**（「我的」页），点击右上角 **添加插件**。
+2. 在包名输入框填写 `omicsds-dsh-plugin@1.0.0`（注册表选择官方 npm registry），确认提示并点击安装。
 3. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎/安装页，点击「安装 CLI 与 Skill 1.0.0」；插件会创建隔离的 Python 环境（默认 `<home>/runtime/cli-venv`，Windows 下 `<home>` 为 `%LOCALAPPDATA%\OmicsDS`），从 PyPI 安装 `omicsds==1.0.0`，并把随插件打包的 Skill 安装到 `~/.agents/skills/omicsds/`。
 
 要求：系统已安装 **Python 3.10+**（仅在需要安装/修复 CLI 时使用）。插件包已内置 Skill，但不包含 Python 或 CLI 依赖。
@@ -60,7 +55,17 @@ CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过
 
 插件也发布在 npm：`omicsds-dsh-plugin@1.0.0`，可由 DSH 插件管理器从 npm 安装。
 
-### 方式二：手动安装 CLI 与 Skill
+### 方式二：通过插件市场 Discover 安装（可选）
+
+如果希望在插件市场中浏览和搜索，可在 DSH 的 **Plugins → Discover** 点击 **Add index source**，添加 OmicsDS 插件索引：
+
+```text
+https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json
+```
+
+随后在列表中选择 **OmicsDS** 并点击 **Install**。插件市场索引只是浏览与发现入口，不是安装所必需的；直接使用上面的「添加插件」方式即可安装 npm 包。
+
+### 方式三：手动安装 CLI 与 Skill
 
 ```powershell
 # 安装 CLI（Python 3.10+）

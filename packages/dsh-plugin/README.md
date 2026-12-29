@@ -8,17 +8,15 @@
 
 ## 安装
 
-### 通过 DSH 插件市场（推荐）
+### 在 DSH 中直接安装（推荐）
 
-1. 在 DSH 左侧栏打开 **Plugins → Discover**；
-2. 点击 **Add index source**，输入 OmicsDS 插件索引地址：
+1. 打开 DSH 左侧栏的 **Plugins**（「我的」页），点击右上角的 **添加插件**；
+2. 在包名输入框填写 `omicsds-dsh-plugin@1.0.0`（注册表选择官方 npm registry），确认后安装；
+3. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎门禁：若本机还没有兼容的 CLI 与 Skill，点击「安装 CLI 与 Skill 1.0.0」即可由插件在用户目录创建隔离 Python 环境、从 PyPI 安装 `omicsds==1.0.0`，并安装随插件打包的 Skill。
 
-   ```text
-   https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json
-   ```
+### 通过插件市场 Discover 安装（可选）
 
-3. 在列表中选择 **OmicsDS**，点击 **Install** 并确认；
-4. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎门禁：若本机还没有兼容的 CLI 与 Skill，点击「安装 CLI 与 Skill 1.0.0」即可由插件在用户目录创建隔离 Python 环境、从 PyPI 安装 `omicsds==1.0.0`，并安装随插件打包的 Skill。
+在 DSH 的 **Plugins → Discover** 点击 **Add index source**，添加插件索引 `https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json`，在列表中选择 **OmicsDS** 并点击 **Install**。插件市场索引仅用于浏览与发现，不是安装所必需的。
 
 ### 从 npm 安装
 
