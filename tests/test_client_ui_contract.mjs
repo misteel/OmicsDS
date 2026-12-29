@@ -98,6 +98,8 @@ assert.ok(tipSource.includes("}, '支付宝')") && tipSource.includes("}, '微�
 const tipCaptionSource = source.slice(source.indexOf('const tipQr = tipQrSelection'), source.indexOf('const tipView ='));
 assert.ok(!source.includes('请扫码后手动输入金额') && !source.includes('手动输入金额'), 'Tip page should not prompt for manual amount entry');
 assert.ok(tipCaptionSource.includes("? '支付宝通用收款码'") && tipCaptionSource.includes(": '请选择金额'"), 'Other amount and empty state should use neutral captions');
+assert.ok(tipCaptionSource.includes('支付宝扫一扫，支持 ¥') && !tipCaptionSource.includes('支付宝扫一扫，金额 ¥'), 'Alipay preset caption should read 支付宝扫一扫，支持 ¥X');
+assert.ok(source.includes("const [tipPlatform, setTipPlatform] = React.useState('alipay')") && source.includes("setTipPlatform('alipay'); setTipAmount(null);"), 'Tip page should open on Alipay by default');
 assert.ok(source.includes('const TIP_PRESET_AMOUNTS = [1, 5, 10, 20]')
   && source.includes("className: 'od-tip-amounts'")
   && source.includes("'aria-label': '赞赏金额'")

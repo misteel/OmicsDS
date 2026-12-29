@@ -2517,7 +2517,7 @@ window.__ModuleLoader__.load({
       const [aboutOpen, setAboutOpen] = React.useState(false);
       const [aboutView, setAboutView] = React.useState('home');
       const [introTab, setIntroTab] = React.useState('concept');
-      const [tipPlatform, setTipPlatform] = React.useState('wechat');
+      const [tipPlatform, setTipPlatform] = React.useState('alipay');
       const [tipAmount, setTipAmount] = React.useState(null);
       const [aboutInfo, setAboutInfo] = React.useState({ status: 'idle', data: null });
       const [feedbackKind, setFeedbackKind] = React.useState('bug');
@@ -2534,7 +2534,7 @@ window.__ModuleLoader__.load({
         setAboutOpen(false);
         setAboutView('home');
         setIntroTab('concept');
-        setTipPlatform('wechat');
+        setTipPlatform('alipay');
         setTipAmount(null);
         setFeedbackKind('bug');
         setFeedbackTitle('');
@@ -2551,7 +2551,7 @@ window.__ModuleLoader__.load({
         setDownloadPanelOpen(false);
         setAboutView('home');
         setIntroTab('concept');
-        setTipPlatform('wechat');
+        setTipPlatform('alipay');
         setTipAmount(null);
         setAboutInfo({ status: 'idle', data: null });
         setAboutOpen(true);
@@ -2560,7 +2560,7 @@ window.__ModuleLoader__.load({
         aboutReturnFocusRef.current = view;
         setFeedbackError('');
         if (view === 'intro') setIntroTab('concept');
-        if (view === 'tip') { setTipPlatform('wechat'); setTipAmount(null); }
+        if (view === 'tip') { setTipPlatform('alipay'); setTipAmount(null); }
         setAboutView(view);
       }, []);
       const backToAbout = React.useCallback(() => {
@@ -3876,7 +3876,7 @@ window.__ModuleLoader__.load({
       const tipQrCaption = tipPlatform === 'wechat'
         ? '微信扫一扫，赞赏支持 OmicsDS'
         : tipHasPreset
-          ? `支付宝扫一扫，金额 ¥${tipAmount}`
+          ? `支付宝扫一扫，支持 ¥${tipAmount}`
           : tipAmount === 'other'
             ? '支付宝通用收款码'
             : '请选择金额';
