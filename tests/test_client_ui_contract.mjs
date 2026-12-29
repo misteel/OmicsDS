@@ -100,8 +100,8 @@ try {
   );
   assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version — - MIT');
   assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {
-    repository: 'https://github.com/misteel/omics-data-manager',
-    issues: 'https://github.com/misteel/omics-data-manager/issues',
+    repository: 'https://github.com/misteel/OmicsDS',
+    issues: 'https://github.com/misteel/OmicsDS/issues',
   });
   assert.deepEqual(aboutGithubUrls({
     status: 'ready',
@@ -116,8 +116,8 @@ try {
   const feedbackForm = {
     kind: 'idea', title: '希望支持导出', details: '希望可以导出当前筛选结果。',
   };
-  const issue = new URL(feedbackIssueUrl('https://github.com/misteel/omics-data-manager/issues', feedbackForm));
-  assert.equal(issue.pathname, '/misteel/omics-data-manager/issues/new');
+  const issue = new URL(feedbackIssueUrl('https://github.com/misteel/OmicsDS/issues', feedbackForm));
+  assert.equal(issue.pathname, '/misteel/OmicsDS/issues/new');
   assert.equal(issue.searchParams.get('title'), '[反馈] 希望支持导出');
   const issueBody = issue.searchParams.get('body');
   assert.ok(issueBody.includes('**类型**：功能建议'));
@@ -125,7 +125,7 @@ try {
   assert.ok(!issueBody.includes('**联系方式**'));
   assert.ok(!issueBody.includes('由 OmicsDS 关于页预填'));
   assert.ok(!issueBody.includes('---'));
-  assert.ok(feedbackIssueUrl('javascript:alert(1)', feedbackForm).startsWith('https://github.com/misteel/omics-data-manager/issues/new?'));
+  assert.ok(feedbackIssueUrl('javascript:alert(1)', feedbackForm).startsWith('https://github.com/misteel/OmicsDS/issues/new?'));
   const feedbackEmail = aboutFeedbackEmail();
   assert.match(feedbackEmail, /^[^@\s]+@[^@\s]+\.[^@\s]+$/);
   const emailUrl = new URL(feedbackEmailUrl(feedbackEmail, feedbackForm));

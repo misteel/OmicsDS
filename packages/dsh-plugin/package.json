@@ -5,10 +5,10 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/misteel/omics-data-manager.git"
+    "url": "https://github.com/misteel/OmicsDS.git"
   },
   "bugs": {
-    "url": "https://github.com/misteel/omics-data-manager/issues"
+    "url": "https://github.com/misteel/OmicsDS/issues"
   },
   "description": "OmicsDS：DSH 原生风格的本地组学数据工作区：缓存优先加载与自动检测外部变化、非阻塞通知、页面内元数据编辑、库显示名重命名、英文科学名物种、直达数据与组件文件目录、平等多库切换与原生文件夹选择、内容下载与自动代理、右上角下载目录与下载动画、暂停/继续/取消下载、独占内容根删除（一个组件一个文件或文件夹）、已下载组件的下载源与按需分页下载清单、分段式大类切换与 DSH 风格自定义下拉菜单、统一高度添加库弹窗（登记已有库预填名称）、轻量界面过渡、回收站恢复与永久清空。",
   "icon": "./icon.svg",

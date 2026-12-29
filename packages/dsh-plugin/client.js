@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const API = '/omicsds/api';
     const ABOUT_HEALTH_TIMEOUT_MS = 5000;
-    const ABOUT_DEFAULT_REPO_URL = 'https://github.com/misteel/omics-data-manager';
+    const ABOUT_DEFAULT_REPO_URL = 'https://github.com/misteel/OmicsDS';
     const ABOUT_DEFAULT_ISSUES_URL = `${ABOUT_DEFAULT_REPO_URL}/issues`;
     // The feedback mailbox is stored XOR-encoded so a plain email regex over the
     // client bundle does not find it. It is decoded only when the user asks for

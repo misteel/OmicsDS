@@ -101,7 +101,7 @@
 ### 4.6 GitHub 仓库
 
 - 读取 `package.json` 的 `repository` / `bugs` 字段，经 `/omicsds/api/health` 返回 `repository_url` / `issues_url`，客户端只接受 `https://github.com/<owner>/<repo>` 形式。
-- “GitHub 仓库”为普通外链（`target="_blank"`、`rel="noreferrer noopener"`），当前指向 `https://github.com/misteel/omics-data-manager`；不展示电话号码或其他个人信息。
+- “GitHub 仓库”为普通外链（`target="_blank"`、`rel="noreferrer noopener"`），当前指向 `https://github.com/misteel/OmicsDS`；不展示电话号码或其他个人信息。
 - 右侧小按钮当前为占位，不实现具体功能。
 
 ### 4.7 联系开发者
