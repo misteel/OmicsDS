@@ -56,6 +56,12 @@ assert.ok(source.includes("'使用场景'") && source.includes("'整理已有的
 assert.ok(source.includes('新数据规范化入库：分析过程中下载或产生的大容量数据，在对话中调用 Skill（/omicsds）即可让 Agent 做规范整理和登记，再进入库中管理。'), 'Tutorial should show the renamed skill invocation command for normalized ingestion');
 assert.ok(source.includes('omicsds Skill 约束流程'), 'Product introduction should refer to the renamed skill');
 assert.ok(!source.includes('omics-data-steward'), 'About page should not reference the old skill name');
+assert.ok(source.includes("aboutView === 'license' ? '版本与许可'") && source.includes("h('p', { className: 'od-about-lead' }, 'GNU General Public License v3.0 or later')"), 'About page should open a version and license subpage with a GPLv3 notice');
+assert.ok(source.includes('Copyright (C) 2026 misteel') && source.includes('本程序是自由软件') && source.includes('不附带任何担保') && source.includes('https://www.gnu.org/licenses/gpl-3.0.html'), 'License subpage should include copyright, freedom and warranty notices, and a GPLv3 link');
+assert.ok(source.includes("'aria-label': '许可声明'") && source.includes("'data-about-action': 'license'") && source.includes("onClick: () => openAboutView('license')") && source.includes("}, '许可')"), 'A separate license button should open the license subpage');
+assert.ok(source.includes("'data-about-action': 'version'") && source.includes("className: 'od-about-pair od-about-versionrow'"), 'Version button should stay in its own row beside the new license button');
+assert.ok(!source.includes("openAboutView('license', 'version')"), 'Version button should not be reused for the license subpage');
+assert.ok(!source.includes('- MIT'), 'About page should not display the old MIT label');
 assert.ok(source.includes("introTab === 'tutorial' ? introTutorial : introConcept") && source.includes("setIntroTab('tutorial')") && source.includes("setIntroTab('concept')"), 'Product introduction and tutorial should be switchable with buttons');
 assert.ok(!source.includes("openAboutView('tutorial')"), 'Tutorial should live inside the product introduction page, not as a separate About entry');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
@@ -72,7 +78,7 @@ assert.ok(source.includes('可在打开的链接中上传视频或图片以帮�
 assert.ok(!source.includes('联系方式（可选）') && !source.includes('feedbackContact'), 'Feedback form should not collect a reporter contact');
 assert.ok(!source.includes('feedbackConsent') && !source.includes('我确认反馈中不包含') && !source.includes('od-about-consent') && !source.includes('请先确认反馈中不包含'), 'Feedback form should not ask for the removed sensitive-information confirmation');
 assert.ok(!source.includes('由 OmicsDS 关于页预填'), 'Feedback body should not include the removed footer statement');
-assert.ok((source.match(/className: 'od-about-pair'/g) || []).length === 2 && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Intro/GitHub and privacy/feedback should each share one row');
+assert.ok((source.match(/className: 'od-about-pair(?: od-about-versionrow)?'/g) || []).length === 3 && /\.od-about-pair \{[^}]*display: flex/.test(source), 'Version/license, intro/GitHub, and privacy/feedback should each share one row');
 {
   const homeSource = source.slice(source.indexOf('const aboutHome ='), source.indexOf('const privacyView ='));
   assert.ok(homeSource.indexOf("'产品介绍'") < homeSource.indexOf("'GitHub 仓库'")
@@ -111,13 +117,13 @@ try {
     return '';
   };
 
-  assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version … - MIT');
-  assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version — - MIT');
+  assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version …');
+  assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version —');
   assert.equal(
     aboutVersionLabel({ status: 'ready', data: { plugin_version: '0.5.15' } }),
-    'Version 0.5.15 - MIT',
+    'Version 0.5.15',
   );
-  assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version — - MIT');
+  assert.equal(aboutVersionLabel({ status: 'ready', data: {} }), 'Version —');
   assert.deepEqual(aboutGithubUrls({ status: 'idle', data: null }), {
     repository: 'https://github.com/misteel/OmicsDS',
     issues: 'https://github.com/misteel/OmicsDS/issues',

@@ -1070,7 +1070,7 @@ window.__ModuleLoader__.load({
       const loading = info?.status === 'loading';
       const data = info?.status === 'ready' ? info.data : null;
       const version = loading ? '…' : (data?.plugin_version ? String(data.plugin_version) : '—');
-      return `Version ${version} - MIT`;
+      return `Version ${version}`;
     }
 
     function DownloadFileList({ libraryId, datasetId, componentId, fileCount = 0 }) {
@@ -3659,7 +3659,8 @@ window.__ModuleLoader__.load({
       const aboutViewTitle = aboutView === 'privacy' ? '隐私声明'
         : aboutView === 'feedback' ? '问题反馈'
           : aboutView === 'intro' ? (introTab === 'tutorial' ? '使用教程' : '产品介绍')
-            : '关于 OmicsDS';
+            : aboutView === 'license' ? '版本与许可'
+              : '关于 OmicsDS';
       const feedbackDraft = { kind: feedbackKind, title: feedbackTitle, details: feedbackDetails };
       const feedbackProblem = () => {
         if (!feedbackTitle.trim() || !feedbackDetails.trim()) return '请填写标题和详细说明。';
@@ -3709,10 +3710,17 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-about-tagline' }, '本地组学数据管理库'),
         ),
         h('div', { className: 'od-about-links' },
-          h('button', {
-            type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'version',
-            onClick: () => setToast('内容稍后补充'),
-          }, aboutVersion),
+          h('div', { className: 'od-about-pair od-about-versionrow' },
+            h('button', {
+              type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'version',
+              onClick: () => setToast('内容稍后补充'),
+            }, aboutVersion),
+            h('button', {
+              type: 'button', className: 'od-about-linkbtn od-about-licensebtn', 'data-about-action': 'license',
+              'aria-label': '许可声明', title: '查看 GNU GPLv3 许可声明',
+              onClick: () => openAboutView('license'),
+            }, '许可'),
+          ),
           h('div', { className: 'od-about-pair' },
             h('button', {
               type: 'button', className: 'od-about-linkbtn', 'data-about-action': 'intro',
@@ -3809,6 +3817,18 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'od-about-copy' }, introTab === 'tutorial' ? introTutorial : introConcept),
       );
+      const licenseView = h(React.Fragment, null,
+        h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
+        h('div', { className: 'od-about-copy' },
+          h('p', { className: 'od-about-lead' }, 'GNU General Public License v3.0 or later'),
+          h('p', null, `${aboutVersion} · Copyright (C) 2026 misteel`),
+          h('p', null, '本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版（或任何更高版本）的条款重新分发和/或修改它。'),
+          h('p', null, '本程序按“现状”分发，不附带任何担保；甚至不附带适销性或特定用途适用性的默示担保。详情请见 GNU 通用公共许可证。'),
+          h('p', null, '你应该已随本程序收到一份 GNU 通用公共许可证副本。如果没有，可以查看 ', h('a', {
+            href: 'https://www.gnu.org/licenses/gpl-3.0.html', target: '_blank', rel: 'noreferrer noopener',
+          }, 'GNU GPLv3 全文'), '；完整许可文本也包含在项目的 LICENSE 文件中。'),
+        ),
+      );
       const feedbackView = h(React.Fragment, null,
         h(BackButton, { buttonRef: aboutBackRef, onClick: backToAbout }, '返回关于'),
         h('p', { className: 'od-about-note' }, '表单不会直接上传。GitHub 按钮会打开预填的 Issue 页面，需要你确认提交且内容公开；邮件按钮会打开默认邮件客户端中的预填邮件，需要你确认发送。请勿包含敏感信息。'),
@@ -3866,7 +3886,8 @@ window.__ModuleLoader__.load({
           aboutView === 'privacy' ? privacyView
             : aboutView === 'feedback' ? feedbackView
               : aboutView === 'intro' ? introView
-                : aboutHome,
+                : aboutView === 'license' ? licenseView
+                  : aboutHome,
         ),
         h('div', { className: 'od-modal-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: closeAbout }, '关闭'),
@@ -4729,6 +4750,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-linkbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
 .od-about-pair { display: flex; align-items: stretch; gap: 8px; width: 100%; }
 .od-about-pair .od-about-linkbtn { flex: 1; width: auto; min-width: 0; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+.od-about-versionrow .od-about-linkbtn:first-child { flex: 1; }
+.od-about-versionrow .od-about-licensebtn { flex: none; padding-left: 10px; padding-right: 10px; }
 .od-about-mailbtn { gap: 6px; }
 .od-about-mailicon { flex: none; }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
@@ -4746,6 +4769,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy ul { padding-left: 18px; }
 .od-about-copy ol { padding-left: 20px; }
 .od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
 .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
 .od-about-form { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
 .od-about-kinds { max-width: 100%; }
