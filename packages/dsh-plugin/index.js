@@ -31,13 +31,40 @@ function readPluginMeta() {
     );
     const bugs = manifest.bugs;
     const issuesUrl = normalizePluginUrl(typeof bugs === 'string' ? bugs : bugs && bugs.url);
+    const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
+    // The plugin may declare which CLI/Skill toolchain it works with. A plugin
+    // can then ship a UI-only update without asking users to reinstall tools
+    // that are still inside its compatible range. Older manifests without the
+    // declaration keep the strict "tools must equal the plugin version" rule.
+    const rawToolchain = manifest.omicsds && typeof manifest.omicsds === 'object'
+      ? manifest.omicsds.toolchain
+      : null;
+    let toolchainVersion = version;
+    let toolchainCompatible = version;
+    if (rawToolchain && typeof rawToolchain === 'object') {
+      if (typeof rawToolchain.version === 'string' && parseSemver(rawToolchain.version.trim())) {
+        toolchainVersion = rawToolchain.version.trim();
+      }
+      if (typeof rawToolchain.compatible === 'string' && rawToolchain.compatible.trim()) {
+        toolchainCompatible = rawToolchain.compatible.trim();
+      }
+    }
     return {
-      version: typeof manifest.version === 'string' ? manifest.version : '',
+      version,
       repositoryUrl,
       issuesUrl,
+      toolchain: {
+        version: toolchainVersion,
+        compatible: toolchainCompatible,
+      },
     };
   } catch {
-    return { version: '', repositoryUrl: '', issuesUrl: '' };
+    return {
+      version: '',
+      repositoryUrl: '',
+      issuesUrl: '',
+      toolchain: { version: '', compatible: '' },
+    };
   }
 }
 // The feedback mailbox is stored XOR-encoded, matching client.js, so it is
@@ -256,7 +283,7 @@ function compareSemver(left, right) {
   return compareSemverParts(a, b);
 }
 
-function satisfiesDshRange(version, range) {
+function satisfiesRange(version, range) {
   const current = parseSemver(version);
   if (!current) return false;
   const clauses = String(range || '').split('||').map((part) => part.trim()).filter(Boolean);
@@ -460,12 +487,17 @@ async function getComponentStatus(config = {}) {
   const bundled = readSkillVersion(bundledDir);
   const python = await findPythonRuntime(config);
   const pluginVersion = meta.version;
+  const toolchain = meta.toolchain;
   const dshVersion = readDshVersion(config);
-  const cliMatches = Boolean(cliCandidate.found && cliVersion && cliVersion === pluginVersion);
-  const skillMatches = Boolean(skill.found && skill.version && skill.version === pluginVersion);
+  // A component is usable when it is installed and its version falls inside
+  // the plugin's declared compatible range; it does not need to equal the
+  // plugin version. CLI and Skill still ship together at the toolchain version.
+  const cliCompatible = Boolean(cliCandidate.found && cliVersion && satisfiesRange(cliVersion, toolchain.compatible));
+  const skillCompatible = Boolean(skill.found && skill.version && satisfiesRange(skill.version, toolchain.compatible));
   return {
     ok: true,
     plugin_version: pluginVersion,
+    toolchain: { version: toolchain.version, compatible: toolchain.compatible },
     dsh_version: dshVersion,
     platform: process.platform,
     arch: process.arch,
@@ -480,25 +512,37 @@ async function getComponentStatus(config = {}) {
       path: cliCandidate.path,
       mode: cliCandidate.mode,
       version: cliVersion,
-      matches: cliMatches,
+      compatible: cliCompatible,
+      matches: cliCompatible,
       auto_update_skipped: Boolean(cliCandidate.found && cliCandidate.mode !== 'managed'),
       hint: cliCandidate.mode === 'editable'
-        ? (cliMatches
-          ? '检测到开发用可编辑 CLI，版本与插件一致；不会修改原安装，仅补齐缺少的 Skill。'
-          : '检测到开发用可编辑 CLI，不会修改原安装；点击安装会创建并使用插件托管的 CLI。')
+        ? (cliCompatible
+          ? '检测到开发用可编辑 CLI，版本在插件兼容范围内；不会修改原安装，仅补齐缺失或不兼容的组件。'
+          : '检测到开发用可编辑 CLI，版本不在插件兼容范围内；不会修改原安装，点击安装会创建并使用插件托管的 CLI。')
         : cliCandidate.mode === 'custom'
-          ? (cliMatches
-            ? '检测到自定义 CLI 路径，版本与插件一致；不会修改它，仅补齐缺少的 Skill。'
-            : '检测到自定义 CLI 路径，不会修改它；自定义路径仍优先，请更新该 CLI，或移除 config.cli / OMICSDS_CLI 配置后改用托管 CLI。')
+          ? (cliCompatible
+            ? '检测到自定义 CLI 路径，版本在插件兼容范围内；不会修改它，仅补齐缺失或不兼容的组件。'
+            : '检测到自定义 CLI 路径，版本不在插件兼容范围内；不会修改它；自定义路径仍优先，请更新该 CLI 到兼容版本，或移除 config.cli / OMICSDS_CLI 配置后改用托管 CLI。')
           : cliCandidate.mode === 'path'
-            ? (cliMatches
-              ? '检测到系统 PATH 中的 CLI，版本与插件一致；不会修改原环境，仅补齐缺少的 Skill。'
-              : '检测到系统 PATH 中的 CLI；点击安装会创建插件托管的 CLI 并优先使用，不覆盖原环境。')
+            ? (cliCompatible
+              ? '检测到系统 PATH 中的 CLI，版本在插件兼容范围内；不会修改原环境，仅补齐缺失或不兼容的组件。'
+              : '检测到系统 PATH 中的 CLI，版本不在插件兼容范围内；点击安装会创建插件托管的 CLI 并优先使用，不覆盖原环境。')
             : '',
     },
-    skill: { found: skill.found, path: skill.path, version: skill.version || '', matches: skillMatches },
-    bundled_skill: { found: bundled.found, path: bundled.path, version: bundled.version || '' },
-    ready: Boolean(cliMatches && skillMatches),
+    skill: {
+      found: skill.found,
+      path: skill.path,
+      version: skill.version || '',
+      compatible: skillCompatible,
+      matches: skillCompatible,
+    },
+    bundled_skill: {
+      found: bundled.found,
+      path: bundled.path,
+      version: bundled.version || '',
+      matches_target: Boolean(bundled.found && bundled.version && bundled.version === toolchain.version),
+    },
+    ready: Boolean(cliCompatible && skillCompatible),
   };
 }
 
@@ -545,6 +589,13 @@ async function fetchReleaseManifest(config = {}) {
       if (release.engines && release.engines.dsh !== undefined && typeof release.engines.dsh !== 'string') {
         throw new Error('发布清单 engines.dsh 无效');
       }
+      if (release.toolchain !== undefined) {
+        if (!release.toolchain || typeof release.toolchain !== 'object'
+          || typeof release.toolchain.version !== 'string' || !parseSemver(release.toolchain.version)
+          || typeof release.toolchain.compatible !== 'string' || !release.toolchain.compatible.trim()) {
+          throw new Error('发布清单 toolchain 无效');
+        }
+      }
     }
     return { url: url.toString(), data };
   } catch (err) {
@@ -561,7 +612,7 @@ async function checkForUpdates(config = {}) {
   const manifest = await fetchReleaseManifest(config);
   const pluginVersion = readPluginMeta().version;
   const compatible = manifest.data.releases
-    .filter((release) => release.engines && typeof release.engines.dsh === 'string' && satisfiesDshRange(dshVersion, release.engines.dsh))
+    .filter((release) => release.engines && typeof release.engines.dsh === 'string' && satisfiesRange(dshVersion, release.engines.dsh))
     .slice()
     .sort((a, b) => compareSemverParts(parseSemver(b.version), parseSemver(a.version)));
   const latest = compatible[0] || null;
@@ -572,7 +623,9 @@ async function checkForUpdates(config = {}) {
     plugin_version: pluginVersion,
     dsh_version: dshVersion,
     compatible_releases: compatible.map((release) => release.version),
-    latest: latest ? { version: latest.version, engines: latest.engines || null } : null,
+    latest: latest
+      ? { version: latest.version, engines: latest.engines || null, toolchain: latest.toolchain || null }
+      : null,
     plugin_update_available: Boolean(latest && compareSemver(latest.version, pluginVersion) > 0),
   };
 }
@@ -581,23 +634,36 @@ async function installPluginComponents({ home, config = {}, targetVersion, onSta
   const stage = (name, message) => {
     try { onStage(name, message); } catch { /* ignore progress callback errors */ }
   };
-  const pluginVersion = targetVersion || readPluginMeta().version;
-  if (!pluginVersion || !parseSemver(pluginVersion)) throw new Error('无法确定插件版本');
+  const meta = readPluginMeta();
+  const toolchain = meta.toolchain;
+  // Installation always targets the toolchain version declared by this plugin,
+  // not the plugin's own version. A plugin-only update therefore leaves a
+  // still-compatible CLI/Skill untouched.
+  const toolchainVersion = targetVersion || toolchain.version;
+  if (!toolchainVersion || !parseSemver(toolchainVersion)) throw new Error('无法确定 OmicsDS 工具版本');
+  if (!satisfiesRange(toolchainVersion, toolchain.compatible)) {
+    throw new Error(`目标工具版本 ${toolchainVersion} 不在插件兼容范围（${toolchain.compatible}）内，无法安装`);
+  }
   const bundledDir = path.join(here, 'skill', 'omicsds');
   const bundled = readSkillVersion(bundledDir);
-  if (!bundled.found || bundled.version !== pluginVersion) {
-    throw new Error(`内置 Skill 版本（${bundled.version || '缺失'}）与插件版本（${pluginVersion}）不一致，无法安装`);
+  if (!bundled.found || bundled.version !== toolchainVersion) {
+    throw new Error(`内置 Skill 版本（${bundled.version || '缺失'}）与目标工具版本（${toolchainVersion}）不一致，无法安装`);
   }
   stage('checking', '正在检查 CLI 与安装环境…');
   const existingCli = detectCliCandidate(config);
   const existingVersion = existingCli.found ? await probeCliVersion(existingCli.path) : '';
-  if (existingCli.found && existingCli.mode === 'custom' && existingVersion !== pluginVersion) {
-    throw new Error('检测到自定义 CLI 路径，无法自动替换。请更新该 CLI，或移除 config.cli / OMICSDS_CLI 配置后重试以改用托管 CLI。');
+  const existingCliCompatible = Boolean(existingCli.found && existingVersion
+    && satisfiesRange(existingVersion, toolchain.compatible));
+  if (existingCli.found && existingCli.mode === 'custom' && !existingCliCompatible) {
+    throw new Error('检测到自定义 CLI 路径，无法自动替换。请更新该 CLI 到插件兼容范围内的版本，或移除 config.cli / OMICSDS_CLI 配置后重试以改用托管 CLI。');
   }
   let cliPath = '';
-  if (existingCli.found && existingVersion === pluginVersion) {
+  let cliInstalled = false;
+  let installedCliVersion = '';
+  if (existingCliCompatible) {
     cliPath = existingCli.path;
-    stage('cli-ready', `已检测到 OmicsDS CLI ${pluginVersion}，保留现有安装`);
+    installedCliVersion = existingVersion;
+    stage('cli-ready', `已检测到兼容的 OmicsDS CLI ${existingVersion}，保留现有安装`);
   } else {
     stage('checking', '正在检查 Python 与安装环境…');
     const python = await findPythonRuntime(config);
@@ -623,11 +689,11 @@ async function installPluginComponents({ home, config = {}, targetVersion, onSta
       }
       if (!isExecutableFile(venvPython)) throw new Error('CLI 虚拟环境创建后未找到 Python 解释器');
     }
-    stage('installing-cli', `正在安装 OmicsDS CLI ${pluginVersion}…`);
+    stage('installing-cli', `正在安装 OmicsDS CLI ${toolchainVersion}…`);
     const wheel = ((config && typeof config.cliWheel === 'string' && config.cliWheel.trim())
       || process.env.OMICSDS_CLI_WHEEL
       || '').trim();
-    let sourceSpec = `omicsds==${pluginVersion}`;
+    let sourceSpec = `omicsds==${toolchainVersion}`;
     if (wheel) {
       const wheelPath = path.resolve(wheel);
       if (!fs.existsSync(wheelPath)) throw new Error('指定的 CLI 安装包不存在');
@@ -657,50 +723,75 @@ async function installPluginComponents({ home, config = {}, targetVersion, onSta
     cliPath = managedCliPath(home);
     if (!isExecutableFile(cliPath)) throw new Error('CLI 安装完成后未找到可执行文件');
     const cliVersion = await probeCliVersion(cliPath);
-    if (cliVersion !== pluginVersion) throw new Error(`CLI 安装后版本为 ${cliVersion || '未知'}，与目标版本 ${pluginVersion} 不一致`);
-  }
-  stage('installing-skill', `正在安装 Skill ${pluginVersion}…`);
-  const skillTarget = resolveSkillDir(config);
-  const backupDir = path.join(home, 'runtime', 'backups');
-  let backupPath = '';
-  const hadSkill = fs.existsSync(skillTarget);
-  if (hadSkill) {
-    try {
-      fs.mkdirSync(backupDir, { recursive: true });
-      backupPath = path.join(backupDir, `skill-${Date.now()}`);
-      copySkillTree(skillTarget, backupPath);
-    } catch (err) {
-      throw new Error(`备份旧 Skill 失败：${err?.message || err}`);
+    if (cliVersion !== toolchainVersion) throw new Error(`CLI 安装后版本为 ${cliVersion || '未知'}，与目标工具版本 ${toolchainVersion} 不一致`);
+    if (!satisfiesRange(cliVersion, toolchain.compatible)) {
+      throw new Error(`CLI 安装后版本 ${cliVersion} 不在插件兼容范围（${toolchain.compatible}）内`);
     }
+    installedCliVersion = cliVersion;
+    cliInstalled = true;
   }
-  const restoreSkillBackup = () => {
-    try {
-      if (backupPath) {
-        syncSkillDirectory(backupPath, skillTarget);
-      } else if (!hadSkill) {
-        fs.rmSync(skillTarget, { recursive: true, force: true });
+  const skillTarget = resolveSkillDir(config);
+  const existingSkill = readSkillVersion(skillTarget);
+  const existingSkillCompatible = Boolean(existingSkill.found && existingSkill.version
+    && satisfiesRange(existingSkill.version, toolchain.compatible));
+  let skillInstalled = false;
+  let installedSkillVersion = existingSkill.version || '';
+  if (existingSkillCompatible) {
+    stage('skill-ready', `已检测到兼容的 OmicsDS Skill ${existingSkill.version}，保留现有安装`);
+  } else {
+    stage('installing-skill', `正在安装 Skill ${toolchainVersion}…`);
+    const backupDir = path.join(home, 'runtime', 'backups');
+    let backupPath = '';
+    const hadSkill = fs.existsSync(skillTarget);
+    if (hadSkill) {
+      try {
+        fs.mkdirSync(backupDir, { recursive: true });
+        backupPath = path.join(backupDir, `skill-${Date.now()}`);
+        copySkillTree(skillTarget, backupPath);
+      } catch (err) {
+        throw new Error(`备份旧 Skill 失败：${err?.message || err}`);
       }
-    } catch { /* best effort rollback */ }
+    }
+    const restoreSkillBackup = () => {
+      try {
+        if (backupPath) {
+          syncSkillDirectory(backupPath, skillTarget);
+        } else if (!hadSkill) {
+          fs.rmSync(skillTarget, { recursive: true, force: true });
+        }
+      } catch { /* best effort rollback */ }
+    };
+    // Update the Skill directory in place instead of deleting it first. On
+    // Windows a directory just deleted can stay in a delete-pending state while
+    // a watcher still holds a handle; recreating the same path then fails with
+    // EPERM. Overwriting regular files inside the existing directory avoids
+    // that window entirely, and a missing first-install directory is still
+    // created normally.
+    try {
+      syncSkillDirectory(bundledDir, skillTarget);
+    } catch (err) {
+      restoreSkillBackup();
+      throw new Error(`安装 Skill 失败：${err?.message || err}`);
+    }
+    stage('verifying', '正在校验 Skill 版本…');
+    const installedSkill = readSkillVersion(skillTarget);
+    if (!installedSkill.found || installedSkill.version !== toolchainVersion) {
+      restoreSkillBackup();
+      throw new Error('Skill 安装后版本校验失败');
+    }
+    installedSkillVersion = installedSkill.version;
+    skillInstalled = true;
+  }
+  return {
+    version: toolchainVersion,
+    plugin_version: meta.version,
+    cli_installed: cliInstalled,
+    skill_installed: skillInstalled,
+    cli_version: installedCliVersion,
+    skill_version: installedSkillVersion,
+    cli_path: cliPath,
+    skill_path: skillTarget,
   };
-  // Update the Skill directory in place instead of deleting it first. On
-  // Windows a directory just deleted can stay in a delete-pending state while
-  // a watcher still holds a handle; recreating the same path then fails with
-  // EPERM. Overwriting regular files inside the existing directory avoids
-  // that window entirely, and a missing first-install directory is still
-  // created normally.
-  try {
-    syncSkillDirectory(bundledDir, skillTarget);
-  } catch (err) {
-    restoreSkillBackup();
-    throw new Error(`安装 Skill 失败：${err?.message || err}`);
-  }
-  stage('verifying', '正在校验 Skill 版本…');
-  const installedSkill = readSkillVersion(skillTarget);
-  if (!installedSkill.found || installedSkill.version !== pluginVersion) {
-    restoreSkillBackup();
-    throw new Error('Skill 安装后版本校验失败');
-  }
-  return { version: pluginVersion, cli_path: cliPath, skill_path: skillTarget };
 }
 
 function callCli(cli, args, home, timeout = 120000, onStart = null) {
@@ -968,13 +1059,15 @@ export function apply(ctx, config = {}) {
 
   function startComponentInstall() {
     if (componentInstallJob && ['queued', 'running'].includes(componentInstallJob.status)) return componentInstallJob;
-    const targetVersion = readPluginMeta().version;
+    const meta = readPluginMeta();
+    const targetVersion = meta.toolchain.version;
     const job = {
       id: `components-${Date.now()}-${randomBytes(3).toString('hex')}`,
       status: 'running',
       stage: 'checking',
       message: '正在准备安装…',
       target_version: targetVersion,
+      plugin_version: meta.version,
       started_at: nowIso(),
       updated_at: nowIso(),
       error: null,
@@ -992,7 +1085,7 @@ export function apply(ctx, config = {}) {
         job.result = result;
         job.status = 'done';
         job.stage = 'done';
-        job.message = `OmicsDS ${targetVersion} 的 CLI 与 Skill 已安装完成`;
+        job.message = `OmicsDS 工具 ${targetVersion} 的 CLI 与 Skill 已安装完成`;
       } catch (err) {
         job.status = 'failed';
         job.stage = 'failed';

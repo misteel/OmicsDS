@@ -12,17 +12,27 @@ assert.equal(fs.existsSync(path.join(root, 'skills', 'omics-data-steward')), fal
 
 const skill = fs.readFileSync(skillPath, 'utf8');
 assert.match(skill, /^---\r?\nname: omicsds\r?\n/, 'skill frontmatter name should be omicsds');
-const pluginVersion = JSON.parse(
+const pluginManifest = JSON.parse(
   fs.readFileSync(path.join(root, 'packages', 'dsh-plugin', 'package.json'), 'utf8'),
-).version;
-assert.match(skill, new RegExp(`^version:\\s*${pluginVersion.replace(/\./g, '\\.')}\\s*$`, 'm'),
-  'skill frontmatter version should match the plugin version');
+);
+// CLI and Skill are released together as a toolchain at toolchain.version.
+// The plugin has its own version and declares which toolchain versions it can
+// work with through omicsds.toolchain.compatible, so a plugin-only update does
+// not force users to reinstall an unchanged CLI/Skill.
+const toolchain = pluginManifest.omicsds && pluginManifest.omicsds.toolchain;
+assert.ok(toolchain && typeof toolchain.version === 'string' && /^\d+\.\d+\.\d+$/.test(toolchain.version),
+  'plugin manifest should declare omicsds.toolchain.version');
+assert.ok(typeof toolchain.compatible === 'string' && toolchain.compatible.trim(),
+  'plugin manifest should declare omicsds.toolchain.compatible');
+const toolchainVersion = toolchain.version;
+assert.match(skill, new RegExp(`^version:\\s*${toolchainVersion.replace(/\./g, '\\.')}\\s*$`, 'm'),
+  'skill frontmatter version should match the toolchain version');
 assert.match(fs.readFileSync(path.join(root, 'pyproject.toml'), 'utf8'),
-  new RegExp(`^version = "${pluginVersion.replace(/\./g, '\\.')}"$`, 'm'),
-  'CLI package version should match the plugin and Skill version');
+  new RegExp(`^version = "${toolchainVersion.replace(/\./g, '\\.')}"$`, 'm'),
+  'CLI package version should match the toolchain and Skill version');
 assert.match(fs.readFileSync(path.join(root, 'src', 'omicsds', '__init__.py'), 'utf8'),
-  new RegExp(`^__version__ = "${pluginVersion.replace(/\./g, '\\.')}"$`, 'm'),
-  'CLI runtime version should match the plugin and Skill version');
+  new RegExp(`^__version__ = "${toolchainVersion.replace(/\./g, '\\.')}"$`, 'm'),
+  'CLI runtime version should match the toolchain and Skill version');
 assert.equal(
   fs.readFileSync(path.join(root, 'packages', 'dsh-plugin', 'skill', 'omicsds', 'SKILL.md'), 'utf8'),
   skill,

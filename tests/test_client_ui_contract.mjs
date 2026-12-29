@@ -303,7 +303,8 @@ assert.ok(source.includes('开发者邮箱已复制'), 'Copying the developer ma
 assert.ok(!source.includes("'隐私说明'"), 'The old 隐私说明 label should not remain');
 assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(source), 'Feedback mailbox must not be stored as plaintext in the client bundle');
 
-// First-run gate: CLI and Skill must match the plugin version before the panel opens.
+// First-run gate: CLI and Skill must be complete and inside the plugin's
+// declared compatibility range before the panel opens.
 const gateSource = source.slice(source.indexOf('function OnboardingGate('), source.indexOf('function VersionUpdatePanel('));
 assert.ok(gateSource.includes("className: 'od-gate'") && gateSource.includes("className: 'od-btn od-btn-primary od-gate-install'")
   && gateSource.includes('od-gate-recheck') && gateSource.includes("'重新检查已安装状态'"),
@@ -312,7 +313,7 @@ assert.ok(!/稍后再说|暂不安装|od-closebtn|closeAbout|Escape/.test(gateSo
   && !/['"`](跳过|稍后)/.test(gateSource)
   && (gateSource.match(/type: 'button'/g) || []).length === 2,
   'First-run gate must not offer a skip, later, or close escape and should only expose install and recheck actions');
-assert.ok(gateSource.includes('安装会创建一个用户目录下的独立 Python 运行环境并安装同版本 OmicsDS CLI')
+assert.ok(gateSource.includes('安装会创建一个用户目录下的独立 Python 运行环境，并安装目标工具版本的 OmicsDS CLI')
   && gateSource.includes('同时把随插件打包的 Skill'),
   'First-run gate should explain the managed CLI environment and bundled Skill install');
 assert.ok(source.includes("if (!gateReady) {") && source.includes('h(OnboardingGate, {')
@@ -358,6 +359,60 @@ assert.ok(source.includes('.od-gate-root { align-items: center; justify-content:
   && source.includes('.od-gate-install, .od-gate-recheck {')
   && source.includes('.od-update-panel {') && source.includes('.od-about-update-dot {'),
   'Gate and update views need dedicated responsive styles');
+
+// Compatibility range model: CLI/Skill only need to satisfy the plugin's
+// declared range, and a passed version surfaces later component problems as a
+// repair banner/dialog instead of silently ignoring them.
+{
+  const gateFnSource = source.slice(source.indexOf('function OnboardingGate('), source.indexOf('function VersionUpdatePanel('));
+  const versionFnSource = source.slice(source.indexOf('function VersionUpdatePanel('), source.indexOf('function ComponentRepairDialog('));
+  const repairFnSource = source.slice(source.indexOf('function ComponentRepairDialog('), source.indexOf('function Panel('));
+  assert.ok(source.includes('function componentCompatible(component)')
+    && source.includes("if (typeof component.compatible === 'boolean') return component.compatible;")
+    && gateFnSource.includes('const toolchainVersion = toolchain.version || pluginVersion;')
+    && gateFnSource.includes('const cliCompatible = componentCompatible(cli);')
+    && gateFnSource.includes('const skillCompatible = componentCompatible(skill);')
+    && gateFnSource.includes('安装 CLI 与 Skill ${toolchainVersion}')
+    && gateFnSource.includes('在兼容范围内')
+    && !gateFnSource.includes('三者版本必须保持同步')
+    && versionFnSource.includes('componentCompatible(cli)')
+    && versionFnSource.includes('目标工具版本 v${toolchainVersion}')
+    && !versionFnSource.includes('使用同一版本号发布'),
+    'Gate and version panel should evaluate CLI/Skill against the declared compatibility range and toolchain target');
+  assert.ok(repairFnSource.includes("role: 'dialog'") && repairFnSource.includes('修复 OmicsDS 组件')
+    && repairFnSource.includes('重新检查') && repairFnSource.includes('安装/修复 CLI 与 Skill ${targetVersion}')
+    && repairFnSource.includes('自定义 CLI 版本不兼容') && repairFnSource.includes('请先安装 Python 3.10+')
+    && repairFnSource.includes("'aria-busy': running ? 'true' : undefined")
+    && !repairFnSource.includes('setRepairOpen') && !repairFnSource.includes('refreshComponentStatus')
+    && !repairFnSource.includes('repairDialogRef'),
+    'Repair dialog should be a module-level component showing status, progress, errors and scoped repair actions');
+  assert.ok(source.includes('const [repairOpen, setRepairOpen] = React.useState(false);')
+    && source.includes('const repairDialogRef = React.useRef(null);')
+    && source.includes('useDialogFocus(Boolean(repairOpen), repairDialogRef);')
+    && source.includes('const gatePassedForVersion = Boolean(currentPluginVersion && gatePassedVersion === currentPluginVersion);')
+    && source.includes("const showRepairNotice = gatePassedForVersion && componentStatus.status === 'ready' && !componentsAligned;")
+    && source.includes("className: 'od-notice od-notice-warn od-repair-banner'")
+    && source.includes("'OmicsDS 组件需要修复'")
+    && source.includes('onClick: openRepairDialog')
+    && source.includes("'修复组件'"),
+    'A passed plugin version should keep the main panel and show a repair banner when tools become missing or incompatible');
+  const mainReturn = source.slice(source.lastIndexOf("return h('div', { className: 'od-root' },"));
+  assert.ok(mainReturn.includes('head,\n        repairNotice,') && mainReturn.includes('repairModal,')
+    && source.includes("setToast('OmicsDS 组件已恢复兼容')")
+    && source.includes("if (e.key === 'Escape' && !componentJobRunning) setRepairOpen(false);"),
+    'Main panel should render the repair notice/dialog; a successful repair should close the dialog with confirmation');
+  const gateEarlyReturn = source.slice(source.indexOf('if (!gateReady) {'), source.indexOf('const totalSize ='));
+  assert.ok(!gateEarlyReturn.includes('repairNotice') && !gateEarlyReturn.includes('repairModal'),
+    'The repair banner/dialog belong to the main panel, not the welcome gate');
+  assert.ok(source.includes('const timer = setInterval(check, 30000);')
+    && source.includes("document.addEventListener('visibilitychange', onVisibility)")
+    && source.includes("document.removeEventListener('visibilitychange', onVisibility)")
+    && source.includes('if (!gateReady || !gatePassedForVersion || componentJobRunning) return undefined;'),
+    'A passed version should re-check components in the background every 30s and when the page becomes visible');
+  assert.ok(source.includes('.od-repair-banner {') && source.includes('.od-repair-modal {')
+    && source.includes('.od-repair-open {') && source.includes('.od-repair-actions {'),
+    'Repair banner and dialog need dedicated responsive styles');
+}
 
 // Panel switching should not flash the gate or discard the view position/state.
 assert.ok(source.includes('let savedMainScroll = null;')
@@ -415,6 +470,7 @@ try {
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
     feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, VersionUpdatePanel, gateAllowsMain,
+    ComponentRepairDialog, componentCompatible,
     readGatePassedVersion, writeGatePassedVersion,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
@@ -533,12 +589,22 @@ try {
     if (Array.isArray(node)) return node.slice(2).map((child) => allText(child)).join('');
     return '';
   };
+  const collectStatusRows = (node, out = []) => {
+    if (Array.isArray(node)) {
+      if (typeof node[0] === 'function' && node[0].name === 'GateStatusRow') out.push(node[1] || {});
+      for (const child of node) {
+        if (Array.isArray(child)) collectStatusRows(child, out);
+      }
+    }
+    return out;
+  };
   const gateData = {
     plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', platform: 'win32',
+    toolchain: { version: '1.0.0', compatible: '^1.0.0' },
     python: { found: true, supported: true, version: '3.12.14' },
-    cli: { found: false, path: '', mode: 'missing', version: '', matches: false, auto_update_skipped: false, hint: '' },
-    skill: { found: false, path: '', version: '', matches: false },
-    bundled_skill: { found: true, path: '', version: '1.0.0' }, ready: false,
+    cli: { found: false, path: '', mode: 'missing', version: '', compatible: false, matches: false, auto_update_skipped: false, hint: '' },
+    skill: { found: false, path: '', version: '', compatible: false, matches: false },
+    bundled_skill: { found: true, path: '', version: '1.0.0', matches_target: true }, ready: false,
   };
   const loadingGate = OnboardingGate({ status: { status: 'loading', data: null, error: '' }, job: null, onInstall() {}, onRetry() {} });
   const loadingInstall = collectNodes(loadingGate).find((node) => node[1].className.includes('od-gate-install'));
@@ -578,7 +644,7 @@ try {
     job: null, onInstall() {}, onRetry() {},
   });
   const customBlockedButton = collectNodes(customBlockedGate).find((node) => node[1].className.includes('od-gate-install'));
-  assert.ok(customBlockedButton[1].disabled === true && allText(customBlockedGate).includes('自定义 CLI 版本不一致'),
+  assert.ok(customBlockedButton[1].disabled === true && allText(customBlockedGate).includes('自定义 CLI 版本不兼容'),
     'Gate should not pretend a mismatched custom CLI can be auto-replaced');
   const pythonMissingGate = OnboardingGate({
     status: { status: 'ready', error: '', data: { ...gateData, python: { found: false, supported: false, version: '', error: '未检测到 Python 3.10+' } } },
@@ -602,7 +668,150 @@ try {
   const skillOnlyButton = collectNodes(skillOnlyGate).find((node) => node[1].className.includes('od-gate-install'));
   assert.ok(skillOnlyButton[1].disabled === false && allText(skillOnlyGate).includes('安装 Skill 1.0.0'),
     'Gate should only install the missing Skill when a matching editable CLI is already available');
-  const syncedStatus = { status: 'ready', data: { ...gateData, ready: true, cli: { found: true, mode: 'managed', version: '1.0.0', matches: true }, skill: { found: true, version: '1.0.0', matches: true } } };
+
+  assert.equal(componentCompatible({ found: false, compatible: true }), false, 'missing components are never compatible');
+  assert.equal(componentCompatible({ found: true, compatible: true }), true);
+  assert.equal(componentCompatible({ found: true, compatible: false, matches: true }), false,
+    'the compatibility flag should win over the legacy matches alias');
+  assert.equal(componentCompatible({ found: true, matches: true }), true,
+    'older status payloads without compatible fall back to matches');
+  assert.equal(componentCompatible({ found: true }), false);
+
+  const updatedGateData = {
+    ...gateData,
+    plugin_version: '1.1.0',
+    toolchain: { version: '1.0.0', compatible: '^1.0.0' },
+    cli: { found: true, path: 'dev-cli', mode: 'editable', version: '1.0.0', compatible: true, matches: true, auto_update_skipped: true },
+    skill: { found: true, path: 'skill', version: '0.9.0', compatible: false, matches: false },
+    ready: false,
+  };
+  const updatedGate = OnboardingGate({ status: { status: 'ready', data: updatedGateData, error: '' }, job: null, onInstall() {}, onRetry() {} });
+  {
+    const updatedGateText = allText(updatedGate);
+    const updatedButton = collectNodes(updatedGate).find((node) => node[1].className.includes('od-gate-install'));
+    const updatedRows = collectStatusRows(updatedGate);
+    const updatedCliRow = updatedRows.find((row) => row.label === 'OmicsDS CLI');
+    const updatedSkillRow = updatedRows.find((row) => row.label === 'OmicsDS Skill');
+    assert.ok(updatedButton[1].disabled === false && updatedGateText.includes('安装 Skill 1.0.0')
+      && !updatedGateText.includes('安装 Skill 1.1.0')
+      && updatedGateText.includes('安装 OmicsDS 运行组件 1.0.0')
+      && updatedCliRow.ok === true && updatedCliRow.detail.includes('v1.0.0 · 在兼容范围内')
+      && updatedSkillRow.ok === false && updatedSkillRow.detail.includes('v0.9.0 · 不兼容（需要 ^1.0.0）'),
+      'Gate should target the toolchain version and only reinstall the out-of-range component while keeping a compatible CLI');
+  }
+  const compatibleRangeData = {
+    ...updatedGateData,
+    cli: { found: true, mode: 'managed', version: '1.0.4', compatible: true, matches: true },
+    skill: { found: true, version: '1.0.5', compatible: true, matches: true },
+    ready: true,
+  };
+  const compatiblePanel = VersionUpdatePanel({
+    componentStatus: { status: 'ready', data: compatibleRangeData },
+    updateCheck: { status: 'ready', data: { plugin_version: '1.1.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false, latest: { version: '1.1.0' } } },
+    onRefresh() {},
+  });
+  assert.ok(allText(compatiblePanel).includes('v1.0.4 · 在兼容范围内')
+    && allText(compatiblePanel).includes('v1.0.5 · 在兼容范围内')
+    && allText(compatiblePanel).includes('CLI 与 Skill 均在兼容范围内且已完整安装'),
+    'Version panel should accept compatible CLI/Skill versions that differ from the plugin and toolchain target');
+  const incompatiblePanel = VersionUpdatePanel({
+    componentStatus: { status: 'ready', data: { ...updatedGateData } },
+    updateCheck: { status: 'ready', data: { plugin_version: '1.1.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false } },
+    onRefresh() {},
+  });
+  assert.ok(allText(incompatiblePanel).includes('v0.9.0 · 不兼容（需要 ^1.0.0）')
+    && allText(incompatiblePanel).includes('CLI 或 Skill 缺失或不在兼容范围内'),
+    'Version panel should spell out the required compatibility range for an incompatible component');
+
+  const repairDialog = ComponentRepairDialog({
+    status: { status: 'ready', data: updatedGateData, error: '' }, job: null, dialogRef: { current: null },
+    onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const repairText = allText(repairDialog);
+    const repairButton = collectNodes(repairDialog).find((node) => node[1].className.includes('od-repair-install'));
+    const repairRows = collectStatusRows(repairDialog);
+    const repairCliRow = repairRows.find((row) => row.label === 'OmicsDS CLI');
+    const repairSkillRow = repairRows.find((row) => row.label === 'OmicsDS Skill');
+    assert.ok(repairText.includes('修复 OmicsDS 组件')
+      && repairText.includes('当前插件 v1.1.0 声明的 CLI 与 Skill 兼容范围为 ^1.0.0，目标工具版本为 v1.0.0')
+      && repairText.includes('重新检查') && repairText.includes('关闭')
+      && repairCliRow.ok === true && repairCliRow.detail.includes('v1.0.0 · 在兼容范围内')
+      && repairSkillRow.ok === false && repairSkillRow.detail.includes('v0.9.0 · 不兼容（需要 ^1.0.0）')
+      && repairButton[1].disabled === false
+      && textOf(repairButton) === '安装/修复 Skill 1.0.0',
+      'Repair dialog should explain the compatibility range and only repair the missing/out-of-range Skill');
+  }
+  const repairRunning = ComponentRepairDialog({
+    status: { status: 'ready', data: updatedGateData, error: '' },
+    job: { status: 'running', message: '正在安装 Skill 1.0.0…' }, dialogRef: { current: null },
+    onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const runningRepairButton = collectNodes(repairRunning).find((node) => node[1].className.includes('od-repair-install'));
+    const closeButton = collectNodes(repairRunning).find((node) => node[1].className.includes('od-repair-close'));
+    assert.ok(runningRepairButton[1].disabled === true && runningRepairButton[1]['aria-busy'] === 'true'
+      && textOf(runningRepairButton) === '正在修复…'
+      && closeButton[1].disabled === true
+      && allText(repairRunning).includes('正在安装 Skill 1.0.0…'),
+      'Repair dialog should lock its actions and show progress while the Host job runs');
+  }
+  const repairFailed = ComponentRepairDialog({
+    status: { status: 'ready', data: updatedGateData, error: '' },
+    job: { status: 'failed', message: '安装失败', error: '备份旧 Skill 失败：EPERM' }, dialogRef: { current: null },
+    onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const failedRepairButton = collectNodes(repairFailed).find((node) => node[1].className.includes('od-repair-install'));
+    assert.ok(failedRepairButton[1].disabled === false && textOf(failedRepairButton) === '重试修复'
+      && allText(repairFailed).includes('备份旧 Skill 失败：EPERM'),
+      'Repair dialog should show the Host error and offer a retry');
+  }
+  const repairCustomBlocked = ComponentRepairDialog({
+    status: {
+      status: 'ready', error: '',
+      data: {
+        ...updatedGateData,
+        cli: { found: true, mode: 'custom', version: '0.9.0', compatible: false, matches: false, hint: '自定义 CLI 路径版本不在插件兼容范围内' },
+      },
+    },
+    job: null, dialogRef: { current: null }, onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const customRepairButton = collectNodes(repairCustomBlocked).find((node) => node[1].className.includes('od-repair-install'));
+    assert.ok(customRepairButton[1].disabled === true && textOf(customRepairButton) === '自定义 CLI 版本不兼容'
+      && allText(repairCustomBlocked).includes('自定义 CLI 路径版本不在插件兼容范围内'),
+      'Repair dialog must not auto-replace an incompatible custom CLI');
+  }
+  const repairPythonMissing = ComponentRepairDialog({
+    status: {
+      status: 'ready', error: '',
+      data: {
+        ...updatedGateData,
+        python: { found: false, supported: false, version: '' },
+        cli: { found: false, mode: 'missing', compatible: false, matches: false },
+        skill: { found: false, compatible: false, matches: false },
+      },
+    },
+    job: null, dialogRef: { current: null }, onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const pythonRepairButton = collectNodes(repairPythonMissing).find((node) => node[1].className.includes('od-repair-install'));
+    assert.ok(pythonRepairButton[1].disabled === true && textOf(pythonRepairButton) === '请先安装 Python 3.10+'
+      && allText(repairPythonMissing).includes('安装/修复 CLI 与 Skill 1.0.0') === false,
+      'Repair dialog should block CLI installation until Python 3.10+ is available');
+  }
+  const repairReady = ComponentRepairDialog({
+    status: { status: 'ready', data: compatibleRangeData, error: '' }, job: null, dialogRef: { current: null },
+    onInstall() {}, onRetry() {}, onClose() {},
+  });
+  {
+    const readyRepairButton = collectNodes(repairReady).find((node) => node[1].className.includes('od-repair-install'));
+    assert.ok(readyRepairButton[1].disabled === true && textOf(readyRepairButton) === '组件均已兼容',
+      'Repair dialog should have nothing to install when both components are compatible');
+  }
+
+  const syncedStatus = { status: 'ready', data: { ...gateData, ready: true, cli: { found: true, mode: 'managed', version: '1.0.0', compatible: true, matches: true }, skill: { found: true, version: '1.0.0', compatible: true, matches: true } } };
   const updatePanel = VersionUpdatePanel({
     componentStatus: syncedStatus,
     updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: true, latest: { version: '1.2.0' } } },
@@ -620,14 +829,19 @@ try {
     updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false, latest: { version: '1.0.0' } } },
     onRefresh() {},
   });
-  assert.ok(allText(latestPanel).includes('已是最新兼容版本') && allText(latestPanel).includes('CLI 与 Skill 版本与插件一致'),
+  assert.ok(allText(latestPanel).includes('已是最新兼容版本') && allText(latestPanel).includes('CLI 与 Skill 均在兼容范围内且已完整安装'),
     'Update panel should confirm synced components and the latest compatible release');
+  assert.ok(allText(latestPanel).includes('CLI / Skill 兼容范围')
+    && allText(latestPanel).includes('^1.0.0 · 目标工具版本 v1.0.0')
+    && allText(latestPanel).includes('在兼容范围内')
+    && allText(latestPanel).includes('兼容范围；二者缺失或不在兼容范围内时才需要安装/修复'),
+    'Update panel should show the declared compatibility range and target toolchain version');
   const unsyncedPanel = VersionUpdatePanel({
     componentStatus: { status: 'ready', data: gateData },
     updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false } },
     onRefresh() {},
   });
-  assert.ok(allText(unsyncedPanel).includes('但 CLI 或 Skill 尚未与插件版本同步'),
+  assert.ok(allText(unsyncedPanel).includes('但 CLI 或 Skill 缺失或不在兼容范围内'),
     'Update panel should not claim CLI and Skill are synced when they are missing');
   const errorPanel = VersionUpdatePanel({
     componentStatus: syncedStatus,

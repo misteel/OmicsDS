@@ -124,6 +124,14 @@ window.__ModuleLoader__.load({
       if (aligned) return true;
       return Boolean(pluginVersion && passedVersion && passedVersion === pluginVersion);
     }
+    // A CLI or Skill component is usable when it exists and its version falls
+    // inside the compatibility range declared by the plugin. Components kept
+    // from an older plugin version stay valid as long as they satisfy the range.
+    function componentCompatible(component) {
+      if (!component || !component.found) return false;
+      if (typeof component.compatible === 'boolean') return component.compatible;
+      return Boolean(component.matches);
+    }
 
     // Survive DSH slot unmounts when the user switches panels inside the app.
     let catalogMemory = null;
@@ -3463,34 +3471,40 @@ window.__ModuleLoader__.load({
       const loading = status.status === 'loading' || status.status === 'idle';
       const data = status.status === 'ready' ? status.data : null;
       const pluginVersion = data?.plugin_version || '';
+      const toolchain = data?.toolchain || {};
+      const toolchainVersion = toolchain.version || pluginVersion;
+      const compatibleRange = toolchain.compatible || '';
       const cli = data?.cli || {};
       const skill = data?.skill || {};
       const python = data?.python || {};
       const running = Boolean(job && ['running', 'queued'].includes(job.status));
       const failed = Boolean(job && job.status === 'failed');
       const pythonSupported = Boolean(python.found && python.supported);
-      const needsCli = !(cli.found && cli.matches);
-      const needsSkill = !(skill.found && skill.matches);
-      const customCliBlocked = Boolean(cli.found && cli.mode === 'custom' && !cli.matches);
+      const cliCompatible = componentCompatible(cli);
+      const skillCompatible = componentCompatible(skill);
+      const needsCli = !cliCompatible;
+      const needsSkill = !skillCompatible;
+      const customCliBlocked = Boolean(cli.found && cli.mode === 'custom' && !cliCompatible);
       const pythonBlocked = Boolean(needsCli && !pythonSupported);
       const canInstall = Boolean(data && status.status === 'ready' && !running && !customCliBlocked && !pythonBlocked);
+      const compatibilitySuffix = compatibleRange ? `（需要 ${compatibleRange}）` : `（需要 v${toolchainVersion}）`;
       const cliText = cli.found
-        ? `${cli.version ? `v${cli.version}` : '版本未知'}${cli.matches ? ' · 与插件一致' : ` · 需要 v${pluginVersion}`}${cli.auto_update_skipped ? ' · 自动更新已跳过（开发/自定义安装）' : ''}`
+        ? `${cli.version ? `v${cli.version}` : '版本未知'}${cliCompatible ? ' · 在兼容范围内' : ` · 不兼容${compatibilitySuffix}`}${cli.auto_update_skipped ? ' · 自动更新已跳过（开发/自定义安装）' : ''}`
         : '未安装';
       const skillText = skill.found
-        ? `${skill.version ? `v${skill.version}` : '版本未知'}${skill.matches ? ' · 与插件一致' : ` · 需要 v${pluginVersion}`}`
+        ? `${skill.version ? `v${skill.version}` : '版本未知'}${skillCompatible ? ' · 在兼容范围内' : ` · 不兼容${compatibilitySuffix}`}`
         : '未安装';
       const pythonText = loading ? '检查中…'
         : pythonSupported ? `已检测到 Python ${python.version}`
           : python.found ? `Python ${python.version} 版本过低（需要 3.10+）`
             : '未检测到 Python 3.10+';
       const dshText = data?.dsh_version ? `${data.dsh_version} · 插件 v${pluginVersion}` : '未能读取版本（插件已由 DSH 加载）';
-      const installLabel = needsCli && needsSkill ? `安装 CLI 与 Skill ${pluginVersion}`
-        : needsSkill ? `安装 Skill ${pluginVersion}`
-          : needsCli ? `安装 CLI ${pluginVersion}`
-            : `同步组件 ${pluginVersion}`;
+      const installLabel = needsCli && needsSkill ? `安装 CLI 与 Skill ${toolchainVersion}`
+        : needsSkill ? `安装 Skill ${toolchainVersion}`
+          : needsCli ? `安装 CLI ${toolchainVersion}`
+            : `同步组件 ${toolchainVersion}`;
       const actionLabel = running ? '正在安装…'
-        : customCliBlocked ? '自定义 CLI 版本不一致'
+        : customCliBlocked ? '自定义 CLI 版本不兼容'
           : pythonBlocked ? '请先安装 Python 3.10+'
             : failed ? '重试安装' : installLabel;
       return h('div', { className: 'od-gate' },
@@ -3498,15 +3512,17 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-gate-hero' },
             h(AboutMark),
             h('div', { className: 'od-gate-eyebrow' }, 'OMICSDS · 首次使用向导'),
-            h('h1', { className: 'od-gate-title' }, data ? `安装 OmicsDS ${pluginVersion}` : '欢迎使用 OmicsDS'),
-            h('p', { className: 'od-gate-lead' }, 'OmicsDS 是本地优先的组学数据管理工具，由三部分组成：DSH 插件提供界面与桥接，Python CLI 负责数据读写、下载与元数据管理，Skill 负责指导 Agent 按同一套规范操作数据。三者版本必须保持同步，完成本步骤前不会进入主界面。'),
+            h('h1', { className: 'od-gate-title' }, data ? `安装 OmicsDS 运行组件 ${toolchainVersion}` : '欢迎使用 OmicsDS'),
+            h('p', { className: 'od-gate-lead' }, data
+              ? `OmicsDS 是本地优先的组学数据管理工具，由三部分组成：DSH 插件提供界面与桥接，Python CLI 负责数据读写、下载与元数据管理，Skill 负责指导 Agent 按同一套规范操作数据。当前插件 v${pluginVersion} 检查 CLI 与 Skill 是否完整且版本在兼容范围${compatibleRange ? `（${compatibleRange}）` : ''}内；二者成对使用工具版本 v${toolchainVersion}，仅在缺失或版本不兼容时才需要安装/修复，完成本步骤前不会进入主界面。`
+              : 'OmicsDS 是本地优先的组学数据管理工具，由 DSH 插件、Python CLI 与 Skill 三部分组成。正在检查本机组件状态…'),
           ),
           loading ? h('div', { className: 'od-gate-progress', role: 'status' }, '正在检查本机组件状态…')
             : status.status === 'error' ? h('div', { className: 'od-gate-error', role: 'alert' }, `无法检测组件状态：${status.error || '未知错误'}`)
               : h('div', { className: 'od-gate-status' },
                 h(GateStatusRow, { label: 'Python 运行环境', ok: pythonSupported, detail: pythonText }),
-                h(GateStatusRow, { label: 'OmicsDS CLI', ok: Boolean(cli.found && cli.matches), detail: cliText }),
-                h(GateStatusRow, { label: 'OmicsDS Skill', ok: Boolean(skill.found && skill.matches), detail: skillText }),
+                h(GateStatusRow, { label: 'OmicsDS CLI', ok: cliCompatible, detail: cliText }),
+                h(GateStatusRow, { label: 'OmicsDS Skill', ok: skillCompatible, detail: skillText }),
                 h(GateStatusRow, { label: 'DSH 版本', ok: undefined, detail: dshText }),
                 cli.hint ? h('p', { className: 'od-gate-note' }, cli.hint) : null,
               ),
@@ -3526,7 +3542,7 @@ window.__ModuleLoader__.load({
             }, '重新检查已安装状态'),
           ),
           h('p', { className: 'od-gate-note' }, needsCli
-            ? '安装会创建一个用户目录下的独立 Python 运行环境并安装同版本 OmicsDS CLI，同时把随插件打包的 Skill 备份旧目录后复制到用户技能目录；无需管理员权限，不会改动你的本地数据。需要系统已安装 Python 3.10 或更高版本。'
+            ? '安装会创建一个用户目录下的独立 Python 运行环境，并安装目标工具版本的 OmicsDS CLI，同时把随插件打包的 Skill 备份旧目录后复制到用户技能目录；无需管理员权限，不会改动你的本地数据。需要系统已安装 Python 3.10 或更高版本。'
             : '安装会把随插件打包的 Skill 备份旧目录后复制到用户技能目录；无需管理员权限，不会改动你的本地数据或现有 CLI。'),
           h('div', { className: 'od-gate-links' },
             h('a', { href: 'https://www.python.org/downloads/', target: '_blank', rel: 'noreferrer noopener' }, '安装 Python'),
@@ -3543,34 +3559,123 @@ window.__ModuleLoader__.load({
       const loading = updateCheck.status === 'loading' || updateCheck.status === 'idle';
       const data = updateCheck.status === 'ready' ? updateCheck.data : null;
       const pluginVersion = statusData.plugin_version || data?.plugin_version || '—';
+      const toolchain = statusData.toolchain || {};
+      const toolchainVersion = toolchain.version || pluginVersion;
+      const compatibleRange = toolchain.compatible || '';
       const componentsReady = Boolean(statusData.ready);
+      const cliCompatible = componentCompatible(cli);
+      const skillCompatible = componentCompatible(skill);
+      const rangeText = compatibleRange || `v${toolchainVersion}`;
       const cliDetail = cli.found
-        ? `v${cli.version || '未知'}${cli.matches ? ' · 与插件一致' : ` · 与插件 v${pluginVersion} 不一致`}${cli.auto_update_skipped ? ' · 开发/自定义安装，自动更新已跳过' : ''}`
+        ? `v${cli.version || '未知'}${cliCompatible ? ' · 在兼容范围内' : ` · 不兼容（需要 ${rangeText}）`}${cli.auto_update_skipped ? ' · 开发/自定义安装，自动更新已跳过' : ''}`
         : '未安装';
       const skillDetail = skill.found
-        ? `v${skill.version || '未知'}${skill.matches ? ' · 与插件一致' : ` · 与插件 v${pluginVersion} 不一致`}`
+        ? `v${skill.version || '未知'}${skillCompatible ? ' · 在兼容范围内' : ` · 不兼容（需要 ${rangeText}）`}`
         : '未安装';
       return h('div', { className: 'od-update-panel' },
-        h('p', { className: 'od-update-sub' }, '插件、CLI 与 Skill 使用同一版本号发布。点击版本按钮时会检查一次更新；插件本身的更新由 DSH 插件列表完成，CLI 与 Skill 由本插件在确认后同步安装。'),
+        h('p', { className: 'od-update-sub' }, '插件声明 CLI 与 Skill 的兼容范围；二者缺失或不在兼容范围内时才需要安装/修复，兼容范围内不会要求重装。点击版本按钮时会检查一次更新；插件本身的更新由 DSH 插件列表完成，CLI 与 Skill 由本插件在确认后安装。'),
         h('div', { className: 'od-update-cards' },
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS 插件'), h('span', { className: 'od-update-card-v' }, `v${pluginVersion}${data?.latest && data.plugin_update_available ? ` → 可更新至 v${data.latest.version}` : ''}`)),
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, '当前 DSH'), h('span', { className: 'od-update-card-v' }, data?.dsh_version || statusData.dsh_version || '版本未知')),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'CLI / Skill 兼容范围'), h('span', { className: 'od-update-card-v' }, `${compatibleRange || '—'} · 目标工具版本 v${toolchainVersion}`)),
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS CLI'), h('span', { className: 'od-update-card-v' }, cliDetail)),
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS Skill'), h('span', { className: 'od-update-card-v' }, skillDetail)),
         ),
         loading ? h('p', { className: 'od-update-result' }, '正在检查更新…')
           : updateCheck.status === 'error' ? h('p', { className: 'od-update-result od-update-result-error', role: 'alert' }, `检查更新失败：${updateCheck.error || '未知错误'}`)
             : data ? (data.plugin_update_available && data.latest
-              ? h('p', { className: 'od-update-result od-update-result-update' }, `发现兼容当前 DSH ${data.dsh_version} 的新版本 v${data.latest.version}。请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新 OmicsDS 插件；插件更新后，首次打开会要求把 CLI 与 Skill 同步更新到新版本。`)
+              ? h('p', { className: 'od-update-result od-update-result-update' }, `发现兼容当前 DSH ${data.dsh_version} 的新版本 v${data.latest.version}。请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新 OmicsDS 插件；插件更新后首次打开会重新校验一次，只有当 CLI 或 Skill 缺失或不在新插件的兼容范围内时，才要求安装/修复。`)
               : componentsReady
-                ? h('p', { className: 'od-update-result' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），CLI 与 Skill 版本与插件一致。`)
-                : h('p', { className: 'od-update-result od-update-result-update' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），但 CLI 或 Skill 尚未与插件版本同步；请返回主界面按提示完成安装。`))
+                ? h('p', { className: 'od-update-result' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），CLI 与 Skill 均在兼容范围内且已完整安装。`)
+                : h('p', { className: 'od-update-result od-update-result-update' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），但 CLI 或 Skill 缺失或不在兼容范围内；请返回主界面点击「修复组件」完成修复。`))
               : h('p', { className: 'od-update-result' }, '尚未检查更新。'),
         h('div', { className: 'od-update-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: onRefresh, disabled: loading }, loading ? '正在检查…' : '重新检查更新'),
         ),
         h('p', { className: 'od-gate-note' }, '插件本身的更新请在 DSH 的 Plugins → Installed（npm 安装副本会在打开列表时检查 registry 更新）或 Discover 中完成，本插件不会替换自己的运行文件；CLI 与 Skill 不会自动替换，只有你确认后才会安装。'),
       );
+    }
+
+    function ComponentRepairDialog({ status, job, dialogRef, onInstall, onRetry, onClose }) {
+      const loading = status?.status === 'loading' && !status?.data;
+      const data = status?.status === 'ready' ? status.data : null;
+      const pluginVersion = data?.plugin_version || '';
+      const toolchain = data?.toolchain || {};
+      const targetVersion = toolchain.version || pluginVersion;
+      const compatibleRange = toolchain.compatible || '';
+      const cli = data?.cli || {};
+      const skill = data?.skill || {};
+      const python = data?.python || {};
+      const running = Boolean(job && ['running', 'queued'].includes(job.status));
+      const failed = Boolean(job && job.status === 'failed');
+      const pythonSupported = Boolean(python.found && python.supported);
+      const cliCompatible = componentCompatible(cli);
+      const skillCompatible = componentCompatible(skill);
+      const needsCli = !cliCompatible;
+      const needsSkill = !skillCompatible;
+      const customCliBlocked = Boolean(cli.found && cli.mode === 'custom' && !cliCompatible);
+      const pythonBlocked = Boolean(needsCli && !pythonSupported);
+      const canInstall = Boolean(data && status.status === 'ready' && (needsCli || needsSkill)
+        && !running && !customCliBlocked && !pythonBlocked);
+      const rangeText = compatibleRange || `v${targetVersion}`;
+      const cliText = cli.found
+        ? `${cli.version ? `v${cli.version}` : '版本未知'}${cliCompatible ? ' · 在兼容范围内' : ` · 不兼容（需要 ${rangeText}）`}${cli.auto_update_skipped ? ' · 自动更新已跳过（开发/自定义安装）' : ''}`
+        : '未安装';
+      const skillText = skill.found
+        ? `${skill.version ? `v${skill.version}` : '版本未知'}${skillCompatible ? ' · 在兼容范围内' : ` · 不兼容（需要 ${rangeText}）`}`
+        : '未安装';
+      const pythonText = pythonSupported ? `已检测到 Python ${python.version}`
+        : python.found ? `Python ${python.version} 版本过低（需要 3.10+）`
+          : '未检测到 Python 3.10+';
+      const actionLabel = running ? '正在修复…'
+        : customCliBlocked ? '自定义 CLI 版本不兼容'
+          : pythonBlocked ? '请先安装 Python 3.10+'
+            : failed ? '重试修复'
+              : needsCli && needsSkill ? `安装/修复 CLI 与 Skill ${targetVersion}`
+                : needsSkill ? `安装/修复 Skill ${targetVersion}`
+                  : needsCli ? `安装/修复 CLI ${targetVersion}`
+                    : '组件均已兼容';
+      return h('div', {
+        className: 'od-modal-backdrop od-repair-backdrop', role: 'presentation',
+        onMouseDown: (e) => { if (e.target === e.currentTarget && !running) onClose?.(); },
+      }, h('div', {
+        className: 'od-modal od-repair-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'od-repair-title',
+        ref: dialogRef,
+      },
+        h('div', { className: 'od-modal-head' },
+          h('h2', { className: 'od-modal-title', id: 'od-repair-title' }, '修复 OmicsDS 组件'),
+          h('button', {
+            type: 'button', className: 'od-closebtn', disabled: running,
+            onClick: () => { if (!running) onClose?.(); }, 'aria-label': '关闭',
+          }, '×'),
+        ),
+        h('p', { className: 'od-update-sub' }, `当前插件 v${pluginVersion || '未知'} 声明的 CLI 与 Skill 兼容范围为 ${compatibleRange || '—'}，目标工具版本为 v${targetVersion || '未知'}。只有缺失或不在兼容范围内的组件才会被安装/修复，已在兼容范围内的组件保持原样，不会要求重装。`),
+        loading ? h('div', { className: 'od-gate-progress', role: 'status' }, '正在检查本机组件状态…')
+          : status?.status === 'error' ? h('div', { className: 'od-gate-error', role: 'alert' }, `无法检测组件状态：${status.error || '未知错误'}`)
+            : h('div', { className: 'od-gate-status' },
+              h(GateStatusRow, { label: 'Python 运行环境', ok: pythonSupported, detail: pythonText }),
+              h(GateStatusRow, { label: 'OmicsDS CLI', ok: cliCompatible, detail: cliText }),
+              h(GateStatusRow, { label: 'OmicsDS Skill', ok: skillCompatible, detail: skillText }),
+              cli.hint ? h('p', { className: 'od-gate-note' }, cli.hint) : null,
+            ),
+        running ? h('div', { className: 'od-gate-progress', role: 'status', 'aria-live': 'polite' }, job?.message || '正在修复…') : null,
+        failed ? h('div', { className: 'od-gate-error', role: 'alert' }, job?.error || '修复失败，请重试') : null,
+        h('p', { className: 'od-gate-note' }, needsCli
+          ? '修复会创建或更新用户目录下的独立 Python 运行环境，安装目标工具版本的 OmicsDS CLI，并把随插件打包的 Skill 备份旧目录后复制到用户技能目录；不会改动你的本地数据。需要系统已安装 Python 3.10 或更高版本。'
+          : '修复会把随插件打包的 Skill 备份旧目录后复制到用户技能目录；不会改动你的本地数据或现有兼容 CLI。'),
+        h('div', { className: 'od-modal-actions od-repair-actions' },
+          h('button', { type: 'button', className: 'od-btn', onClick: onRetry, disabled: running }, '重新检查'),
+          h('button', {
+            type: 'button', className: 'od-btn od-btn-primary od-repair-install',
+            disabled: !canInstall, 'aria-busy': running ? 'true' : undefined,
+            onClick: onInstall,
+          }, actionLabel),
+          h('button', {
+            type: 'button', className: 'od-btn od-repair-close',
+            disabled: running, onClick: () => { if (!running) onClose?.(); },
+          }, '关闭'),
+        ),
+      ));
     }
 
     function Panel({ pickDirectory }) {
@@ -3644,19 +3749,27 @@ window.__ModuleLoader__.load({
         if (!gatePassedVersionMemory) gatePassedVersionMemory = readGatePassedVersion();
         return gatePassedVersionMemory;
       });
+      const [repairOpen, setRepairOpen] = React.useState(false);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
+      const repairDialogRef = React.useRef(null);
       const aboutButtonRef = React.useRef(null);
       const aboutBackRef = React.useRef(null);
       const aboutReturnFocusRef = React.useRef('privacy');
+      useDialogFocus(Boolean(repairOpen), repairDialogRef);
       const currentPluginVersion = componentStatus.data?.plugin_version || '';
       const componentsAligned = componentStatus.status === 'ready' && Boolean(componentStatus.data?.ready);
+      const gatePassedForVersion = Boolean(currentPluginVersion && gatePassedVersion === currentPluginVersion);
       const gateReady = gateAllowsMain({
         pluginVersion: currentPluginVersion,
         passedVersion: gatePassedVersion,
         aligned: componentsAligned,
       });
+      // After the one-time gate has passed for this plugin version, a later
+      // background check may find CLI/Skill missing or out of range. The gate
+      // does not return; instead the main panel shows a repair banner/dialog.
+      const showRepairNotice = gatePassedForVersion && componentStatus.status === 'ready' && !componentsAligned;
       const viewKey = editOpen && selectedKey ? `edit:${selectedKey}` : selectedKey ? `view:${selectedKey}` : 'list';
       const mainScrollRestorePendingRef = React.useRef(true);
       const componentJobRunning = Boolean(componentJob && ['running', 'queued'].includes(componentJob.status));
@@ -3681,6 +3794,11 @@ window.__ModuleLoader__.load({
           return null;
         }
       }, [recordGatePassed]);
+      const openRepairDialog = React.useCallback(() => {
+        setRepairOpen(true);
+        refreshComponentStatus();
+      }, [refreshComponentStatus]);
+      const closeRepairDialog = React.useCallback(() => setRepairOpen(false), []);
       const startComponentInstall = React.useCallback(async () => {
         try {
           const result = await api('/components/install', { method: 'POST' });
@@ -4013,6 +4131,55 @@ window.__ModuleLoader__.load({
           recordGatePassed(componentStatus.data.plugin_version);
         }
       }, [componentStatus, recordGatePassed]);
+      React.useEffect(() => {
+        if (!repairOpen) return undefined;
+        if (!gateReady) {
+          setRepairOpen(false);
+          return undefined;
+        }
+        if (gatePassedForVersion && componentsAligned && !componentJobRunning) {
+          setRepairOpen(false);
+          setToast('OmicsDS 组件已恢复兼容');
+        }
+        return undefined;
+      }, [repairOpen, gateReady, gatePassedForVersion, componentsAligned, componentJobRunning]);
+      React.useEffect(() => {
+        if (!repairOpen) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape' && !componentJobRunning) setRepairOpen(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [repairOpen, componentJobRunning]);
+      React.useEffect(() => {
+        // A passed version never shows the welcome gate again, so keep
+        // watching the tools in the background; a missing or out-of-range
+        // component is surfaced as a repair banner instead of staying silent.
+        if (!gateReady || !gatePassedForVersion || componentJobRunning) return undefined;
+        let stopped = false;
+        const check = async () => {
+          if (stopped || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+          try {
+            const data = await api('/components/status');
+            if (stopped) return;
+            setComponentStatus({ status: 'ready', data, error: '' });
+            if (data && data.install_job && ['running', 'queued'].includes(data.install_job.status)) {
+              setComponentJob(data.install_job);
+            }
+            if (data && data.ready && data.plugin_version) recordGatePassed(data.plugin_version);
+          } catch {
+            /* transient background failure: keep the last known status */
+          }
+        };
+        const timer = setInterval(check, 30000);
+        const onVisibility = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') check();
+        };
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+          stopped = true;
+          clearInterval(timer);
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+        };
+      }, [gateReady, gatePassedForVersion, componentJobRunning, recordGatePassed]);
       React.useEffect(() => {
         if (componentJob) componentJobMemory = componentJob;
       }, [componentJob]);
@@ -5334,8 +5501,33 @@ window.__ModuleLoader__.load({
         ),
       )) : null;
 
+      const repairModal = repairOpen ? h(ComponentRepairDialog, {
+        status: componentStatus, job: componentJob, dialogRef: repairDialogRef,
+        onInstall: startComponentInstall, onRetry: refreshComponentStatus, onClose: closeRepairDialog,
+      }) : null;
+      let repairDetail = '';
+      if (showRepairNotice && componentStatus.data) {
+        const repairData = componentStatus.data;
+        const toolchain = repairData.toolchain || {};
+        const repairTarget = toolchain.version || repairData.plugin_version || '';
+        const repairRange = toolchain.compatible || `v${repairTarget}`;
+        const missingParts = [];
+        if (!componentCompatible(repairData.cli)) missingParts.push('CLI 缺失或不在兼容范围内');
+        if (!componentCompatible(repairData.skill)) missingParts.push('Skill 缺失或不在兼容范围内');
+        repairDetail = `${missingParts.join('、') || '组件需要修复'}；当前插件 v${repairData.plugin_version || '—'} 需要 CLI 与 Skill 位于兼容范围 ${repairRange} 内（目标工具版本 v${repairTarget || '—'}）。`;
+      }
+      const repairNotice = showRepairNotice ? h('div', {
+        className: 'od-notice od-notice-warn od-repair-banner', role: 'status', 'aria-live': 'polite',
+      },
+        h('div', { className: 'od-repair-banner-main' },
+          h('div', { className: 'od-repair-banner-title' }, 'OmicsDS 组件需要修复'),
+          h('div', { className: 'od-repair-banner-detail' }, repairDetail),
+        ),
+        h('button', { type: 'button', className: 'od-btn od-repair-open', onClick: openRepairDialog }, '修复组件'),
+      ) : null;
+
       if (!state.catalog && state.loading) {
-        return h('div', { className: 'od-root' }, head, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null, aboutModal);
+        return h('div', { className: 'od-root' }, head, repairNotice, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null, repairModal, aboutModal);
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
@@ -5774,6 +5966,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'od-root' },
         head,
+        repairNotice,
         h('div', {
           className: 'od-main', ref: mainRef,
           onScroll: (e) => {
@@ -5837,6 +6030,7 @@ window.__ModuleLoader__.load({
         dialogs,
         actionModal,
         writeModal,
+        repairModal,
         aboutModal,
         toast ? h('div', { className: 'od-toast', role: 'status', 'aria-live': 'polite' }, toast) : null,
       );
@@ -6437,6 +6631,13 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-gate-links { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; }
 .od-gate-links a { color: var(--dsw-alias-label-primary); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .od-gate-links a:hover { color: var(--dsw-alias-brand-primary); }
+.od-repair-banner { flex: none; margin: 0 28px 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; box-sizing: border-box; }
+.od-repair-banner-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.od-repair-banner-title { font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--od-text-warn); }
+.od-repair-banner-detail { font-size: 12px; line-height: 1.55; color: var(--od-label-secondary); overflow-wrap: anywhere; }
+.od-repair-open { flex: none; min-height: 30px; padding: 5px 12px; box-sizing: border-box; justify-content: center; }
+.od-repair-modal { width: min(500px, 100%); }
+.od-repair-actions { justify-content: flex-end; flex-wrap: wrap; }
 @media (max-width: 1000px) {
   .od-table .od-listhead, .od-table .od-row, .od-table.od-table-with-lib .od-listhead, .od-table.od-table-with-lib .od-row { grid-template-columns: minmax(0, 1fr) minmax(112px, .68fr) minmax(166px, .9fr) 76px; column-gap: 14px; }
   .od-col-species, .od-cell-species, .od-col-lib, .od-cell-lib { display: none; }
@@ -6444,6 +6645,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 @media (max-width: 880px) {
   .od-head { padding: 14px 18px 10px; align-items: flex-start; }
   .od-main { padding: 6px 18px 40px; }
+  .od-repair-banner { margin: 0 18px 8px; }
   .od-toolbar-main { align-items: stretch; flex-direction: column; gap: 8px; }
   .od-search-inline { max-width: none; min-width: 0; width: 100%; margin-left: 0; }
   .od-table .od-listhead { display: none; }
@@ -6473,6 +6675,10 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-tip-amounts { right: calc(50% + 92px); width: 60px; }
   .od-tip-amount { padding: 6px 2px; font-size: 11.5px; }
   .od-head { flex-wrap: wrap; gap: 10px; }
+  .od-repair-banner { flex-wrap: wrap; align-items: flex-start; }
+  .od-repair-open { width: 100%; }
+  .od-repair-actions { flex-direction: column-reverse; align-items: stretch; }
+  .od-repair-actions .od-btn { justify-content: center; }
   .od-detail-title { font-size: 18px; }
   .od-detail-status { align-items: flex-start; }
   .od-fact { grid-template-columns: 76px minmax(0, 1fr); }
@@ -6561,6 +6767,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           readinessOf, componentStatusOf, datasetVerificationNote,
           tipQrSelection,
           OnboardingGate, VersionUpdatePanel,
+          ComponentRepairDialog, componentCompatible,
           gateAllowsMain, readGatePassedVersion, writeGatePassedVersion,
         },
         enumerable: false,

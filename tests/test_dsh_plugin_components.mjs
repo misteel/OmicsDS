@@ -128,16 +128,27 @@ function installWheel(venvPython, wheel) {
   ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function copyPluginForIsolation() {
+function copyPluginForIsolation(mutate = null) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-plugin-copy-'));
   tempDirs.push(base);
   const pluginDir = path.join(base, 'plugin');
   fs.mkdirSync(pluginDir, { recursive: true });
   fs.copyFileSync(path.join(root, 'packages', 'dsh-plugin', 'index.js'), path.join(pluginDir, 'index.js'));
-  fs.copyFileSync(path.join(root, 'packages', 'dsh-plugin', 'package.json'), path.join(pluginDir, 'package.json'));
+  const copiedManifest = path.join(pluginDir, 'package.json');
+  fs.copyFileSync(path.join(root, 'packages', 'dsh-plugin', 'package.json'), copiedManifest);
+  if (typeof mutate === 'function') {
+    const value = JSON.parse(fs.readFileSync(copiedManifest, 'utf8'));
+    mutate(value);
+    fs.writeFileSync(copiedManifest, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  }
   copySkillDir(bundledSkillDir, path.join(pluginDir, 'skill', 'omicsds'));
   return pluginDir;
 }
+
+const setSkillVersion = (dir, version) => {
+  const skillFile = path.join(dir, 'SKILL.md');
+  fs.writeFileSync(skillFile, fs.readFileSync(skillFile, 'utf8').replace(/^version: .*$/m, `version: ${version}`), 'utf8');
+};
 
 async function waitForInstallJob(statusRoute, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -152,10 +163,25 @@ async function waitForInstallJob(statusRoute, timeoutMs) {
 
 const tempDirs = [];
 try {
+  // The plugin declares which CLI/Skill toolchain it needs and which versions
+  // are compatible. CLI and Skill ship together at the toolchain version; the
+  // plugin itself has an independent version.
+  const toolchain = manifest.omicsds && manifest.omicsds.toolchain;
+  assert.ok(toolchain && typeof toolchain.version === 'string' && toolchain.version,
+    'plugin manifest should declare omicsds.toolchain.version');
+  assert.ok(toolchain && typeof toolchain.compatible === 'string' && toolchain.compatible.trim(),
+    'plugin manifest should declare omicsds.toolchain.compatible');
+  assert.match(toolchain.version, /^\d+\.\d+\.\d+$/, 'toolchain.version should be a plain SemVer version');
   // The Skill bundled in the plugin must be byte-identical to the repository Skill
-  // and must declare the same version as the plugin and CLI.
-  assert.equal(readVersion(bundledSkillDir), manifest.version, 'bundled Skill version should match the plugin version');
-  assert.equal(readVersion(repoSkillDir), manifest.version, 'repository Skill version should match the plugin version');
+  // and must declare the same version as the CLI toolchain.
+  assert.equal(readVersion(bundledSkillDir), toolchain.version, 'bundled Skill version should match the toolchain version');
+  assert.equal(readVersion(repoSkillDir), toolchain.version, 'repository Skill version should match the toolchain version');
+  const pyprojectText = fs.readFileSync(path.join(root, 'pyproject.toml'), 'utf8');
+  assert.match(pyprojectText, new RegExp(`^version = "${toolchain.version.replace(/\./g, '\\.')}"$`, 'm'),
+    'CLI package version should match the toolchain version');
+  const cliInitText = fs.readFileSync(path.join(root, 'src', 'omicsds', '__init__.py'), 'utf8');
+  assert.match(cliInitText, new RegExp(`^__version__ = "${toolchain.version.replace(/\./g, '\\.')}"$`, 'm'),
+    'CLI runtime version should match the toolchain version');
   assert.equal(
     fs.readFileSync(path.join(bundledSkillDir, 'SKILL.md'), 'utf8'),
     fs.readFileSync(path.join(repoSkillDir, 'SKILL.md'), 'utf8'),
@@ -170,6 +196,7 @@ try {
   const currentRelease = releaseManifest.releases.find((release) => release.version === manifest.version);
   assert.ok(currentRelease, 'release.json should contain the current version');
   assert.equal(currentRelease.engines.dsh, manifest.engines.dsh, 'release.json should reuse the plugin engines.dsh range');
+  assert.deepEqual(currentRelease.toolchain, toolchain, 'release.json should declare the same toolchain contract as the plugin manifest');
 
   // 1. Component status reports CLI/Skill presence, versions and sync state without modifying anything.
   {
@@ -185,6 +212,8 @@ try {
       const status = first.payload;
       assert.equal(status.ok, true);
       assert.equal(status.plugin_version, manifest.version);
+      assert.deepEqual(status.toolchain, { version: toolchain.version, compatible: toolchain.compatible },
+        'status should expose the declared toolchain version and compatibility range');
       assert.equal(status.dsh_version, '0.4.0-rc.1');
       assert.equal(status.platform, process.platform);
       assert.equal(status.arch, process.arch);
@@ -193,26 +222,41 @@ try {
       assert.equal(status.cli.found, true);
       assert.equal(status.cli.version, manifest.version);
       assert.equal(status.cli.mode, 'custom');
+      assert.equal(status.cli.compatible, true);
       assert.equal(status.cli.matches, true);
       assert.equal(status.cli.auto_update_skipped, true);
       assert.equal(status.skill.found, true);
       assert.equal(status.skill.version, manifest.version);
+      assert.equal(status.skill.compatible, true);
       assert.equal(status.skill.matches, true);
       assert.equal(status.bundled_skill.version, manifest.version);
+      assert.equal(status.bundled_skill.matches_target, true);
       assert.equal(status.ready, true);
       assert.equal(status.install_job, null);
 
       const skillFile = path.join(skillDir, 'SKILL.md');
       const original = fs.readFileSync(skillFile, 'utf8');
+      // A toolchain version inside the compatible range stays usable even when
+      // it differs from both the plugin and target toolchain versions.
+      fs.writeFileSync(skillFile, original.replace(/^version: .*$/m, 'version: 1.0.5'), 'utf8');
+      const compatibleButDifferent = await invokeJson(statusRoute, 'GET');
+      assert.equal(compatibleButDifferent.payload.skill.version, '1.0.5');
+      assert.equal(compatibleButDifferent.payload.skill.compatible, true,
+        'a Skill version inside the compatible range should be accepted without reinstalling');
+      assert.equal(compatibleButDifferent.payload.skill.matches, true);
+      assert.equal(compatibleButDifferent.payload.ready, true);
+
       fs.writeFileSync(skillFile, original.replace(/^version: .*$/m, 'version: 0.9.0'), 'utf8');
       const stale = await invokeJson(statusRoute, 'GET');
       assert.equal(stale.payload.skill.version, '0.9.0');
+      assert.equal(stale.payload.skill.compatible, false);
       assert.equal(stale.payload.skill.matches, false);
       assert.equal(stale.payload.ready, false);
 
       removeTree(skillDir);
       const missing = await invokeJson(statusRoute, 'GET');
       assert.equal(missing.payload.skill.found, false);
+      assert.equal(missing.payload.skill.compatible, false);
       assert.equal(missing.payload.skill.matches, false);
       assert.equal(missing.payload.ready, false);
     } finally {
@@ -223,7 +267,11 @@ try {
   // 2. Update checks select only releases compatible with the running DSH version.
   {
     let releases = [
-      { version: '1.0.0', engines: { dsh: '^0.3.0-rc.3 || ^0.4.0-alpha.2' } },
+      {
+        version: '1.0.0',
+        engines: { dsh: '^0.3.0-rc.3 || ^0.4.0-alpha.2' },
+        toolchain: { version: '1.0.0', compatible: '^1.0.0' },
+      },
       { version: '1.1.0', engines: { dsh: '^0.5.0' } },
       { version: '0.4.5', engines: { dsh: '^0.4.0-alpha.2' } },
     ];
@@ -259,18 +307,25 @@ try {
         assert.equal(initial.payload.dsh_version, '0.4.0-rc.1');
         assert.deepEqual(initial.payload.compatible_releases, ['1.0.0', '0.4.5']);
         assert.equal(initial.payload.latest.version, '1.0.0');
+        assert.deepEqual(initial.payload.latest.toolchain, { version: '1.0.0', compatible: '^1.0.0' },
+          'the latest compatible release should carry its toolchain compatibility contract');
         assert.equal(initial.payload.plugin_update_available, false);
         assert.ok(initial.payload.checked_at);
 
         respondWith([
           ...releases,
-          { version: '1.2.0', engines: { dsh: '^0.4.0-alpha.2' } },
+          {
+            version: '1.2.0',
+            engines: { dsh: '^0.4.0-alpha.2' },
+            toolchain: { version: '1.1.0', compatible: '^1.1.0' },
+          },
           { version: '2.0.0', engines: { dsh: '^0.3.0-rc.3' } },
           { version: '3.0.0' },
         ]);
         const newer = await invokeJson(checkRoute, 'GET');
         assert.equal(newer.status, 200);
         assert.equal(newer.payload.latest.version, '1.2.0');
+        assert.deepEqual(newer.payload.latest.toolchain, { version: '1.1.0', compatible: '^1.1.0' });
         assert.equal(newer.payload.plugin_update_available, true);
         assert.ok(newer.payload.compatible_releases.includes('1.2.0'));
         assert.ok(!newer.payload.compatible_releases.includes('2.0.0'), 'releases for an older DSH minor line must be ignored');
@@ -293,6 +348,14 @@ try {
         const badEngines = await invokeJson(checkRoute, 'GET');
         assert.equal(badEngines.status, 400);
         assert.match(badEngines.payload.error, /engines\.dsh 无效/);
+
+        statusCode = 200;
+        responseBody = JSON.stringify({
+          releases: [{ version: '1.2.0', engines: { dsh: '^0.4.0-alpha.2' }, toolchain: { version: 'not-semver', compatible: '' } }],
+        });
+        const badToolchain = await invokeJson(checkRoute, 'GET');
+        assert.equal(badToolchain.status, 400);
+        assert.match(badToolchain.payload.error, /toolchain 无效/);
       } finally {
         mounted.close();
       }
@@ -455,12 +518,16 @@ try {
       assert.equal(first.status, 200);
       assert.equal(second.status, 200);
       assert.equal(first.payload.job.id, second.payload.job.id, 'install requests should share one running job');
-      assert.equal(first.payload.job.target_version, manifest.version);
+      assert.equal(first.payload.job.target_version, toolchain.version);
+      assert.equal(first.payload.job.plugin_version, manifest.version);
 
       const { job, status } = await waitForInstallJob(statusRoute, 30000);
       assert.equal(job.status, 'done', `install job should finish successfully: ${job.error || ''}`);
       assert.equal(job.error, null);
-      assert.equal(job.result.version, manifest.version);
+      assert.equal(job.result.version, toolchain.version);
+      assert.equal(job.result.plugin_version, manifest.version);
+      assert.equal(job.result.cli_installed, false, 'a compatible CLI should be kept without reinstalling');
+      assert.equal(job.result.skill_installed, true, 'a Skill outside the compatible range should be reinstalled');
       assert.equal(job.result.skill_path, skillDir);
       assert.equal(job.result.cli_path, cli, 'matching editable CLI should be kept');
       assert.equal(status.ready, true);
@@ -519,7 +586,10 @@ try {
       const { job, status } = await waitForInstallJob(statusRoute, 120000);
       assert.equal(job.status, 'done', `fresh install job should finish successfully: ${job.error || ''}`);
       assert.equal(job.error, null);
-      assert.equal(job.result.version, manifest.version);
+      assert.equal(job.result.version, toolchain.version);
+      assert.equal(job.result.plugin_version, manifest.version);
+      assert.equal(job.result.cli_installed, true);
+      assert.equal(job.result.skill_installed, true);
       assert.equal(job.result.skill_path, skillDir);
       assert.equal(job.result.cli_path, managedCli(home));
       assert.equal(status.ready, true);
@@ -575,6 +645,9 @@ try {
       assert.equal(job.status, 'done', `managed upgrade should finish successfully: ${job.error || ''}`);
       assert.equal(job.error, null);
       assert.equal(job.result.cli_path, managedCli(home));
+      assert.equal(job.result.version, toolchain.version);
+      assert.equal(job.result.cli_installed, true, 'an out-of-range managed CLI should be upgraded');
+      assert.equal(job.result.skill_installed, true, 'an out-of-range Skill should be reinstalled');
       assert.equal(status.ready, true);
       assert.equal(status.cli.mode, 'managed');
       assert.equal(status.cli.path, managedCli(home));
@@ -589,6 +662,207 @@ try {
       assert.equal(readVersion(path.join(backupsRoot, backups[0])), '0.9.0');
       const upgradedVersion = execFileSync(managedCli(home), ['--version'], { encoding: 'utf8' }).trim();
       assert.equal(upgradedVersion, `omicsds ${manifest.version}`);
+    } finally {
+      mounted.close();
+    }
+  }
+
+  // 8. Components inside the compatible range are kept even when their version
+  //    differs from the toolchain target; repair is a no-op for them.
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-components-compatible-'));
+    tempDirs.push(home);
+    const skillDir = path.join(home, 'agent-skills', 'omicsds');
+    copySkillDir(bundledSkillDir, skillDir);
+    setSkillVersion(skillDir, '1.0.5');
+    fs.writeFileSync(path.join(skillDir, 'LOCAL-KEEP.txt'), 'keep this compatible skill\n', 'utf8');
+    const mounted = mount({ home, skillDir, cli, python, dshVersion: '0.4.0-rc.1' });
+    try {
+      const statusRoute = mounted.route('/omicsds/api/components/status');
+      const before = await invokeJson(statusRoute, 'GET');
+      assert.equal(before.payload.skill.version, '1.0.5');
+      assert.equal(before.payload.cli.version, toolchain.version);
+      assert.equal(before.payload.cli.compatible, true);
+      assert.equal(before.payload.skill.compatible, true);
+      assert.equal(before.payload.ready, true, 'CLI and Skill both inside the compatible range should be ready');
+
+      const install = await invokeJson(mounted.route('/omicsds/api/components/install'), 'POST');
+      assert.equal(install.status, 200);
+      const { job, status } = await waitForInstallJob(statusRoute, 15000);
+      assert.equal(job.status, 'done', `compatible-only install should finish successfully: ${job.error || ''}`);
+      assert.equal(job.result.version, toolchain.version);
+      assert.equal(job.result.cli_installed, false);
+      assert.equal(job.result.skill_installed, false, 'a compatible Skill must not be reinstalled');
+      assert.equal(job.result.skill_version, '1.0.5');
+      assert.equal(readVersion(skillDir), '1.0.5', 'compatible Skill content should stay untouched');
+      assert.equal(fs.readFileSync(path.join(skillDir, 'LOCAL-KEEP.txt'), 'utf8'), 'keep this compatible skill\n');
+      assert.equal(fs.existsSync(path.join(home, 'runtime', 'backups')), false, 'keeping a compatible Skill should not create a backup');
+      assert.equal(fs.existsSync(path.join(home, 'runtime', 'cli-venv')), false, 'keeping a compatible CLI should not create a managed venv');
+      assert.equal(status.ready, true);
+      assert.equal(status.skill.version, '1.0.5');
+      assert.equal(status.skill.compatible, true);
+    } finally {
+      mounted.close();
+    }
+  }
+
+  // 9. A plugin-only update (plugin 1.1.0, toolchain still 1.0.0) accepts the
+  //    existing compatible CLI/Skill and does not ask for any reinstall.
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-components-pluginonly-'));
+    tempDirs.push(home);
+    const skillDir = path.join(home, 'agent-skills', 'omicsds');
+    copySkillDir(bundledSkillDir, skillDir);
+    fs.writeFileSync(path.join(skillDir, 'KEEP-PLUGIN-UPDATE.txt'), 'existing toolchain\n', 'utf8');
+    const isolatedPlugin = await import(pathToFileURL(path.join(
+      copyPluginForIsolation((value) => { value.version = '1.1.0'; }),
+      'index.js',
+    )).href);
+    const mounted = mount({ home, skillDir, cli, python, dshVersion: '0.4.0-rc.1' }, isolatedPlugin);
+    try {
+      const statusRoute = mounted.route('/omicsds/api/components/status');
+      const before = await invokeJson(statusRoute, 'GET');
+      assert.equal(before.payload.plugin_version, '1.1.0');
+      assert.deepEqual(before.payload.toolchain, { version: '1.0.0', compatible: '^1.0.0' });
+      assert.equal(before.payload.cli.version, '1.0.0');
+      assert.equal(before.payload.skill.version, '1.0.0');
+      assert.equal(before.payload.cli.compatible, true);
+      assert.equal(before.payload.skill.compatible, true);
+      assert.equal(before.payload.ready, true,
+        'a plugin-only update must not require reinstalling tools that are still inside the compatible range');
+
+      const install = await invokeJson(mounted.route('/omicsds/api/components/install'), 'POST');
+      assert.equal(install.payload.job.target_version, '1.0.0', 'install target should be the toolchain version, not the plugin version');
+      assert.equal(install.payload.job.plugin_version, '1.1.0');
+      const { job, status } = await waitForInstallJob(statusRoute, 15000);
+      assert.equal(job.status, 'done', `plugin-only update should need no tool changes: ${job.error || ''}`);
+      assert.equal(job.result.version, '1.0.0');
+      assert.equal(job.result.plugin_version, '1.1.0');
+      assert.equal(job.result.cli_installed, false);
+      assert.equal(job.result.skill_installed, false);
+      assert.equal(status.plugin_version, '1.1.0');
+      assert.equal(status.toolchain.version, '1.0.0');
+      assert.equal(status.skill.version, '1.0.0');
+      assert.equal(status.ready, true);
+      assert.equal(fs.readFileSync(path.join(skillDir, 'KEEP-PLUGIN-UPDATE.txt'), 'utf8'), 'existing toolchain\n');
+      assert.equal(fs.existsSync(path.join(home, 'runtime', 'backups')), false);
+    } finally {
+      mounted.close();
+    }
+  }
+
+  // 10. Installing tools for a newer plugin installs the declared toolchain
+  //     target (1.0.0), not the plugin version (1.1.0).
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-components-toolchain-target-'));
+    tempDirs.push(home);
+    const skillDir = path.join(home, 'agent-skills', 'omicsds');
+    const wheelPath = path.join(home, `omicsds-${toolchain.version}-py3-none-any.whl`);
+    writeSyntheticWheel(wheelPath, toolchain.version);
+    const isolatedPlugin = await import(pathToFileURL(path.join(
+      copyPluginForIsolation((value) => { value.version = '1.1.0'; }),
+      'index.js',
+    )).href);
+    if (pathKey) process.env[pathKey] = '';
+    const mounted = mount({
+      home,
+      skillDir,
+      python,
+      cliWheel: wheelPath,
+      dshVersion: '0.4.0-rc.1',
+    }, isolatedPlugin);
+    try {
+      const statusRoute = mounted.route('/omicsds/api/components/status');
+      const before = await invokeJson(statusRoute, 'GET');
+      assert.equal(before.payload.plugin_version, '1.1.0');
+      assert.equal(before.payload.toolchain.version, '1.0.0');
+      assert.equal(before.payload.cli.found, false);
+      assert.equal(before.payload.skill.found, false);
+      assert.equal(before.payload.ready, false);
+
+      const install = await invokeJson(mounted.route('/omicsds/api/components/install'), 'POST');
+      assert.equal(install.status, 200);
+      assert.equal(install.payload.job.target_version, '1.0.0');
+      assert.equal(install.payload.job.plugin_version, '1.1.0');
+      const { job, status } = await waitForInstallJob(statusRoute, 120000);
+      assert.equal(job.status, 'done', `toolchain-targeted install should finish successfully: ${job.error || ''}`);
+      assert.equal(job.error, null);
+      assert.equal(job.result.version, '1.0.0', 'installed toolchain version should follow the manifest toolchain target');
+      assert.equal(job.result.plugin_version, '1.1.0');
+      assert.equal(job.result.cli_installed, true);
+      assert.equal(job.result.skill_installed, true);
+      assert.equal(status.plugin_version, '1.1.0');
+      assert.equal(status.toolchain.version, '1.0.0');
+      assert.equal(status.ready, true);
+      assert.equal(status.cli.mode, 'managed');
+      assert.equal(status.cli.version, '1.0.0');
+      assert.equal(status.cli.compatible, true);
+      assert.equal(status.skill.version, '1.0.0');
+      assert.equal(status.skill.compatible, true);
+      assert.equal(readVersion(skillDir), '1.0.0');
+      assert.equal(execFileSync(managedCli(home), ['--version'], { encoding: 'utf8' }).trim(), 'omicsds 1.0.0');
+    } finally {
+      mounted.close();
+      if (pathKey) process.env[pathKey] = savedPath;
+    }
+  }
+
+  // 11. A toolchain major bump marks older CLI/Skill incompatible while a
+  //     matching bundled Skill targets the new version.
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-components-major-'));
+    tempDirs.push(home);
+    const skillDir = path.join(home, 'agent-skills', 'omicsds');
+    copySkillDir(bundledSkillDir, skillDir);
+    setSkillVersion(skillDir, '1.0.5');
+    const pluginDir = copyPluginForIsolation((value) => {
+      value.version = '1.2.0';
+      value.omicsds = { toolchain: { version: '2.0.0', compatible: '^2.0.0' } };
+    });
+    setSkillVersion(path.join(pluginDir, 'skill', 'omicsds'), '2.0.0');
+    const isolatedPlugin = await import(pathToFileURL(path.join(pluginDir, 'index.js')).href);
+    const mounted = mount({ home, skillDir, cli, python, dshVersion: '0.4.0-rc.1' }, isolatedPlugin);
+    try {
+      const statusRoute = mounted.route('/omicsds/api/components/status');
+      const status = (await invokeJson(statusRoute, 'GET')).payload;
+      assert.equal(status.plugin_version, '1.2.0');
+      assert.deepEqual(status.toolchain, { version: '2.0.0', compatible: '^2.0.0' });
+      assert.equal(status.cli.version, '1.0.0');
+      assert.equal(status.skill.version, '1.0.5');
+      assert.equal(status.cli.compatible, false, 'CLI outside the new major range should be incompatible');
+      assert.equal(status.skill.compatible, false, 'Skill outside the new major range should be incompatible');
+      assert.equal(status.ready, false);
+      assert.equal(status.bundled_skill.version, '2.0.0');
+      assert.equal(status.bundled_skill.matches_target, true);
+    } finally {
+      mounted.close();
+    }
+  }
+
+  // 12. Legacy manifests without a toolchain declaration keep the strict rule:
+  //     target = plugin version, compatible = exactly that version.
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omicsds-components-legacy-'));
+    tempDirs.push(home);
+    const skillDir = path.join(home, 'agent-skills', 'omicsds');
+    copySkillDir(bundledSkillDir, skillDir);
+    setSkillVersion(skillDir, '1.0.5');
+    const isolatedPlugin = await import(pathToFileURL(path.join(
+      copyPluginForIsolation((value) => { delete value.omicsds; }),
+      'index.js',
+    )).href);
+    const mounted = mount({ home, skillDir, cli, python, dshVersion: '0.4.0-rc.1' }, isolatedPlugin);
+    try {
+      const statusRoute = mounted.route('/omicsds/api/components/status');
+      const before = await invokeJson(statusRoute, 'GET');
+      assert.deepEqual(before.payload.toolchain, { version: '1.0.0', compatible: '1.0.0' });
+      assert.equal(before.payload.cli.compatible, true);
+      assert.equal(before.payload.skill.compatible, false, 'legacy manifests require the exact plugin version');
+      assert.equal(before.payload.ready, false);
+      setSkillVersion(skillDir, '1.0.0');
+      const after = await invokeJson(statusRoute, 'GET');
+      assert.equal(after.payload.skill.compatible, true);
+      assert.equal(after.payload.ready, true);
     } finally {
       mounted.close();
     }

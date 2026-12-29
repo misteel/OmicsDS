@@ -16,6 +16,12 @@
   "engines": {
     "dsh": "^0.3.0-rc.3 || ^0.4.0-alpha.2"
   },
+  "omicsds": {
+    "toolchain": {
+      "version": "1.0.0",
+      "compatible": "^1.0.0"
+    }
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
