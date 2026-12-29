@@ -48,8 +48,12 @@ assert.ok(source.includes("'隐私声明'"), 'About page should use the label �
 assert.ok(source.includes("'产品介绍'") && source.includes("'使用教程'") && source.includes("'管理理念'") && source.includes("'运行逻辑'"), 'Product introduction page should cover philosophy, logic, and tutorial');
 assert.ok(source.includes('我们的目的是让生物医学科研人员能够高效和规范化管理分析过程中的大容量组学数据，告别杂乱且爆满的硬盘。'), 'Product introduction should keep the updated purpose statement');
 assert.ok(source.includes('Agent协助+本地优先') && source.includes('将数据集解构并整理成可视化、可查询、可追溯的结构化库'), 'Product introduction should describe Agent-assisted local-first management and the structured library');
+assert.ok(source.includes('在不影响后续工作的情况下将数据迁移到库中统一管理，解放你的本地工作区'), 'Product introduction should explain migrating data to free the local workspace');
+assert.ok(!source.includes('并让不再需要的本地文件能够安全释放'), 'Product introduction should not keep the removed safe-release sentence');
 assert.ok(source.includes("'解放工作区："), 'Management philosophy should include freeing the workspace');
+assert.ok(!source.includes('以“库”为单位'), 'Running logic should no longer include the removed library-unit bullet');
 assert.ok(source.includes("'使用场景'") && source.includes("'整理已有的大量杂乱数据：") && source.includes("'基本流程'"), 'Tutorial should include usage scenarios for existing messy accumulated data and the basic workflow');
+assert.ok(source.includes('新数据规范化入库：分析过程中下载或产生的大容量数据，在对话中调用 Skill（/omics-data-steward）即可让 Agent 做规范整理和登记，再进入库中管理。'), 'Tutorial should show the skill invocation command for normalized ingestion');
 assert.ok(source.includes("introTab === 'tutorial' ? introTutorial : introConcept") && source.includes("setIntroTab('tutorial')") && source.includes("setIntroTab('concept')"), 'Product introduction and tutorial should be switchable with buttons');
 assert.ok(!source.includes("openAboutView('tutorial')"), 'Tutorial should live inside the product introduction page, not as a separate About entry');
 assert.ok(source.includes("'问题反馈'") && source.includes("'功能建议'") && source.includes("'其他'"), 'Feedback form should offer feedback kinds');
