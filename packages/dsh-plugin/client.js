@@ -1030,11 +1030,24 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function HeartIcon() {
+    function TipGemIcon() {
       return h('svg', {
-        viewBox: '0 0 20 20', width: 15, height: 15, 'aria-hidden': true,
-        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-      }, h('path', { d: 'M10 16.1S3.5 12 3.5 7.6a3.5 3.5 0 0 1 6.5-2 3.5 3.5 0 0 1 6.5 2c0 4.4-6.5 8.5-6.5 8.5Z' }));
+        className: 'od-tipbtn-gem', viewBox: '0 0 24 24', width: 18, height: 18, 'aria-hidden': true,
+      },
+        h('defs', null,
+          h('linearGradient', { id: 'od-tipgem-main', x1: '4', y1: '2', x2: '20', y2: '22', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { offset: '0', stopColor: '#fffbe6' }),
+            h('stop', { offset: '0.34', stopColor: '#ffe08a' }),
+            h('stop', { offset: '0.68', stopColor: '#9ff5ee' }),
+            h('stop', { offset: '1', stopColor: '#ffb6f1' }),
+          ),
+        ),
+        h('path', { d: 'M12 1.8 19.3 6.2 21.4 12 19.3 17.8 12 22.2 4.7 17.8 2.6 12 4.7 6.2Z', fill: 'url(#od-tipgem-main)' }),
+        h('path', { d: 'M12 1.8 9.2 12 12 22.2 2.6 12 4.7 6.2Z', fill: '#ffffff', opacity: '0.32' }),
+        h('path', { d: 'M12 1.8 19.3 6.2 21.4 12 12 22.2Z', fill: '#1a1145', opacity: '0.26' }),
+        h('path', { d: 'M2.6 12H21.4M12 1.8 9.2 12M12 1.8 14.8 12M12 22.2 9.2 12M12 22.2 14.8 12', fill: 'none', stroke: '#ffffff', strokeOpacity: '0.55', strokeWidth: '0.7', strokeLinejoin: 'round' }),
+        h('circle', { cx: '12', cy: '12', r: '1.25', fill: '#ffffff', opacity: '0.9' }),
+      );
     }
 
     function AboutMark() {
@@ -3787,9 +3800,13 @@ window.__ModuleLoader__.load({
             }, h(MailIcon), h('span', null, '联系开发者')),
             h('button', {
               type: 'button', className: 'od-about-tipbtn', 'data-about-action': 'tip',
-              'aria-label': '赞赏支持', title: '赞赏支持',
+              'aria-label': '赞赏支持',
               onClick: () => openAboutView('tip'),
-            }, h(HeartIcon)),
+            }, h(TipGemIcon),
+              h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-a', 'aria-hidden': true }),
+              h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-b', 'aria-hidden': true }),
+              h('span', { className: 'od-tipbtn-spark od-tipbtn-spark-c', 'aria-hidden': true }),
+            ),
           ),
         ),
       );
@@ -4845,9 +4862,21 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-mailicon { flex: none; }
 .od-about-contactrow { display: flex; align-items: stretch; gap: 8px; width: 100%; }
 .od-about-contactrow .od-about-linkbtn { flex: 1; width: auto; min-width: 0; }
-    .od-about-tipbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; line-height: 1; cursor: pointer; }
-    .od-about-tipbtn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
-    .od-about-tipbtn:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, var(--dsw-alias-bg-base)); }
+    @keyframes od-tipbtn-breathe { 0%, 100% { box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); } 50% { box-shadow: 0 3px 16px rgba(92, 63, 255, .58), 0 0 24px rgba(255, 139, 216, .4), inset 0 1px 0 rgba(255, 255, 255, .3); } }
+    @keyframes od-tipbtn-spin { to { transform: rotate(360deg); } }
+    @keyframes od-tipbtn-shine { 0%, 55% { transform: translateX(-160%) rotate(18deg); opacity: 0; } 65% { opacity: 1; } 85%, 100% { transform: translateX(160%) rotate(18deg); opacity: 0; } }
+    @keyframes od-tipbtn-float { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-1px) rotate(2deg); } }
+    @keyframes od-tipbtn-twinkle { 0%, 100% { transform: scale(.55) rotate(0deg); opacity: .55; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+    .od-about-tipbtn { position: relative; isolation: isolate; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box; border: 0; border-radius: 10px; background: linear-gradient(145deg, #2a1a63 0%, #103c52 55%, #54204a 100%); color: #fff; font: inherit; line-height: 1; cursor: pointer; overflow: visible; box-shadow: 0 2px 10px rgba(92, 63, 255, .36), 0 0 14px rgba(54, 230, 210, .24), inset 0 1px 0 rgba(255, 255, 255, .2); animation: od-tipbtn-breathe 3.8s ease-in-out infinite; transition: transform .18s ease, filter .2s ease; }
+    .od-about-tipbtn::before { content: ''; position: absolute; inset: -1.5px; border-radius: 11.5px; padding: 1.5px; background: conic-gradient(from 0deg, #8b6cff, #36e6d2, #ffe08a, #ff8bd8, #8b6cff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; animation: od-tipbtn-spin 5.5s linear infinite; pointer-events: none; z-index: 2; }
+    .od-about-tipbtn::after { content: ''; position: absolute; inset: 0; border-radius: 10px; background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, .58) 48%, transparent 68%); clip-path: inset(0 round 10px); opacity: 0; animation: od-tipbtn-shine 4.8s ease-in-out infinite; pointer-events: none; z-index: 3; }
+    .od-about-tipbtn:hover { transform: translateY(-1px) scale(1.08); filter: brightness(1.1) saturate(1.1); box-shadow: 0 5px 18px rgba(92, 63, 255, .55), 0 0 26px rgba(255, 139, 216, .45), inset 0 1px 0 rgba(255, 255, 255, .32); }
+    .od-about-tipbtn:active { transform: translateY(0) scale(.95); }
+    .od-tipbtn-gem { position: relative; z-index: 1; display: block; filter: drop-shadow(0 0 4px rgba(255, 224, 138, .65)); animation: od-tipbtn-float 3.2s ease-in-out infinite; pointer-events: none; }
+    .od-tipbtn-spark { position: absolute; display: block; pointer-events: none; z-index: 4; background: linear-gradient(135deg, #fffdf0, #ffe08a 48%, #ff9edb); clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%); animation: od-tipbtn-twinkle 2.6s ease-in-out infinite; }
+    .od-tipbtn-spark-a { top: -5px; right: -6px; width: 10px; height: 10px; filter: drop-shadow(0 0 4px rgba(255, 214, 120, .95)); }
+    .od-tipbtn-spark-b { bottom: -3px; left: -4px; width: 7px; height: 7px; background: linear-gradient(135deg, #e8ffff, #67f0e6); filter: drop-shadow(0 0 3px rgba(92, 233, 224, .9)); animation-delay: .9s; }
+    .od-tipbtn-spark-c { top: -1px; left: -4px; width: 4px; height: 4px; background: #fffbe6; border-radius: 50%; clip-path: none; filter: drop-shadow(0 0 4px #ffe08a); animation-delay: 1.6s; }
 .od-about-body-detail { align-items: stretch; text-align: left; gap: 10px; padding-top: 2px; }
 .od-about-body-detail .od-back { align-self: flex-start; margin-left: -4px; }
 .od-about-copy { display: flex; flex-direction: column; gap: 10px; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.6; }
@@ -4860,9 +4889,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-about-copy strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .od-about-copy a { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
     .od-about-note { margin: 0; color: var(--od-label-secondary); font-size: 12px; line-height: 1.55; }
-    .od-tip-stage { display: flex; align-items: flex-start; justify-content: center; gap: 18px; width: 100%; }
+    .od-tip-stage { position: relative; display: flex; align-items: flex-start; justify-content: center; width: 100%; }
     .od-tip-platforms { align-self: center; }
-    .od-tip-amounts { display: flex; flex-direction: column; gap: 8px; width: 72px; flex: none; }
+    .od-tip-amounts { position: absolute; right: calc(50% + 98px); top: 0; display: flex; flex-direction: column; gap: 8px; width: 72px; }
     .od-tip-amount { width: 100%; box-sizing: border-box; border: 0; border-radius: 8px; background: var(--od-surface-subtle); color: var(--dsw-alias-label-primary); padding: 7px 6px; font: inherit; font-size: 12.5px; line-height: 1.45; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums; }
     .od-tip-amount:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); }
     .od-tip-amount-on { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-base)); font-weight: 600; }
@@ -4959,6 +4988,8 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-title { font-size: 18px; }
   .od-modal-about { padding: 16px 18px 14px; }
   .od-about-links { gap: 7px; }
+  .od-tip-amounts { right: calc(50% + 92px); width: 60px; }
+  .od-tip-amount { padding: 6px 2px; font-size: 11.5px; }
   .od-head { flex-wrap: wrap; gap: 10px; }
   .od-detail-title { font-size: 18px; }
   .od-detail-status { align-items: flex-start; }
@@ -4980,8 +5011,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-libtab-edit { opacity: 1; pointer-events: auto; }
 }
     @media (prefers-reduced-motion: reduce) {
-      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal { animation: none; }
+      .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn { transition: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-about-tipbtn::before, .od-about-tipbtn::after, .od-tipbtn-gem, .od-tipbtn-spark { animation: none; }
+      .od-about-tipbtn::after { display: none; }
     }
     /* Dark-theme overrides that the DSH token set does not yet cover. */
     body[data-ds-dark-theme] .od-root .od-libtab-editing .od-libtab-input { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); }

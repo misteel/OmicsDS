@@ -89,7 +89,13 @@ assert.ok(source.includes("className: 'od-about-contactrow'"), 'Contact develope
 assert.ok(source.indexOf("'GitHub 仓库'") < source.indexOf('od-about-contactrow')
   && source.indexOf('od-about-contactrow') < source.indexOf("'联系开发者'"), 'Tip button should sit right of contact developer, below the GitHub repository link');
 assert.ok(source.includes("'GitHub 仓库'") && source.includes('href: aboutUrls.repository'), 'Repository entry should be named as a GitHub repository link');
-assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'aria-label': '赞赏支持'") && source.includes('h(HeartIcon)'), 'Developer row should show a heart tip button');
+assert.ok(source.includes("className: 'od-about-tipbtn'") && source.includes("'aria-label': '赞赏支持'")
+  && source.includes('h(TipGemIcon)') && source.includes('od-tipbtn-spark-a'), 'Developer row should show a decorated gem tip button');
+assert.ok(!source.includes('HeartIcon') && !source.includes("title: '赞赏支持'"), 'Tip button should have no heart or hover tooltip');
+assert.match(source, /\.od-about-tipbtn \{[^}]*background: linear-gradient/, 'Tip button should have a jewel background');
+assert.match(source, /\.od-about-tipbtn::before \{[^}]*animation: od-tipbtn-spin/, 'Tip button should have an animated rim');
+assert.match(source, /\.od-about-tipbtn::after \{[^}]*animation: od-tipbtn-shine/, 'Tip button should have a shine sweep');
+assert.match(source, /\.od-tipbtn-spark-a \{[^}]*top: -5px;[^}]*right: -6px;/, 'Spark decorations should extend beyond the button bounds');
 assert.ok(source.includes("aboutView === 'tip' ? '赞赏支持'") && source.includes("onClick: () => openAboutView('tip')"), 'Tip button should open the 赞赏支持 subpage');
 const tipSource = source.slice(source.indexOf('const tipView ='), source.indexOf('const feedbackView ='));
 assert.ok(tipSource.includes("'aria-label': '赞赏平台'") && tipSource.includes("tipPlatform === 'wechat'") && tipSource.includes("tipPlatform === 'alipay'"), 'Tip page should offer 支付宝 and 微信 platform switches');
@@ -117,7 +123,9 @@ const tipQrIndex = tipSource.indexOf("className: 'od-tip-qrwrap'");
 assert.ok(tipStageIndex >= 0 && tipAmountsIndex > tipStageIndex && tipAmountsIndex < tipQrIndex
   && tipSource.slice(tipStageIndex, tipAmountsIndex).includes("tipPlatform === 'alipay'"), 'Alipay amount buttons should sit left of the QR code in a shared stage');
 assert.match(source, /\.od-tip-stage \{[^}]*display: flex;[^}]*justify-content: center/, 'Tip stage should center its contents in both tabs');
+assert.match(source, /\.od-tip-stage \{[^}]*position: relative;[^}]*justify-content: center/, 'Tip stage should keep the QR code centered in both tabs');
 assert.match(source, /\.od-tip-amounts \{[^}]*flex-direction: column;/, 'Alipay amount buttons should stack vertically');
+assert.match(source, /\.od-tip-amounts \{[^}]*position: absolute;[^}]*right: calc\(50% \+ 98px\);/, 'Alipay amount buttons should sit left of the centered QR without shifting it');
 assert.match(source, /\.od-tip-qrwrap \{[^}]*width: 228px;/, 'QR wrapper should keep a stable width across tabs');
 assert.match(source, /\.od-tip-caption \{[^}]*white-space: nowrap;/, 'QR caption should stay on one line to avoid height jumps');
 assert.match(source, /\.od-tip-caption \{[^}]*min-height: 19px;/, 'QR caption row should keep its height when empty');
