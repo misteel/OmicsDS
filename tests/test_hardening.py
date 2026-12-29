@@ -423,7 +423,7 @@ class DownloadControlAndRefreshTest(unittest.TestCase):
         result = subprocess.run([
             sys.executable, "-X", "utf8", "-m", "omicsds", "--home", str(self.home), "download", "SYN-DL",
             "--library", str(self.lib), "--job-file", str(job_file), "--json",
-        ], cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=60)
+        ], cwd=str(ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         saved = read_json(job_file, {})
         self.assertEqual(saved["status"], "done")
