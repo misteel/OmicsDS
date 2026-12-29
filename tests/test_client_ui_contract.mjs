@@ -316,12 +316,14 @@ assert.ok(gateSource.includes('安装会创建一个用户目录下的独立 Pyt
   && gateSource.includes('同时把随插件打包的 Skill'),
   'First-run gate should explain the managed CLI environment and bundled Skill install');
 assert.ok(source.includes("if (!gateReady) {") && source.includes('h(OnboardingGate, {')
-  && source.includes('const gateReady = Boolean(componentStatus.data?.ready);'),
+  && source.includes('const gateReady = gateAllowsMain({')
+  && source.includes('passedVersion: gatePassedVersion,'),
   'Panel must switch to the onboarding gate until CLI and Skill match the plugin');
 {
   const gateReturn = source.slice(source.indexOf('if (!gateReady) {'), source.indexOf('const totalSize ='));
   assert.ok(!gateReturn.includes('aboutModal') && !gateReturn.includes('SnowLayer') && !gateReturn.includes('h(\'div\', { className: \'od-head\' }')
-    && !gateReturn.includes('head,'), 'Gate must replace the main panel, About modal and snow layer entirely');
+    && !gateReturn.includes('head,') && gateReturn.includes("className: 'od-gate-boot'"),
+    'Gate must replace the main panel, About modal and snow layer entirely; an unknown first status shows only a neutral check state');
 }
 assert.ok(source.includes("api('/components/status')") && source.includes("api('/components/install', { method: 'POST' })")
   && source.includes("api('/updates/check')"), 'Client should query Host component status, install, and update routes');
@@ -361,7 +363,8 @@ assert.ok(source.includes('.od-gate-root { align-items: center; justify-content:
 assert.ok(source.includes('let savedMainScroll = null;')
   && source.includes('let componentStatusMemory = null;')
   && source.includes('let componentJobMemory = null;')
-  && source.includes('let updateCheckMemory = null;'),
+  && source.includes('let updateCheckMemory = null;')
+  && source.includes("let gatePassedVersionMemory = '';"),
   'Verified component, install-job and update state must survive DSH slot unmounts');
 assert.ok(source.includes("const [componentStatus, setComponentStatus] = React.useState(() => componentStatusMemory || { status: 'loading', data: null, error: '' });")
   && source.includes("const [componentJob, setComponentJob] = React.useState(() => componentJobMemory || null);")
@@ -371,6 +374,19 @@ assert.ok(source.includes("if (componentStatus.status === 'ready' && componentSt
   && source.includes('if (componentJob) componentJobMemory = componentJob;')
   && source.includes("if (updateCheck.status === 'ready' || updateCheck.status === 'error') updateCheckMemory = updateCheck;"),
   'Successful status, active install job and update checks should refresh the module cache');
+assert.ok(source.includes("const GATE_PASSED_VERSION_KEY = 'omicsds.gatePassedVersion';")
+  && source.includes('function readGatePassedVersion()') && source.includes('function writeGatePassedVersion(version)')
+  && source.includes('function gateAllowsMain({ pluginVersion, passedVersion, aligned })')
+  && source.includes('return Boolean(pluginVersion && passedVersion && passedVersion === pluginVersion);'),
+  'Gate pass must be remembered per plugin version with a single completeness/alignment decision point');
+assert.ok(source.includes("const [gatePassedVersion, setGatePassedVersion] = React.useState(() => {")
+  && source.includes('if (!gatePassedVersionMemory) gatePassedVersionMemory = readGatePassedVersion();')
+  && source.includes("const recordGatePassed = React.useCallback((version) => {")
+  && source.includes('gatePassedVersionMemory = version;')
+  && source.includes('writeGatePassedVersion(version);')
+  && (source.match(/recordGatePassed\(data\.plugin_version\)/g) || []).length >= 2
+  && source.includes('if (componentStatus.status === \'ready\' && componentStatus.data?.ready) {\n          recordGatePassed(componentStatus.data.plugin_version);'),
+  'A confirmed pass must be written to local storage and module memory when status reports complete, aligned tools');
 assert.ok(source.includes('React.useLayoutEffect(() => {\n        if (!gateReady || selectedKey || !restoreListScrollRef.current) return undefined;\n        const apply = () => {\n          if (mainRef.current) {\n            mainRef.current.scrollTop = listScrollRef.current;\n            restoreListScrollRef.current = false;\n          }\n        };')
   && source.includes('}, [selectedKey, gateReady]);'),
   'List scroll restoration should wait until the gate has resolved and the main scroll container exists');
@@ -398,7 +414,8 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, VersionUpdatePanel,
+    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, VersionUpdatePanel, gateAllowsMain,
+    readGatePassedVersion, writeGatePassedVersion,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -406,6 +423,36 @@ try {
     if (Array.isArray(node)) return node.slice(2).map((child) => textOf(child)).join('');
     return '';
   };
+
+  assert.equal(gateAllowsMain({ pluginVersion: '1.0.0', passedVersion: '', aligned: false }), false,
+    'an unconfirmed version with incomplete tools must keep the onboarding gate');
+  assert.equal(gateAllowsMain({ pluginVersion: '1.0.0', passedVersion: '', aligned: true }), true,
+    'complete and aligned tools satisfy the single gate check');
+  assert.equal(gateAllowsMain({ pluginVersion: '1.0.0', passedVersion: '1.0.0', aligned: false }), true,
+    'once confirmed for a plugin version, the gate must not reappear later in that version cycle');
+  assert.equal(gateAllowsMain({ pluginVersion: '1.1.0', passedVersion: '1.0.0', aligned: false }), false,
+    'a new plugin version requires one fresh gate check');
+  assert.equal(gateAllowsMain({ pluginVersion: '', passedVersion: '1.0.0', aligned: false }), false,
+    'without a known current version a previous pass must not be trusted');
+  assert.equal(gateAllowsMain({ pluginVersion: '1.1.0', passedVersion: '1.0.0', aligned: true }), true,
+    'a new plugin version passes automatically when tools are already complete and aligned');
+  {
+    const store = new Map();
+    globalThis.window.localStorage = {
+      getItem(key) { return store.has(key) ? store.get(key) : null; },
+      setItem(key, value) { store.set(key, String(value)); },
+      removeItem(key) { store.delete(key); },
+    };
+    assert.equal(readGatePassedVersion(), '', 'no gate pass is recorded before the first confirmation');
+    writeGatePassedVersion('1.0.0');
+    assert.equal(store.get('omicsds.gatePassedVersion'), '1.0.0', 'a gate pass must persist under the version-cycle key');
+    assert.equal(readGatePassedVersion(), '1.0.0');
+    writeGatePassedVersion('1.1.0');
+    assert.equal(readGatePassedVersion(), '1.1.0', 'a newer plugin version replaces the stored gate pass');
+    delete globalThis.window.localStorage;
+    assert.equal(readGatePassedVersion(), '', 'unavailable local storage degrades to no persisted pass without throwing');
+    writeGatePassedVersion('1.2.0');
+  }
 
   assert.equal(aboutVersionLabel({ status: 'loading', data: null }), 'Version …');
   assert.equal(aboutVersionLabel({ status: 'error', data: null }), 'Version —');

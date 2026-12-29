@@ -102,6 +102,29 @@ window.__ModuleLoader__.load({
       return copied;
     }
 
+    const GATE_PASSED_VERSION_KEY = 'omicsds.gatePassedVersion';
+    function readGatePassedVersion() {
+      try {
+        return window.localStorage.getItem(GATE_PASSED_VERSION_KEY) || '';
+      } catch {
+        return '';
+      }
+    }
+    function writeGatePassedVersion(version) {
+      try {
+        if (version) window.localStorage.setItem(GATE_PASSED_VERSION_KEY, version);
+      } catch {
+        /* Session memory still keeps the pass for the current client run. */
+      }
+    }
+    // A gate pass is remembered for the plugin version it was verified for.
+    // Once tools are complete and aligned for that version, the welcome gate
+    // must not appear again until a different plugin version is loaded.
+    function gateAllowsMain({ pluginVersion, passedVersion, aligned }) {
+      if (aligned) return true;
+      return Boolean(pluginVersion && passedVersion && passedVersion === pluginVersion);
+    }
+
     // Survive DSH slot unmounts when the user switches panels inside the app.
     let catalogMemory = null;
     let catalogRequest = null;
@@ -114,6 +137,7 @@ window.__ModuleLoader__.load({
     let componentStatusMemory = null;
     let componentJobMemory = null;
     let updateCheckMemory = null;
+    let gatePassedVersionMemory = '';
     // Accepted optimistic writes survive panel remounts. Job IDs come from the
     // Host response so a first-seen failed job (after remount) still rolls back.
     const pendingWrites = new Map();
@@ -3616,22 +3640,39 @@ window.__ModuleLoader__.load({
       const [componentStatus, setComponentStatus] = React.useState(() => componentStatusMemory || { status: 'loading', data: null, error: '' });
       const [componentJob, setComponentJob] = React.useState(() => componentJobMemory || null);
       const [updateCheck, setUpdateCheck] = React.useState(() => updateCheckMemory || { status: 'idle', data: null, error: '' });
+      const [gatePassedVersion, setGatePassedVersion] = React.useState(() => {
+        if (!gatePassedVersionMemory) gatePassedVersionMemory = readGatePassedVersion();
+        return gatePassedVersionMemory;
+      });
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
       const aboutDialogRef = React.useRef(null);
       const aboutButtonRef = React.useRef(null);
       const aboutBackRef = React.useRef(null);
       const aboutReturnFocusRef = React.useRef('privacy');
-      const gateReady = Boolean(componentStatus.data?.ready);
+      const currentPluginVersion = componentStatus.data?.plugin_version || '';
+      const componentsAligned = componentStatus.status === 'ready' && Boolean(componentStatus.data?.ready);
+      const gateReady = gateAllowsMain({
+        pluginVersion: currentPluginVersion,
+        passedVersion: gatePassedVersion,
+        aligned: componentsAligned,
+      });
       const viewKey = editOpen && selectedKey ? `edit:${selectedKey}` : selectedKey ? `view:${selectedKey}` : 'list';
       const mainScrollRestorePendingRef = React.useRef(true);
       const componentJobRunning = Boolean(componentJob && ['running', 'queued'].includes(componentJob.status));
       const componentJobId = componentJob?.id || '';
       const updateAvailable = updateCheck.status !== 'idle' && Boolean(updateCheck.data?.plugin_update_available);
+      const recordGatePassed = React.useCallback((version) => {
+        if (!version) return;
+        gatePassedVersionMemory = version;
+        writeGatePassedVersion(version);
+        setGatePassedVersion((prev) => (prev === version ? prev : version));
+      }, []);
       const refreshComponentStatus = React.useCallback(async () => {
         setComponentStatus((s) => ({ status: 'loading', data: s.data, error: '' }));
         try {
           const data = await api('/components/status');
+          if (data && data.ready && data.plugin_version) recordGatePassed(data.plugin_version);
           setComponentStatus({ status: 'ready', data, error: '' });
           if (data && data.install_job) setComponentJob(data.install_job);
           return data;
@@ -3639,7 +3680,7 @@ window.__ModuleLoader__.load({
           setComponentStatus((s) => ({ status: 'error', data: s.data, error: err?.message || String(err) }));
           return null;
         }
-      }, []);
+      }, [recordGatePassed]);
       const startComponentInstall = React.useCallback(async () => {
         try {
           const result = await api('/components/install', { method: 'POST' });
@@ -3968,6 +4009,11 @@ window.__ModuleLoader__.load({
         if (componentStatus.status === 'ready' && componentStatus.data) componentStatusMemory = componentStatus;
       }, [componentStatus]);
       React.useEffect(() => {
+        if (componentStatus.status === 'ready' && componentStatus.data?.ready) {
+          recordGatePassed(componentStatus.data.plugin_version);
+        }
+      }, [componentStatus, recordGatePassed]);
+      React.useEffect(() => {
         if (componentJob) componentJobMemory = componentJob;
       }, [componentJob]);
       React.useEffect(() => {
@@ -3981,6 +4027,7 @@ window.__ModuleLoader__.load({
           try {
             const data = await api('/components/status');
             if (cancelled) return;
+            if (data && data.ready && data.plugin_version) recordGatePassed(data.plugin_version);
             setComponentStatus({ status: 'ready', data, error: '' });
             if (data && data.install_job) {
               setComponentJob(data.install_job);
@@ -3996,7 +4043,7 @@ window.__ModuleLoader__.load({
           cancelled = true;
           clearTimeout(timer);
         };
-      }, [componentJobRunning, componentJobId]);
+      }, [componentJobRunning, componentJobId, recordGatePassed]);
       React.useEffect(() => {
         if (!gateReady || updateCheck.status !== 'idle') return;
         refreshUpdateCheck();
@@ -4185,6 +4232,11 @@ window.__ModuleLoader__.load({
         }
       }, [state.catalog, selectedKey, selected]);
       if (!gateReady) {
+        if (componentStatus.status === 'loading' && !componentStatus.data) {
+          return h('div', { className: 'od-root od-gate-root' },
+            h('div', { className: 'od-gate-boot', role: 'status', 'aria-live': 'polite' }, '正在检查本机组件状态…'),
+          );
+        }
         return h('div', { className: 'od-root od-gate-root' },
           h(OnboardingGate, {
             status: componentStatus,
@@ -6362,6 +6414,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-update-result-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, var(--od-border-subtle)); color: var(--od-text-error); }
 .od-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .od-gate-root { align-items: center; justify-content: center; overflow-y: auto; padding: 28px; box-sizing: border-box; }
+.od-gate-boot { margin: auto; padding: 14px 18px; color: var(--od-label-secondary); font-size: 13px; line-height: 1.6; text-align: center; }
 .od-gate { width: min(580px, 100%); margin: auto; }
 .od-gate-card { display: flex; flex-direction: column; gap: 16px; padding: 26px 28px 22px; border: 1px solid var(--od-border-strong); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--od-shadow-lg); box-sizing: border-box; }
 .od-gate-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
@@ -6508,6 +6561,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           readinessOf, componentStatusOf, datasetVerificationNote,
           tipQrSelection,
           OnboardingGate, VersionUpdatePanel,
+          gateAllowsMain, readGatePassedVersion, writeGatePassedVersion,
         },
         enumerable: false,
       });
