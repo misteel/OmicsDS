@@ -57,6 +57,14 @@ CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过
 
 插件也发布在 npm：`omicsds-dsh-plugin`（指定版本时写 `omicsds-dsh-plugin@1.1.0`），可由 DSH 插件管理器从 npm 安装。
 
+也可使用命令行安装或更新：
+
+```powershell
+dsh plugin --profile web add omicsds-dsh-plugin
+```
+
+桌面 profile 可将 `web` 换成 `desktop`；指定版本时写 `omicsds-dsh-plugin@1.1.0`。
+
 ### 方式二：通过插件市场 Discover 安装（可选）
 
 如果希望在插件市场中浏览和搜索，可在 DSH 的 **Plugins → Discover** 点击 **Add index source**，添加 OmicsDS 插件索引：
@@ -208,3 +216,7 @@ Copyright (C) 2026 misteel. This program is free software: you can redistribute 
 ---
 
 声明：本项目 `misteel/OmicsDS` 与 GitHub 上的同名仓库 [`nalinigans/OmicsDS`](https://github.com/nalinigans/OmicsDS) **没有任何关联、共同作者或代码继承关系**。虽然有相似的目标，但后者的技术实现、构建方式均与本项目不同；本项目是独立的本地组学数据资产管理工具（DSH 插件 + Python CLI + Agent Skill）。这是一个令人惊讶的巧合，但请注意区分。
+
+## 收录声明
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
