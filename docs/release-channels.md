@@ -62,7 +62,7 @@
 - 保留历史正式版本，发布新版本时追加一条，不要删除旧版本；DSH Discover 会用各版本 `engines.dsh` 计算兼容性并选择最高兼容稳定版。
 - 每条记录包含 `version`、真实的 `publishTimestamp`、`source`（`npm`）和与已发布包一致的 `engines.dsh`。
 - 正式索引只收录正式版。测试索引如需使用，单独维护为 `index-beta.json`，不作为 README 默认入口。
-- 当前公开 `index.json` 仅含 1.0.0，其 `engines.dsh` 为已发布包的真实值。工作区待发布的 `1.1.0-beta.1` 测试版宽范围不写入正式 `index.json`；插件 `1.1.0` 正式版发布后才把正式版本追加进索引。
+- 当前公开 `index.json` 仅含 1.0.0，其 `engines.dsh` 为已发布包的真实值。已发布到 npm `beta` 的 `1.1.0-beta.1` 测试版宽范围不写入正式 `index.json`；插件 `1.1.0` 正式版发布后才把正式版本追加进索引。
 
 ### 2.4 `release-beta.json` 与测试入口
 
@@ -73,7 +73,7 @@
 
 测试版更新提示仍遵守当前 DSH 的兼容性判断：兼容当前 DSH 才提示可更新；需要更高 DSH 时提示先更新 DSH。
 
-当前仓库根目录的 `release-beta.json` 用于准备中的插件 `1.1.0-beta.1`（工具链 `1.1.0`）；正式 `release.json` 仍只列已发布的 `1.0.0`。
+当前仓库根目录的 `release-beta.json` 用于已公开发布的插件测试版 `1.1.0-beta.1`（npm `beta`，工具链 `1.1.0`）；正式 `release.json` 仍只列已发布的 `1.0.0`。测试版发布说明见 [release-notes-1.1.0-beta.1.md](release-notes-1.1.0-beta.1.md)。
 
 ## 3. 正式版发布顺序
 
