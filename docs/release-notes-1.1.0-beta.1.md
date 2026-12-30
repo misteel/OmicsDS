@@ -1,19 +1,19 @@
 # OmicsDS 1.1.0-beta.1 测试版说明
 
-- 状态：**已公开发布（2026-12-30）**
+- 状态：**已公开发布（2026-12-30），已由 1.1.0 正式版取代，保留为历史测试版记录**（正式版见 [1.1.0 发行说明](release-notes-1.1.0.md)）
 - 发布通道：公共测试版（npm `beta` dist-tag、GitHub Pre-release）
 - 插件版本：`1.1.0-beta.1`
 - 配套工具链：CLI / Skill `1.1.0`（正式版本；本测试版插件以 `toolchain.version=1.1.0`、`compatible=^1.1.0` 为目标）
 - 支持 DSH：`>=0.3.0-rc.3 <1.0.0-0 || ^0.4.0-alpha.2 || ^0.4.1-alpha.1`
-- 已测试 DSH：`0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1`（其中 0.4.1-alpha.1 为隔离 web profile 的加载、组件安装与公共更新链路验证）
+- 已测试 DSH：`0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1`（0.4.1-alpha.1 完成隔离 web profile 的加载、组件安装与公共更新链路验证；主 DSH Desktop 升级后也完成了测试版公共更新与真实库只读走查）
 - 数据格式：沿用 1.0.0 数据格式，无破坏性数据迁移
 - 发布入口：
-  - npm 插件测试版：<https://www.npmjs.com/package/omicsds-dsh-plugin/v/1.1.0-beta.1>（`latest` 仍为 `1.0.0`）
+  - npm 插件测试版：<https://www.npmjs.com/package/omicsds-dsh-plugin/v/1.1.0-beta.1>（发布当时 `latest` 为 `1.0.0`；当前 `latest` 为 `1.1.0`）
   - PyPI CLI/Skill 正式版：<https://pypi.org/project/omicsds/1.1.0/>
   - GitHub Pre-release：<https://github.com/misteel/OmicsDS/releases/tag/v1.1.0-beta.1>
   - 测试更新清单：[release-beta.json](https://github.com/misteel/OmicsDS/blob/main/release-beta.json)
 
-> 这是面向更新测试与实机验证的公共测试版，不会更新 npm `latest` 标签，也不写入正式 `release.json` 与 `index.json`。普通用户继续使用 `omicsds-dsh-plugin@1.0.0`；知道精确版本的测试者可安装 `omicsds-dsh-plugin@1.1.0-beta.1` 或通过 DSH 插件页的预发布版本显示进行测试。
+> 这是面向更新测试与实机验证的公共测试版，发布时不会更新 npm `latest` 标签，也不写入正式 `release.json` 与 `index.json`。现已被 `1.1.0` 正式版取代，普通用户请使用 `omicsds-dsh-plugin@1.1.0`；`1.1.0-beta.1` 的 npm `beta`、`release-beta.json` 与 GitHub Pre-release 保留为历史归档。
 
 ## 本版本主要变化
 
@@ -46,7 +46,7 @@
 
 ## 已知限制
 
-- 完整真实界面走查环境为 Windows 11 + DSH `0.4.0-rc.1`；DSH `0.4.1-alpha.1` 已完成隔离 web profile 验证，但 Desktop 安装器主 DSH 的升级与真实库完整流程尚未验证。
+- 发布时完整真实界面走查环境为 Windows 11 + DSH `0.4.0-rc.1`，DSH `0.4.1-alpha.1` 完成了隔离 web profile 验证；发布后主 DSH Desktop 已升级到 `0.4.1-alpha.1`，并完成测试版公共更新、CLI/Skill 1.1.0 安装与真实库只读走查（主环境 CLI 因阿里云镜像尚未同步而从官方 PyPI 安装）。
 - 默认更新清单地址 `raw.githubusercontent.com` 在本次网络环境中间歇性连接超时（重试可成功）；测试版更新提示复测使用 jsDelivr 上的同一 `release-beta.json`。该网络波动可能影响插件版本页检查，不影响 DSH 插件更新与公共 PyPI 安装。
 - macOS/Linux、Windows 10、真实外网下载、真实库写入与完整迁移流程仍未验证。
 - 本版本没有新增破坏性数据格式；后续破坏性更新将按 `docs/versioning-discussion.md` 的数据迁移与用户确认流程执行。
@@ -61,7 +61,7 @@
 
 - PyPI 已发布 `omicsds 1.1.0`；公开 JSON/简单索引中的文件大小与 SHA-256 与本地构建产物一致，干净虚拟环境从官方 PyPI 安装后 `omicsds --version` 输出 `omicsds 1.1.0`。
 - npm 已发布 `omicsds-dsh-plugin@1.1.0-beta.1` 到 `beta` 标签；`dist-tags` 为 `latest: 1.0.0`、`beta: 1.1.0-beta.1`；从公共 npm 执行 `npm pack omicsds-dsh-plugin@1.1.0-beta.1` 得到的 tarball 与本地产物 SHA-256 一致，包内 `engines` 与 `omicsds.toolchain` 字段正确。
-- 正式 `release.json` 与 `index.json` 仍只记录已发布的 `1.0.0`；`release-beta.json` 只包含 `1.1.0-beta.1`。
+- 测试版发布时正式 `release.json` 与 `index.json` 仍只记录已发布的 `1.0.0`；1.1.0 正式版发布后已追加 `1.1.0`；`release-beta.json` 只包含 `1.1.0-beta.1`，保留为历史归档。
 
 ## 公共更新链路验证（隔离环境）
 

@@ -1,10 +1,10 @@
 # OmicsDS 版本、兼容性与发布策略
 
-- 状态：已确认策略（2026-12-30），代码已提交；CLI/Skill 1.1.0 与插件测试版 1.1.0-beta.1 已公共发布并通过隔离公共更新链路验证，插件 1.1.0 正式版待主 DSH 真实环境验证后发布
+- 状态：已确认策略（2026-12-30），代码已提交；CLI/Skill 1.1.0 与插件 1.1.0 已正式发布，1.1.0-beta.1 公共测试链路验证通过并归档
 - 对应人工测试问题 4、5、6
 - 发布通道操作见 [release-channels.md](release-channels.md)
 
-> 当前公开状态：CLI/Skill 工具链 **1.1.0** 已作为正式版发布到 PyPI；DSH 插件 **1.1.0-beta.1** 已发布到 npm `beta` 与 GitHub Pre-release（目标工具链 1.1.0，独立 `release-beta.json`）；npm `latest` 插件仍为 **1.0.0**。`release.json` 与 `index.json` 中已发布的 1.0.0 记录保持不变。测试版已在隔离 DSH `0.4.1-alpha.1` web profile 中通过公共 npm 更新、公共 PyPI 安装与回退验证；插件 1.1.0 正式版待主 DSH 真实环境验证后发布。
+> 当前公开状态：CLI/Skill 工具链 **1.1.0** 与 DSH 插件 **1.1.0** 均已正式发布（PyPI / npm `latest` / GitHub Release），`release.json` 与 `index.json` 保留 `1.0.0` 并追加 `1.1.0`。`1.1.0-beta.1` 的测试入口（`release-beta.json`、npm `beta`、GitHub Pre-release）保留为历史归档。测试版已在隔离 DSH `0.4.1-alpha.1` web profile 与升级后的主 DSH Desktop `0.4.1-alpha.1` 中验证；正式版 `1.1.0` 在同一 DSH 上完成组件与真实库只读核验。
 
 ## 1. 已确认的原则
 
@@ -136,8 +136,8 @@
 
 ### 5.3 下一版本号与当前状态
 
-- 下一版本已确定为 `1.1.0`（按上述规则属于少量功能更新）；CLI、Skill 与工具链已提升到 1.1.0 并发布到 PyPI，插件已发布公共测试版 `1.1.0-beta.1`（npm `beta`、GitHub Pre-release），待主 DSH 真实环境验证后再发布 `1.1.0` 正式版。
-- 已通过自动回归（Python 169 项、Node 12/12 套件）、真实 DSH `0.4.0-rc.1` 窗口走查与隔离 DSH `0.4.1-alpha.1` 验证；隔离公共更新链路已验证公共 npm `1.0.0 → 1.1.0-beta.1`、公共 PyPI CLI/Skill 1.1.0 自动安装、版本页提示与回退。测试版使用独立 `release-beta.json`，不写入正式 `release.json` 与 `index.json`。公共 npm/PyPI 与 `release-beta.json` 已发布，主 DSH Desktop 升级与真实库只读验证尚待维护者执行。
+- `1.1.0`（按上述规则属于少量功能更新）已完成正式发布：CLI、Skill 与工具链 1.1.0 发布到 PyPI，插件 1.1.0 发布到 npm `latest` 与 GitHub Release；正式 `release.json` 与 `index.json` 保留 1.0.0 并追加 1.1.0。
+- 已通过自动回归（Python 169 项、Node 12/12 套件）、真实 DSH `0.4.0-rc.1` 窗口走查、隔离 DSH `0.4.1-alpha.1` web profile 验证，以及主 DSH Desktop 升级到 `0.4.1-alpha.1` 后的插件公共更新、CLI/Skill 1.1.0 安装与真实库只读走查。隔离链路已验证公共 npm `1.0.0 → 1.1.0-beta.1`、公共 PyPI CLI/Skill 1.1.0 自动安装、版本页提示与回退；测试版入口保留为历史归档，1.1.0-beta.1 不写入正式清单与索引。主环境 CLI 1.1.0 安装时遇阿里云镜像尚未同步，改为显式从官方 PyPI 执行插件相同的 pip 命令，随后由插件完成 Skill 安装与就绪校验。
 - 以下此前讨论过的事项**尚未确认或实施**：CLI 与 Skill 是否强制精确同版本（目前仍分别判断是否落在 `compatible` 范围内）；插件的更新检查是否完全移除；CF-002「更新内容窗口」的数据源。后续确认后再调整。
 
 ## 6. 发布通道

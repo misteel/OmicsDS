@@ -18,9 +18,9 @@
 
 OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据整理成**可查询、可追溯、可复用**的本地数据资产库。它由三部分组成：在 DeepSeek Harness（DSH）中提供可视化界面的插件、负责数据读写与下载管理的 Python CLI，以及指导 Agent 按统一规范操作数据的 Skill。
 
-> 当前公开版本：CLI/Skill **v1.1.0**（PyPI 正式版，2026-12-30 发布）、DSH 插件 **v1.0.0**（npm `latest`）。插件公共测试版 **v1.1.0-beta.1** 已发布到 npm `beta` 与 GitHub Pre-release，目标工具链为稳定版 `1.1.0`。详见 [1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
+> 当前公开版本：CLI/Skill **v1.1.0** 与 DSH 插件 **v1.1.0**（均于 2026-12-30 正式发布；插件 npm `latest`）。此前的 **v1.0.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本。详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
 
-下方默认安装命令对应 npm `latest` 的插件 1.0.0 与工具链 1.0.0。如需参与公共测试，可将插件包名固定为 `omicsds-dsh-plugin@1.1.0-beta.1`（或在 DSH 插件页显示预发布版本后选择），此时插件会要求并从 PyPI 安装稳定版 CLI/Skill `1.1.0`。
+下方默认安装命令对应 npm `latest` 的插件 1.1.0 与工具链 1.1.0。
 
 ## 功能
 
@@ -41,21 +41,21 @@ OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据
 | CLI | `src/omicsds/`（PyPI：`omicsds`） | 数据读写、下载、迁移、删除、索引与校验 |
 | Skill | `skills/omicsds/` | 随插件打包并安装到 `~/.agents/skills/omicsds/`，规范 Agent 操作流程 |
 
-CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过 `omicsds.toolchain` 声明目标工具版本与兼容范围（npm `latest` 插件 1.0.0 为 `version: 1.0.0`、`compatible: ^1.0.0`；已发布测试版插件 `1.1.0-beta.1` 为 `version: 1.1.0`、`compatible: ^1.1.0`，对应 PyPI 正式版工具链 1.1.0）。
+CLI 与 Skill 作为同一套工具链成对发布；插件版本独立，通过 `omicsds.toolchain` 声明目标工具版本与兼容范围（当前 npm `latest` 插件 1.1.0 为 `version: 1.1.0`、`compatible: ^1.1.0`，对应 PyPI 正式版工具链 1.1.0；历史插件 1.0.0 为 `version: 1.0.0`、`compatible: ^1.0.0`）。
 
 ## 安装
 
 ### 方式一：在 DSH 中直接安装 npm 包（推荐）
 
 1. 打开 DSH 左侧的 **Plugins**（「我的」页），点击右上角 **添加插件**。
-2. 在包名输入框填写 `omicsds-dsh-plugin`（注册表选择官方 npm registry；如需固定版本、复现测试或回退，可写 `omicsds-dsh-plugin@1.0.0` 这样的版本号），确认提示并点击安装。
-3. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎/安装页，点击「安装 CLI 与 Skill 1.0.0」；插件会创建隔离的 Python 环境（默认 `<home>/runtime/cli-venv`，Windows 下 `<home>` 为 `%LOCALAPPDATA%\OmicsDS`），从 PyPI 安装 `omicsds==1.0.0`，并把随插件打包的 Skill 安装到 `~/.agents/skills/omicsds/`。安装完成后会先显示「准备就绪」过渡页，点击「进入 OmicsDS」后再进入主界面。
+2. 在包名输入框填写 `omicsds-dsh-plugin`（注册表选择官方 npm registry；如需固定版本、复现测试或回退，可写 `omicsds-dsh-plugin@1.1.0` 或历史版本 `omicsds-dsh-plugin@1.0.0` 这样的版本号），确认提示并点击安装。
+3. 打开左侧栏的 **OmicsDS**。首次使用时会进入欢迎/安装页，点击「安装 CLI 与 Skill 1.1.0」；插件会创建隔离的 Python 环境（默认 `<home>/runtime/cli-venv`，Windows 下 `<home>` 为 `%LOCALAPPDATA%\OmicsDS`），从 PyPI 安装 `omicsds==1.1.0`，并把随插件打包的 Skill 安装到 `~/.agents/skills/omicsds/`。安装完成后会先显示「准备就绪」过渡页，点击「进入 OmicsDS」后再进入主界面。
 
 要求：系统已安装 **Python 3.10+**（仅在需要安装/修复 CLI 时使用）。插件包已内置 Skill，但不包含 Python 或 CLI 依赖。
 
 > **首次门禁**：当 CLI 或 Skill 缺失、或版本不在插件声明的兼容范围内时显示，没有跳过入口；工具完整且兼容后通过一次。同一插件版本周期内欢迎门禁不会重复出现；若之后后台检测到 CLI/Skill 丢失或不兼容，主界面顶部会显示修复提示条与「修复组件」对话框，只安装/修复缺失或不兼容的组件。
 
-插件也发布在 npm：`omicsds-dsh-plugin`（指定版本时写 `omicsds-dsh-plugin@1.0.0`），可由 DSH 插件管理器从 npm 安装。
+插件也发布在 npm：`omicsds-dsh-plugin`（指定版本时写 `omicsds-dsh-plugin@1.1.0`），可由 DSH 插件管理器从 npm 安装。
 
 ### 方式二：通过插件市场 Discover 安装（可选）
 
@@ -71,7 +71,7 @@ https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json
 
 ```powershell
 # 安装 CLI（Python 3.10+）
-python -m pip install "omicsds==1.0.0"
+python -m pip install "omicsds==1.1.0"
 omicsds --version
 
 # 获取 Skill 与仓库文档
@@ -119,9 +119,9 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 ## 版本与兼容
 
-当前公开版本：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.0.0`（npm `latest`）；公共测试版：DSH 插件 `1.1.0-beta.1`（npm `beta`，目标工具链 `1.1.0`）。
+当前公开版本：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.1.0`（npm `latest`）；历史版本：DSH 插件 `1.0.0`（正式）、`1.1.0-beta.1`（公共测试版，测试入口已归档）。
 
-> CLI/Skill `1.1.0` 已作为正式版发布到 PyPI；插件先以 `1.1.0-beta.1` 走 npm `beta` 公共测试通道，并采用下列宽范围、`tested` 列表与软提示，不更新 npm `latest`，也不写入正式 `release.json` 与 `index.json`。已发布的 1.0.0 保持其原清单与索引记录；测试版已在隔离 DSH `0.4.1-alpha.1` web profile 中通过公共 npm 更新与公共 PyPI 组件安装验证，插件 `1.1.0` 正式版待主 DSH 真实环境验证后再发布。
+> 插件 `1.1.0` 与工具链 `1.1.0` 已于 2026-12-30 正式发布。正式清单 `release.json` 与索引 `index.json` 保留 `1.0.0` 并追加 `1.1.0`；`1.1.0-beta.1` 的测试入口（`release-beta.json`、npm `beta` 标签与 GitHub Pre-release）保留为历史归档，不再代表最新版本。测试版已在隔离 DSH `0.4.1-alpha.1` web profile 与升级后的主 DSH Desktop `0.4.1-alpha.1` 中验证。
 
 ### 组成与更新权属
 
@@ -135,17 +135,18 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 | 插件版本 | DSH 硬兼容范围（`engines.dsh`） | 已测试 DSH（`omicsds.dsh.tested`） | 说明 |
 | --- | --- | --- | --- |
-| 1.0.0（npm `latest` 正式版） | `^0.3.0-rc.3` 或 `^0.4.0-alpha.2` | `0.4.0-rc.1`（完整）、`0.3.0-rc.5`（轻量） | 当前公开的 npm `latest`/索引记录 |
-| 1.1.0-beta.1（npm `beta` 公共测试版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 连续性优先；完成 0.4.0 真实界面走查、0.4.1-alpha.1 隔离验证与隔离公共更新链路验证 |
+| 1.1.0（npm `latest` 正式版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 当前公开的 npm `latest`/索引记录；完成 0.4.0 真实界面走查、0.4.1-alpha.1 隔离验证与主 DSH Desktop 公共更新/真实库只读走查 |
+| 1.0.0（历史正式版） | `^0.3.0-rc.3` 或 `^0.4.0-alpha.2` | `0.4.0-rc.1`（完整）、`0.3.0-rc.5`（轻量） | 保留在正式清单与索引中；可从 npm 固定版本安装或作为回退 |
+| 1.1.0-beta.1（历史公共测试版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 已被 1.1.0 正式版取代；保留为 npm `beta` / `release-beta.json` 历史归档 |
 
-- **硬门禁（由 DSH 执行）**：DSH 按 `engines.dsh` 检查插件安装、更新与加载；不同 DSH 版本的实际执行可能不同（隔离实测 DSH `0.4.1-alpha.1` web profile 仍允许已安装的 1.0.0 运行与显式重装）。插件只声明真实兼容范围，不用虚假范围绕过检查，也不假定在不受支持的宿主中正常运行。
+- **硬门禁（由 DSH 执行）**：DSH 按 `engines.dsh` 检查插件安装、更新与加载；不同 DSH 版本的实际执行可能不同（隔离 DSH `0.4.1-alpha.1` web profile 与升级后的主 DSH Desktop 均仍加载已安装的 1.0.0，隔离环境也允许显式重装 1.0.0）。插件只声明真实兼容范围，不用虚假范围绕过检查，也不假定在不受支持的宿主中正常运行。
 - **非阻断软提示**：当前 DSH 在范围内但不在 `tested` 列表时，欢迎页、主界面与「关于 → 版本与更新」会提示“不保证全部功能正常”。主界面提示可关闭，关闭记录按（插件版本, DSH 版本）保存；DSH 或插件更新后会重新提示。提示同时说明：插件只是数据库的可视化外壳，不影响 CLI、Skill 和本地数据库的运行。
 - **关于页更新**：Host 请求 `release.json` 并区分“兼容当前 DSH 的更新”（引导到 DSH 更新）与“最新版需要先更新 DSH”（只引导更新 DSH，不绕过版本检查）；两者同时存在时会同时说明。最终是否可安装以 DSH 的检查与插件管理器为准。
 - **旧 DSH 获取兼容版本**：在 DSH 的 Discover 添加 `https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json` 后，DSH 会按各版本 `engines.dsh` 选择最高兼容当前 DSH 的稳定版。正式发版时需要在 `index.json` 保留全部历史正式版本。该索引托管在本仓库，不需要被第三方插件市场收录。
 - **通过「添加插件」输入裸包名**不会自动回退旧版本；如果最新正式版不接受当前 DSH，可更新 DSH，或通过 Discover / 按上表手动安装兼容版本。
 - **版本号规则**：错误修复、性能优化等走修订号 `z`；少量功能更新或少量破坏性更新走次版本号 `y`；大规模、结构性更新走主版本号 `x`。少量破坏性更新即使使用 `y`，也必须提供更新说明、用户确认与迁移引导。
 
-完整的策略、状态语义、破坏性数据迁移规则与未决事项见 [版本、兼容性与发布策略](docs/versioning-discussion.md)；正式版与测试版通道、发布顺序与检查清单见 [发布通道](docs/release-channels.md)。测试版不会进入 `latest`、正式 `release.json` 或正式 `index.json`。
+完整的策略、状态语义、破坏性数据迁移规则与未决事项见 [版本、兼容性与发布策略](docs/versioning-discussion.md)；正式版与测试版通道、发布顺序与检查清单见 [发布通道](docs/release-channels.md)。测试版不进入 `latest`、正式 `release.json` 或正式 `index.json`；`1.1.0-beta.1` 的测试入口保留为历史归档。
 
 ## 数据安全
 
@@ -158,6 +159,7 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 ## 文档
 
 - [1.0.0 发行说明](docs/release-notes-1.0.0.md)：功能、安装、升级、回滚与已知限制
+- [1.1.0 发行说明](docs/release-notes-1.1.0.md)：正式版变更、公开更新验证、升级/回退与已知限制
 - [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)：公共测试通道、变更、升级与验证说明
 - [DSH 插件概述](packages/dsh-plugin/docs/DETAIL.md)：功能、首次使用、版本与更新、数据与隐私
 - [关于页与版本更新设计](docs/superpowers/specs/2026-12-28-omicsds-about-page-design.md)
@@ -202,3 +204,7 @@ npm.cmd pack
 [GPL-3.0-or-later](LICENSE) © 2026 misteel.
 
 Copyright (C) 2026 misteel. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE) for the full license text.
+
+---
+
+声明：本项目 `misteel/OmicsDS` 与 GitHub 上的同名仓库 [`nalinigans/OmicsDS`](https://github.com/nalinigans/OmicsDS) **没有任何关联、共同作者或代码继承关系**。虽然有相似的目标，但后者的技术实现、构建方式均与本项目不同；本项目是独立的本地组学数据资产管理工具（DSH 插件 + Python CLI + Agent Skill）。这是一个令人惊讶的巧合，但请注意区分。
