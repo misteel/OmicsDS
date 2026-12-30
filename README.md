@@ -121,7 +121,7 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 当前公开版本：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.0.0`（npm `latest`）；公共测试版：DSH 插件 `1.1.0-beta.1`（npm `beta`，目标工具链 `1.1.0`）。
 
-> CLI/Skill `1.1.0` 已作为正式版发布到 PyPI；插件先以 `1.1.0-beta.1` 走 npm `beta` 公共测试通道，并采用下列宽范围、`tested` 列表与软提示，不更新 npm `latest`，也不写入正式 `release.json` 与 `index.json`。已发布的 1.0.0 保持其原清单与索引记录；插件 `1.1.0` 正式版待真实公共更新链路验证后再发布。
+> CLI/Skill `1.1.0` 已作为正式版发布到 PyPI；插件先以 `1.1.0-beta.1` 走 npm `beta` 公共测试通道，并采用下列宽范围、`tested` 列表与软提示，不更新 npm `latest`，也不写入正式 `release.json` 与 `index.json`。已发布的 1.0.0 保持其原清单与索引记录；测试版已在隔离 DSH `0.4.1-alpha.1` web profile 中通过公共 npm 更新与公共 PyPI 组件安装验证，插件 `1.1.0` 正式版待主 DSH 真实环境验证后再发布。
 
 ### 组成与更新权属
 
@@ -136,9 +136,9 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 | 插件版本 | DSH 硬兼容范围（`engines.dsh`） | 已测试 DSH（`omicsds.dsh.tested`） | 说明 |
 | --- | --- | --- | --- |
 | 1.0.0（npm `latest` 正式版） | `^0.3.0-rc.3` 或 `^0.4.0-alpha.2` | `0.4.0-rc.1`（完整）、`0.3.0-rc.5`（轻量） | 当前公开的 npm `latest`/索引记录 |
-| 1.1.0-beta.1（npm `beta` 公共测试版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 连续性优先；完成 0.4.0 真实界面走查与 0.4.1-alpha.1 隔离验证 |
+| 1.1.0-beta.1（npm `beta` 公共测试版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 连续性优先；完成 0.4.0 真实界面走查、0.4.1-alpha.1 隔离验证与隔离公共更新链路验证 |
 
-- **硬门禁**：当前 DSH 不在插件 `engines.dsh` 内时，DSH 会拒绝安装、更新或加载该插件；插件不会在不受支持的宿主中运行欢迎页，也不会用虚假范围绕过检查。
+- **硬门禁（由 DSH 执行）**：DSH 按 `engines.dsh` 检查插件安装、更新与加载；不同 DSH 版本的实际执行可能不同（隔离实测 DSH `0.4.1-alpha.1` web profile 仍允许已安装的 1.0.0 运行与显式重装）。插件只声明真实兼容范围，不用虚假范围绕过检查，也不假定在不受支持的宿主中正常运行。
 - **非阻断软提示**：当前 DSH 在范围内但不在 `tested` 列表时，欢迎页、主界面与「关于 → 版本与更新」会提示“不保证全部功能正常”。主界面提示可关闭，关闭记录按（插件版本, DSH 版本）保存；DSH 或插件更新后会重新提示。提示同时说明：插件只是数据库的可视化外壳，不影响 CLI、Skill 和本地数据库的运行。
 - **关于页更新**：Host 请求 `release.json` 并区分“兼容当前 DSH 的更新”（引导到 DSH 更新）与“最新版需要先更新 DSH”（只引导更新 DSH，不绕过版本检查）；两者同时存在时会同时说明。最终是否可安装以 DSH 的检查与插件管理器为准。
 - **旧 DSH 获取兼容版本**：在 DSH 的 Discover 添加 `https://raw.githubusercontent.com/misteel/OmicsDS/main/index.json` 后，DSH 会按各版本 `engines.dsh` 选择最高兼容当前 DSH 的稳定版。正式发版时需要在 `index.json` 保留全部历史正式版本。该索引托管在本仓库，不需要被第三方插件市场收录。
