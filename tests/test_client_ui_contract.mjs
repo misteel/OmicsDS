@@ -7,6 +7,19 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourcePath = path.join(root, 'packages/dsh-plugin/client.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
+{
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'packages/dsh-plugin/package.json'), 'utf8'));
+  const zh = JSON.parse(fs.readFileSync(path.join(root, 'packages/dsh-plugin/locale/zh.json'), 'utf8')).meta.description;
+  const en = JSON.parse(fs.readFileSync(path.join(root, 'packages/dsh-plugin/locale/en.json'), 'utf8')).meta.description;
+  assert.ok(manifest.description.length <= 220 && zh.length <= 220 && en.length <= 620,
+    'Plugin cards should use a short summary instead of the former long feature dump');
+  assert.ok(zh.includes('整理组学数据分析过程中堆积的大量数据集文件')
+    && zh.includes('极大程度上降低了用户与Agent的访问和取用成本')
+    && zh.includes('可视化浏览和管理本地组学数据集') && zh.includes('回收站')
+    && en.includes('organize the large number of dataset files') && en.includes('recycle-bin recovery')
+    && !zh.includes('缓存优先快速进入') && !manifest.description.includes('拒绝重复归属'),
+    'Plugin descriptions should explain everyday user value concisely');
+}
 
 // Theme-adaptive colors: the light DSH aliases are too faint for this dense panel.
 for (const oldToken of [
@@ -343,8 +356,12 @@ assert.ok(source.includes('onClick: openUpdateView') && source.includes("openAbo
 assert.ok(source.includes("'data-update': updateAvailable ? 'true' : undefined")
   && source.includes("className: 'od-about-update-dot'")
   && source.includes("className: 'od-about-version-arrow'") && source.includes('od-about-versionbtn-update')
-  && source.includes('const updateAvailable = updateCheck.status !== \'idle\' && Boolean(updateCheck.data?.plugin_update_available);'),
-  'About button and version button should show an update marker when a compatible plugin release is newer');
+  && source.includes('const compatibleUpdateAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_available);')
+  && source.includes('const dshUpdateRequiredAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_requires_dsh);')
+  && source.includes('const updateAvailable = compatibleUpdateAvailable || dshUpdateRequiredAvailable;')
+  && source.includes("'有版本更新需先更新 DSH'")
+  && source.includes("'发现新版本，需先更新 DSH'"),
+  'About button and version button should show an update marker for compatible updates and for newer releases requiring a DSH update');
 {
   const updatePanelSource = source.slice(source.indexOf('function VersionUpdatePanel('), source.indexOf('function Panel('));
   assert.ok(!updatePanelSource.includes('aboutBackRef') && !updatePanelSource.includes('backToAbout'),
@@ -376,8 +393,9 @@ assert.ok(source.includes('.od-gate-root { align-items: center; justify-content:
     && gateFnSource.includes('在兼容范围内')
     && !gateFnSource.includes('三者版本必须保持同步')
     && versionFnSource.includes('componentCompatible(cli)')
-    && versionFnSource.includes('目标工具版本 v${toolchainVersion}')
-    && !versionFnSource.includes('使用同一版本号发布'),
+    && !versionFnSource.includes('使用同一版本号发布')
+    && !versionFnSource.includes('CLI / Skill 兼容范围')
+    && !versionFnSource.includes('目标工具版本 v${toolchainVersion}'),
     'Gate and version panel should evaluate CLI/Skill against the declared compatibility range and toolchain target');
   assert.ok(repairFnSource.includes("role: 'dialog'") && repairFnSource.includes('修复 OmicsDS 组件')
     && repairFnSource.includes('重新检查') && repairFnSource.includes('安装/修复 CLI 与 Skill ${targetVersion}')
@@ -397,10 +415,10 @@ assert.ok(source.includes('.od-gate-root { align-items: center; justify-content:
     && source.includes("'修复组件'"),
     'A passed plugin version should keep the main panel and show a repair banner when tools become missing or incompatible');
   const mainReturn = source.slice(source.lastIndexOf("return h('div', { className: 'od-root' },"));
-  assert.ok(mainReturn.includes('head,\n        repairNotice,') && mainReturn.includes('repairModal,')
+  assert.ok(mainReturn.includes('head,\n        dshCompatBanner,\n        repairNotice,') && mainReturn.includes('repairModal,')
     && source.includes("setToast('OmicsDS 组件已恢复兼容')")
     && source.includes("if (e.key === 'Escape' && !componentJobRunning) setRepairOpen(false);"),
-    'Main panel should render the repair notice/dialog; a successful repair should close the dialog with confirmation');
+    'Main panel should render the DSH compatibility banner, repair notice/dialog; a successful repair should close the dialog with confirmation');
   const gateEarlyReturn = source.slice(source.indexOf('if (!gateReady) {'), source.indexOf('const totalSize ='));
   assert.ok(!gateEarlyReturn.includes('repairNotice') && !gateEarlyReturn.includes('repairModal'),
     'The repair banner/dialog belong to the main panel, not the welcome gate');
@@ -469,8 +487,10 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, VersionUpdatePanel, gateAllowsMain,
+    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, InstallSuccess, LibraryTabs, VersionUpdatePanel, gateAllowsMain,
     ComponentRepairDialog, componentCompatible,
+    dshCompatibilityLabel, dshCompatNotice, dshCompatPairKey, readDshCompatDismissed, writeDshCompatDismissed,
+    formatAmount, formatBytes, formatSize, withoutLibrary,
     readGatePassedVersion, writeGatePassedVersion,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
@@ -669,6 +689,89 @@ try {
   assert.ok(skillOnlyButton[1].disabled === false && allText(skillOnlyGate).includes('安装 Skill 1.0.0'),
     'Gate should only install the missing Skill when a matching editable CLI is already available');
 
+  const DSH_REASSURANCE = '插件只是数据库的可视化外壳，不影响 CLI、Skill 和本地数据库的运行。';
+  const testedDshCompat = {
+    current: '0.4.0-rc.1', engines: '>=0.3.0-rc.3 <1.0.0-0 || ^0.4.0-alpha.2 || ^0.4.1-alpha.1',
+    tested: ['0.3.0-rc.5', '0.4.0-rc.1', '0.4.1-alpha.1'], min_tested: '0.3.0-rc.5', max_tested: '0.4.1-alpha.1',
+    in_range: true, status: 'tested',
+  };
+  const newerDshCompat = {
+    ...testedDshCompat, current: '0.4.1', status: 'untested-newer',
+  };
+  {
+    const testedGate = OnboardingGate({
+      status: { status: 'ready', data: { ...gateData, dsh_compat: testedDshCompat }, error: '' },
+      job: null, onInstall() {}, onRetry() {},
+    });
+    const testedRows = collectStatusRows(testedGate);
+    const testedDshRow = testedRows.find((row) => row.label === 'DSH 版本');
+    assert.ok(testedDshRow.detail === '0.4.0-rc.1 · 已测试' && testedDshRow.ok === true
+      && !collectNodes(testedGate).some((node) => node[1].className.includes('od-gate-dshnote')),
+      'Gate should show a tested DSH version as compatible without a warning');
+
+    const newerGate = OnboardingGate({
+      status: { status: 'ready', data: { ...gateData, dsh_version: '0.4.1', dsh_compat: newerDshCompat }, error: '' },
+      job: null, onInstall() {}, onRetry() {},
+    });
+    const newerGateText = allText(newerGate);
+    const newerGateRow = collectStatusRows(newerGate).find((row) => row.label === 'DSH 版本');
+    const newerGateInstall = collectNodes(newerGate).find((node) => node[1].className.includes('od-gate-install'));
+    assert.ok(newerGateRow.detail === '0.4.1 · 高于已测试版本'
+      && newerGateText.includes('当前 DSH 版本高于插件已测试范围')
+      && newerGateText.includes('高于本插件已测试的最高版本 0.4.1-alpha.1')
+      && newerGateText.includes('不保证全部功能正常')
+      && newerGateText.includes(DSH_REASSURANCE)
+      && newerGateInstall[1].disabled === false,
+      'Welcome gate should warn non-blockingly when DSH is newer than tested versions');
+    assert.ok((source.slice(source.indexOf('function OnboardingGate('), source.indexOf('function VersionUpdatePanel(')).match(/type: 'button'/g) || []).length === 2,
+      'The DSH compatibility warning on the welcome gate must not add an escape/skip action');
+
+    const olderGate = OnboardingGate({
+      status: {
+        status: 'ready', error: '',
+        data: {
+          ...gateData, dsh_version: '0.3.0-rc.3',
+          dsh_compat: { ...testedDshCompat, current: '0.3.0-rc.3', status: 'untested-older' },
+        },
+      },
+      job: null, onInstall() {}, onRetry() {},
+    });
+    assert.ok(allText(olderGate).includes('当前 DSH 版本低于插件已测试范围')
+      && allText(olderGate).includes('低于本插件已测试的最低版本 0.3.0-rc.5')
+      && allText(olderGate).includes('建议方便时更新 DSH')
+      && allText(olderGate).includes(DSH_REASSURANCE),
+    'Welcome gate should suggest updating DSH when current DSH is older than tested versions');
+
+    const incompatibleGate = OnboardingGate({
+      status: {
+        status: 'ready', error: '',
+        data: {
+          ...gateData, dsh_version: '1.0.0',
+          dsh_compat: { ...testedDshCompat, current: '1.0.0', in_range: false, status: 'incompatible' },
+        },
+      },
+      job: null, onInstall() {}, onRetry() {},
+    });
+    const incompatibleRow = collectStatusRows(incompatibleGate).find((row) => row.label === 'DSH 版本');
+    assert.ok(incompatibleRow.detail === '1.0.0 · 不在兼容范围' && incompatibleRow.ok === false
+      && allText(incompatibleGate).includes('当前 DSH 与插件兼容范围不匹配')
+      && allText(incompatibleGate).includes('DSH 通常会在加载前阻止该组合')
+      && allText(incompatibleGate).includes(DSH_REASSURANCE),
+    'If DSH loads an out-of-range plugin through an exemption, the gate should still explain the risk');
+
+    assert.equal(dshCompatibilityLabel(testedDshCompat), '已测试');
+    assert.equal(dshCompatibilityLabel(newerDshCompat), '高于已测试版本');
+    assert.equal(dshCompatibilityLabel({ ...testedDshCompat, status: 'untested-older' }), '低于已测试版本');
+    assert.equal(dshCompatibilityLabel({ ...testedDshCompat, status: 'untested-between' }), '尚未测试');
+    assert.equal(dshCompatibilityLabel({ ...testedDshCompat, current: '1.0.0', status: 'incompatible' }), '不在兼容范围');
+    assert.equal(dshCompatNotice(testedDshCompat), null, 'Tested DSH versions need no soft warning');
+    for (const status of ['untested-newer', 'untested-older', 'untested-between', 'untested', 'incompatible', 'unknown']) {
+      const notice = dshCompatNotice({ ...testedDshCompat, status });
+      assert.ok(notice && notice.title && notice.detail.includes(DSH_REASSURANCE),
+        `DSH compatibility status ${status} should produce a notice with the reassurance sentence`);
+    }
+  }
+
   assert.equal(componentCompatible({ found: false, compatible: true }), false, 'missing components are never compatible');
   assert.equal(componentCompatible({ found: true, compatible: true }), true);
   assert.equal(componentCompatible({ found: true, compatible: false, matches: true }), false,
@@ -831,11 +934,17 @@ try {
   });
   assert.ok(allText(latestPanel).includes('已是最新兼容版本') && allText(latestPanel).includes('CLI 与 Skill 均在兼容范围内且已完整安装'),
     'Update panel should confirm synced components and the latest compatible release');
-  assert.ok(allText(latestPanel).includes('CLI / Skill 兼容范围')
-    && allText(latestPanel).includes('^1.0.0 · 目标工具版本 v1.0.0')
-    && allText(latestPanel).includes('在兼容范围内')
-    && allText(latestPanel).includes('兼容范围；二者缺失或不在兼容范围内时才需要安装/修复'),
-    'Update panel should show the declared compatibility range and target toolchain version');
+  {
+    const latestText = allText(latestPanel);
+    const cards = collectNodes(latestPanel).filter((node) => propsOf(node).className === 'od-update-card');
+    assert.equal(cards.length, 4, 'Update panel should show exactly DSH, plugin, CLI and Skill cards');
+    assert.ok(textOf(cards[0]).includes('当前 DSH') && textOf(cards[1]).includes('OmicsDS 插件')
+      && textOf(cards[2]).includes('OmicsDS CLI') && textOf(cards[3]).includes('OmicsDS Skill')
+      && latestText.includes('在兼容范围内')
+      && !latestText.includes('CLI / Skill 兼容范围')
+      && !latestText.includes('目标工具版本'),
+      'Update panel should put current DSH first and omit the compatibility-range row');
+  }
   const unsyncedPanel = VersionUpdatePanel({
     componentStatus: { status: 'ready', data: gateData },
     updateCheck: { status: 'ready', data: { plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1', plugin_update_available: false } },
@@ -850,6 +959,204 @@ try {
   });
   assert.ok(allText(errorPanel).includes('检查更新失败：检查更新超时'),
     'Update panel should surface update-check failures with a retry action');
+
+  // DSH compatibility and update classification on the About → Version page.
+  {
+    const statusWithCompat = (compat, extra = {}) => ({
+      status: 'ready',
+      data: { ...syncedStatus.data, dsh_version: compat.current, dsh_compat: compat, ...extra },
+    });
+    const bothPanel = VersionUpdatePanel({
+      componentStatus: statusWithCompat(testedDshCompat),
+      updateCheck: {
+        status: 'ready',
+        data: {
+          plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1',
+          plugin_update_available: true, latest: { version: '1.2.0' },
+          plugin_update_requires_dsh: true,
+          latest_published: { version: '2.0.0', engines: { dsh: '^0.5.0' } },
+        },
+      },
+      onRefresh() {},
+    });
+    const bothText = allText(bothPanel);
+    assert.ok(bothText.includes('0.4.0-rc.1 · 已测试')
+      && bothText.includes('v1.0.0 → 可更新至 v1.2.0')
+      && bothText.includes('另外发现更新的插件版本 v2.0.0')
+      && bothText.includes('需要 DSH ^0.5.0')
+      && bothText.includes('请先更新 DSH')
+      && !bothText.includes('当前 DSH 版本高于插件已测试范围'),
+    'Version panel should offer the compatible update and separately guide updating DSH for an even newer release');
+
+    const dshOnlyPanel = VersionUpdatePanel({
+      componentStatus: statusWithCompat(testedDshCompat),
+      updateCheck: {
+        status: 'ready',
+        data: {
+          plugin_version: '1.0.0', dsh_version: '0.4.0-rc.1',
+          plugin_update_available: false, latest: { version: '1.0.0' },
+          plugin_update_requires_dsh: true,
+          latest_published: { version: '2.0.0', engines: { dsh: '^0.5.0' } },
+        },
+      },
+      onRefresh() {},
+    });
+    const dshOnlyText = allText(dshOnlyPanel);
+    assert.ok(dshOnlyText.includes('v1.0.0 → 最新 v2.0.0（需更新 DSH）')
+      && dshOnlyText.includes('发现更新的插件版本 v2.0.0')
+      && dshOnlyText.includes('请先更新 DSH')
+      && !dshOnlyText.includes('发现兼容当前 DSH')
+      && !dshOnlyText.includes('已是最新兼容版本'),
+    'When only a DSH-incompatible update exists, the version page should guide the user to update DSH first');
+
+    const untestedNewerPanel = VersionUpdatePanel({
+      componentStatus: statusWithCompat(newerDshCompat),
+      updateCheck: {
+        status: 'ready',
+        data: {
+          plugin_version: '1.0.0', dsh_version: '0.4.1',
+          plugin_update_available: false, plugin_update_requires_dsh: false,
+          latest: { version: '1.0.0' }, latest_published: { version: '1.0.0' },
+        },
+      },
+      onRefresh() {},
+    });
+    const untestedNewerText = allText(untestedNewerPanel);
+    assert.ok(untestedNewerText.includes('0.4.1 · 高于已测试版本')
+      && untestedNewerText.includes('当前 DSH 版本高于插件已测试范围')
+      && untestedNewerText.includes('不保证全部功能正常')
+      && untestedNewerText.includes(DSH_REASSURANCE),
+    'Version page should show the non-blocking DSH compatibility notice for untested newer hosts');
+    assert.equal(collectNodes(untestedNewerPanel).filter((node) => propsOf(node).className === 'od-update-card').length, 4,
+      'DSH compatibility guidance must not add or remove the four component cards');
+
+    const incompatiblePanel = VersionUpdatePanel({
+      componentStatus: statusWithCompat({
+        ...testedDshCompat, current: '1.0.0', in_range: false, status: 'incompatible',
+      }),
+      updateCheck: {
+        status: 'ready',
+        data: {
+          plugin_version: '1.0.0', dsh_version: '1.0.0',
+          plugin_update_available: false, plugin_update_requires_dsh: false,
+          latest: { version: '1.0.0' }, latest_published: { version: '1.0.0' },
+        },
+      },
+      onRefresh() {},
+    });
+    assert.ok(allText(incompatiblePanel).includes('1.0.0 · 不在兼容范围')
+      && allText(incompatiblePanel).includes('当前 DSH 与插件兼容范围不匹配')
+      && allText(incompatiblePanel).includes(DSH_REASSURANCE),
+    'Version page should explain an out-of-range DSH loaded through an explicit exemption');
+  }
+
+  // Main-panel DSH compatibility banner is dismissible per (plugin, DSH) pair.
+  {
+    assert.ok(source.includes("const DSH_COMPAT_DISMISSED_KEY = 'omicsds.dshCompatDismissed';")
+      && source.includes('function dshCompatPairKey(')
+      && source.includes('const dshCompatKey = dshCompatPairKey(currentPluginVersion, currentDshVersion);')
+      && source.includes('const showDshCompatBanner = Boolean(dshCompatInfo && dshCompatKey && dshCompatDismissed !== dshCompatKey);')
+      && source.includes('writeDshCompatDismissed(dshCompatKey)')
+      && source.includes('const dismissDshCompatBanner = React.useCallback')
+      && source.includes("className: `od-notice od-dshcompat-banner od-dshcompat-${dshCompatInfo.tone}`")
+      && source.includes("'aria-label': '关闭 DSH 兼容性提示'")
+      && source.includes('dshCompatBanner,')
+      && source.includes('head, dshCompatBanner, repairNotice,')
+      && source.includes('.od-dshcompat-banner {')
+      && source.includes('.od-dshcompat-dismiss {'),
+    'The main panel should show a dismissible DSH compatibility banner and keep it in the loading state too');
+    assert.equal(dshCompatPairKey('1.0.0', '0.4.0-rc.1'), '1.0.0|0.4.0-rc.1');
+    assert.notEqual(dshCompatPairKey('1.0.0', '0.4.1'), dshCompatPairKey('1.0.0', '0.4.0-rc.1'),
+      'A DSH version change should surface the banner again');
+    assert.notEqual(dshCompatPairKey('1.1.0', '0.4.0-rc.1'), dshCompatPairKey('1.0.0', '0.4.0-rc.1'),
+      'A plugin version change should surface the banner again');
+    assert.equal(dshCompatPairKey('', '0.4.1'), '');
+    const store = new Map();
+    globalThis.window.localStorage = {
+      getItem(key) { return store.has(key) ? store.get(key) : null; },
+      setItem(key, value) { store.set(key, String(value)); },
+      removeItem(key) { store.delete(key); },
+    };
+    assert.equal(readDshCompatDismissed(), '', 'No DSH compatibility notice is dismissed before the user closes one');
+    const firstKey = dshCompatPairKey('1.0.0', '0.4.1');
+    writeDshCompatDismissed(firstKey);
+    assert.equal(store.get('omicsds.dshCompatDismissed'), firstKey);
+    assert.equal(readDshCompatDismissed(), firstKey);
+    delete globalThis.window.localStorage;
+    writeDshCompatDismissed(dshCompatPairKey('1.1.0', '0.4.1'));
+    assert.equal(readDshCompatDismissed(), '1.1.0|0.4.1',
+      'Dismissal should still work in session memory when local storage is unavailable');
+  }
+
+  // Install success transition, library management and canonical size units.
+  {
+    const successView = InstallSuccess({ status: syncedStatus, onEnter() {} });
+    const enterButton = collectNodes(successView).find((node) => typeof propsOf(node).className === 'string' && propsOf(node).className.includes('od-success-enter'));
+    assert.ok(allText(successView).includes('安装完成') && allText(successView).includes('准备就绪')
+      && allText(successView).includes('进入 OmicsDS') && allText(successView).includes('CLI v1.0.0')
+      && allText(successView).includes('Skill v1.0.0') && enterButton && typeof enterButton[1].onClick === 'function',
+      'Install completion should render a success transition with version chips and an explicit enter action');
+  }
+  assert.ok(source.includes('function InstallSuccess(') && source.includes('h(InstallSuccess, {')
+    && source.includes('installSuccessMemory') && source.includes('const startGateInstall = React.useCallback')
+    && source.includes("setComponentJob({ status: 'queued', message: '正在准备安装…' })")
+    && source.includes('onInstall: startGateInstall')
+    && source.includes('if (installSuccess && gatePassedForVersion) {'),
+    'Onboarding install should hold the main panel behind the success transition until the user clicks enter');
+  {
+    const tabs = LibraryTabs({
+      libraries: [{ id: 'LIB-A', name: 'Alpha', online: true, path: 'X:\\Alpha' }],
+      datasets: [], scope: 'all', onChange() {}, renameId: '', renameName: '', renameBusy: false,
+      onRenameStart() {}, onRenameChange() {}, onRenameSubmit() {}, onRenameCancel() {}, onManageLibraries() {},
+    });
+    const manageButton = collectNodes(tabs).find((node) => propsOf(node).className === 'od-libmanage');
+    assert.ok(manageButton && textOf(manageButton) === '库管理' && allText(tabs).includes('所有库'),
+      'Library tabs should include a right-side Library management button');
+  }
+  assert.ok(/\.od-libbar \{[^}]*display: flex;/.test(source)
+    && /\.od-libmanage \{[^}]*border: 0;/.test(source)
+    && source.includes("className: 'od-btn od-btn-danger od-libmanage-remove'")
+    && source.includes('删除库只会移除该库在插件中的注册，不会删除库目录、库内数据或索引文件')
+    && source.includes('此操作只删除插件中的库注册，不删除完整库')
+    && source.includes("api('/library/unregister'"),
+    'Library management should be borderless, list registered libraries, and warn that deletion only removes the plugin registration');
+  {
+    const removed = withoutLibrary({
+      libraries: [{ id: 'LIB-A' }, { id: 'LIB-B' }],
+      datasets: [{ dataset_id: 'DS-A', library_id: 'LIB-A' }, { dataset_id: 'DS-B', library_id: 'LIB-B' }],
+      assets: [{ asset_id: 'AS-A', library_id: 'LIB-A' }],
+      recycle_bin: [{ trash_id: 'T-A', library_id: 'LIB-A' }],
+      duplicates: [
+        { dataset_ids: ['A', 'B'], libraries: [{ id: 'LIB-A' }, { id: 'LIB-B' }] },
+        { dataset_ids: ['B', 'C'], libraries: [{ id: 'LIB-B' }, { id: 'LIB-C' }] },
+      ],
+    }, 'LIB-A');
+    assert.deepEqual(removed.libraries.map((lib) => lib.id), ['LIB-B']);
+    assert.deepEqual(removed.datasets.map((ds) => ds.dataset_id), ['DS-B']);
+    assert.equal(removed.assets.length, 0);
+    assert.equal(removed.recycle_bin.length, 0);
+    assert.deepEqual(removed.duplicates.map((group) => group.dataset_ids), [['B', 'C']]);
+  }
+  assert.equal(formatAmount(0), '0 KB');
+  assert.equal(formatAmount(4.9 * 1024), '4.9 KB');
+  assert.equal(formatAmount(133 * 1024), '133 KB');
+  assert.equal(formatAmount(0.011 * 1024 ** 3), '11.3 MB');
+  assert.equal(formatAmount(12.8 * 1024 ** 3), '12.8 GB');
+  assert.equal(formatAmount(1024 ** 2), '1 MB');
+  assert.equal(formatAmount(1024 ** 3), '1 GB');
+  assert.equal(formatAmount(1024 ** 4), '1 TB');
+  assert.equal(formatSize(0.011), '11.3 MB');
+  assert.equal(formatBytes(0), '');
+  assert.ok(!source.includes(' GiB') && !source.includes(' KiB') && !source.includes(' MiB'),
+    'User-facing size labels should use KB/MB/GB/TB rather than GiB/KiB/MiB');
+  {
+    const optimisticText = source.slice(source.indexOf('const optimisticAfterDelete = '), source.indexOf('const confirmDelete = '));
+    assert.ok(optimisticText.includes('deletion_pending: true')
+      && source.includes('const downloadState = online && late && canDownload && !deletionPending')
+      && source.includes('c.deletion_pending !== true')
+      && source.includes("label: '正在删除本地内容…'"),
+      'While a content deletion is running, the component should show a deleting state and expose no download or retry action');
+  }
 
   const paused = {
     id: 'job-1', status: 'paused', progress: {},

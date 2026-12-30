@@ -39,6 +39,15 @@ function readPluginMeta() {
     const rawToolchain = manifest.omicsds && typeof manifest.omicsds === 'object'
       ? manifest.omicsds.toolchain
       : null;
+    const enginesDsh = manifest.engines && typeof manifest.engines.dsh === 'string'
+      ? manifest.engines.dsh.trim()
+      : '';
+    const rawDsh = manifest.omicsds && typeof manifest.omicsds === 'object'
+      ? manifest.omicsds.dsh
+      : null;
+    const dshTested = rawDsh && typeof rawDsh === 'object'
+      ? normalizeTestedDshVersions(rawDsh.tested)
+      : [];
     let toolchainVersion = version;
     let toolchainCompatible = version;
     if (rawToolchain && typeof rawToolchain === 'object') {
@@ -57,6 +66,8 @@ function readPluginMeta() {
         version: toolchainVersion,
         compatible: toolchainCompatible,
       },
+      enginesDsh,
+      dshTested,
     };
   } catch {
     return {
@@ -64,6 +75,8 @@ function readPluginMeta() {
       repositoryUrl: '',
       issuesUrl: '',
       toolchain: { version: '', compatible: '' },
+      enginesDsh: '',
+      dshTested: [],
     };
   }
 }
@@ -330,6 +343,53 @@ function satisfiesRange(version, range) {
   });
 }
 
+function normalizeTestedDshVersions(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const versions = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const version = item.trim();
+    if (!version || seen.has(version) || !parseSemver(version)) continue;
+    seen.add(version);
+    versions.push(version);
+  }
+  versions.sort((a, b) => compareSemverParts(parseSemver(a), parseSemver(b)));
+  return versions;
+}
+
+// DSH enforces engines.dsh before importing the plugin. This status only
+// drives non-blocking notices inside a loaded plugin and never relaxes the
+// DSH compatibility gate. A plugin loaded through an explicit DSH version
+// exemption still reports "incompatible" here so the UI can warn honestly.
+function computeDshCompatibility(enginesDsh, tested, dshVersion) {
+  const current = typeof dshVersion === 'string' ? dshVersion.trim() : '';
+  const engines = typeof enginesDsh === 'string' ? enginesDsh.trim() : '';
+  const testedVersions = normalizeTestedDshVersions(tested);
+  const minTested = testedVersions[0] || '';
+  const maxTested = testedVersions[testedVersions.length - 1] || '';
+  const currentParsed = parseSemver(current);
+  const inRange = Boolean(currentParsed && engines && satisfiesRange(current, engines));
+  let status = 'unknown';
+  if (currentParsed) {
+    if (!inRange) status = 'incompatible';
+    else if (testedVersions.includes(current)) status = 'tested';
+    else if (!testedVersions.length) status = 'untested';
+    else if (compareSemver(current, maxTested) > 0) status = 'untested-newer';
+    else if (compareSemver(current, minTested) < 0) status = 'untested-older';
+    else status = 'untested-between';
+  }
+  return {
+    current,
+    engines,
+    tested: testedVersions,
+    min_tested: minTested,
+    max_tested: maxTested,
+    in_range: inRange,
+    status,
+  };
+}
+
 function readDshVersion(config = {}) {
   const override = (config && typeof config.dshVersion === 'string' && config.dshVersion.trim())
     || process.env.OMICSDS_DSH_VERSION
@@ -489,6 +549,7 @@ async function getComponentStatus(config = {}) {
   const pluginVersion = meta.version;
   const toolchain = meta.toolchain;
   const dshVersion = readDshVersion(config);
+  const dshCompat = computeDshCompatibility(meta.enginesDsh, meta.dshTested, dshVersion);
   // A component is usable when it is installed and its version falls inside
   // the plugin's declared compatible range; it does not need to equal the
   // plugin version. CLI and Skill still ship together at the toolchain version.
@@ -499,6 +560,7 @@ async function getComponentStatus(config = {}) {
     plugin_version: pluginVersion,
     toolchain: { version: toolchain.version, compatible: toolchain.compatible },
     dsh_version: dshVersion,
+    dsh_compat: dshCompat,
     platform: process.platform,
     arch: process.arch,
     python: {
@@ -589,6 +651,13 @@ async function fetchReleaseManifest(config = {}) {
       if (release.engines && release.engines.dsh !== undefined && typeof release.engines.dsh !== 'string') {
         throw new Error('发布清单 engines.dsh 无效');
       }
+      if (release.dsh !== undefined) {
+        if (!release.dsh || typeof release.dsh !== 'object' || Array.isArray(release.dsh)
+          || !Array.isArray(release.dsh.tested)
+          || release.dsh.tested.some((version) => typeof version !== 'string' || !parseSemver(version.trim()))) {
+          throw new Error('发布清单 dsh 无效');
+        }
+      }
       if (release.toolchain !== undefined) {
         if (!release.toolchain || typeof release.toolchain !== 'object'
           || typeof release.toolchain.version !== 'string' || !parseSemver(release.toolchain.version)
@@ -611,11 +680,27 @@ async function checkForUpdates(config = {}) {
   if (!dshVersion) throw new Error('无法确定当前 DSH 版本，暂时无法检查兼容更新');
   const manifest = await fetchReleaseManifest(config);
   const pluginVersion = readPluginMeta().version;
-  const compatible = manifest.data.releases
-    .filter((release) => release.engines && typeof release.engines.dsh === 'string' && satisfiesRange(dshVersion, release.engines.dsh))
+  const acceptsCurrentDsh = (release) => Boolean(release.engines
+    && typeof release.engines.dsh === 'string'
+    && satisfiesRange(dshVersion, release.engines.dsh));
+  const allReleases = manifest.data.releases
     .slice()
     .sort((a, b) => compareSemverParts(parseSemver(b.version), parseSemver(a.version)));
+  const compatible = allReleases.filter(acceptsCurrentDsh);
   const latest = compatible[0] || null;
+  const latestPublished = allReleases[0] || null;
+  const releaseSummary = (release) => (release ? {
+    version: release.version,
+    engines: release.engines || null,
+    toolchain: release.toolchain || null,
+    dsh: release.dsh || null,
+  } : null);
+  const currentIsSemver = Boolean(parseSemver(pluginVersion));
+  const newerCompatible = Boolean(latest && currentIsSemver
+    && compareSemver(latest.version, pluginVersion) > 0);
+  const newerPublished = Boolean(latestPublished && currentIsSemver
+    && compareSemver(latestPublished.version, pluginVersion) > 0);
+  const latestPublishedCompatible = Boolean(latestPublished && acceptsCurrentDsh(latestPublished));
   return {
     ok: true,
     checked_at: new Date().toISOString(),
@@ -623,10 +708,10 @@ async function checkForUpdates(config = {}) {
     plugin_version: pluginVersion,
     dsh_version: dshVersion,
     compatible_releases: compatible.map((release) => release.version),
-    latest: latest
-      ? { version: latest.version, engines: latest.engines || null, toolchain: latest.toolchain || null }
-      : null,
-    plugin_update_available: Boolean(latest && compareSemver(latest.version, pluginVersion) > 0),
+    latest: releaseSummary(latest),
+    latest_published: releaseSummary(latestPublished),
+    plugin_update_available: newerCompatible,
+    plugin_update_requires_dsh: Boolean(newerPublished && !latestPublishedCompatible),
   };
 }
 
@@ -1626,11 +1711,19 @@ export function apply(ctx, config = {}) {
 
   function downloadWorkerCommand(cli, args) {
     if (process.platform === 'win32' && path.basename(cli).toLowerCase() === 'omicsds.exe') {
+      // Run the worker with pythonw.exe (GUI subsystem) under detached spawn:
+      // a console-subsystem python.exe gets its own visible console window on
+      // Windows when detached, and windowsHide cannot suppress it. The tiny
+      // wrapper also works with CLI 1.0.0 (before its own None-stream guard)
+      // by giving the worker valid devnull stdout/stderr streams.
+      const pythonw = path.join(path.dirname(cli), 'pythonw.exe');
+      if (fs.existsSync(pythonw)) {
+        const wrapper = "import os, sys; sys.stdout = open(os.devnull, 'w', encoding='utf-8'); sys.stderr = sys.stdout; from omicsds.cli import main; raise SystemExit(main(sys.argv[1:]))";
+        return { command: pythonw, args: ['-c', wrapper, ...args] };
+      }
       const python = path.join(path.dirname(cli), 'python.exe');
       if (fs.existsSync(python)) {
-        // Avoid the Windows console-script launcher: it spawns a second
-        // process, so killing the launcher can leave the Python worker alive
-        // and holding staging file handles for a long time.
+        // Avoid the Windows console-script launcher when pythonw is absent.
         return { command: python, args: ['-m', 'omicsds', ...args] };
       }
     }
@@ -2574,6 +2667,30 @@ export function apply(ctx, config = {}) {
         ok: true, accepted: true, background: accepted.background, job: accepted.job,
         accepted_job_id: accepted.job?.id || null,
       });
+    });
+
+    route('POST', `${API}/library/unregister`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      if (!libraryId) throw new Error('缺少库 ID');
+      const catalog = readCache(home);
+      const target = (catalog?.libraries || []).find((item) => item.id === libraryId);
+      if (!target) throw new Error('找不到要删除的库，请刷新后重试');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法删除库注册');
+      const activeDownload = readDownloadJobs().some((job) => String(job.library_id || '') === libraryId
+        && ['queued', 'running', 'paused', 'failed'].includes(job.status));
+      if (activeDownload) {
+        throw new Error('该库有进行中、已暂停或待处理的下载任务；请先完成或移除下载任务后再删除库注册');
+      }
+      const pendingSameLibrary = (jobRunning && WRITE_KINDS.has(currentJob?.kind) && String(currentJob?.library_id || '') === libraryId)
+        || jobQueue.some((job) => WRITE_KINDS.has(job.kind) && String(job.library_id || '') === libraryId);
+      if (pendingSameLibrary) throw new Error('该库有其他写入操作正在进行，请稍后再试');
+      const stdout = await callCli(cli, ['library', 'unregister', '--id', libraryId, '--json'], home, 180000);
+      let parsed = {};
+      try { parsed = JSON.parse(stdout || '{}'); } catch { parsed = {}; }
+      markMutation();
+      sendJson(res, 200, { ok: true, library_id: libraryId, ...parsed });
     });
 
     route('POST', `${API}/library/register`, async (req, res) => {

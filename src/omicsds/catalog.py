@@ -740,6 +740,39 @@ def sync_cached_dataset_edit(
 
 
 @with_state_lock("home")
+def remove_cached_library(library_id: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
+    """Drop one library and its cached records without scanning or touching disk content."""
+    ident = str(library_id or "").strip()
+    if not ident:
+        raise CatalogError("library id must not be empty")
+    cache_path = catalog_cache_path(home)
+    catalog = read_json(cache_path, default=None)
+    if not isinstance(catalog, dict):
+        return None
+    changed = False
+    libraries = catalog.get("libraries")
+    if isinstance(libraries, list):
+        kept = [lib for lib in libraries if not (isinstance(lib, dict) and str(lib.get("id") or "") == ident)]
+        if len(kept) != len(libraries):
+            catalog["libraries"] = kept
+            changed = True
+    for key in ("datasets", "assets", "recycle_bin"):
+        items = catalog.get(key)
+        if isinstance(items, list):
+            kept = [item for item in items if not (isinstance(item, dict) and str(item.get("library_id") or "") == ident)]
+            if len(kept) != len(items):
+                catalog[key] = kept
+                changed = True
+    if changed:
+        datasets = catalog.get("datasets")
+        if isinstance(datasets, list):
+            catalog["duplicates"] = _duplicate_groups(datasets)
+        catalog["generated_at"] = now_iso()
+        write_json(cache_path, catalog)
+    return catalog
+
+
+@with_state_lock("home")
 def rebuild_indexes_from_cache(
     home: str | os.PathLike[str] | None = None,
     *,

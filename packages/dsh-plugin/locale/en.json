@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "OmicsDS",
-    "description": "OmicsDS: browse and manage local omics datasets in native DSH style: open from cache, automatically detect attached libraries and new CLI-registered data, edit metadata and English scientific species names in-page, open the primary data files folder or the exact component folder, rename a library display name without moving its folder, switch between equal libraries, and add a library with a native folder picker (new empty library or register existing). Download registered direct sources with automatic proxy detection, resume, pause, continue and cancel, with a top-right download manager and animated download icon; show source links inline when no direct source is registered; physically delete all files of a component (one file or one folder) while keeping its shell as not downloaded, rejecting duplicate ownership, cross-bundle rows and nested or overlapping content roots; remove a dataset's content while keeping its shell in an always-accessible in-library recycle bin for restore, purge or manual re-download.",
+    "description": "OmicsDS helps users organize the large number of dataset files accumulated during omics data analysis, greatly reducing the cost for users and Agents to access and retrieve them. The OmicsDS plugin lets you visually browse and manage local omics datasets: view multiple data drives in one place, filter by library, data type and species, and edit metadata such as dataset information. It supports on-demand downloads with resume, deletion previews, and recycle-bin recovery; first use guides you through installing the companion Python CLI and Skill.",
     "detail": "docs/DETAIL.md"
   }
 }

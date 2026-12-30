@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from . import __version__
 from .assets import add_derived_asset
 from .bulk import BulkError, validate_bulk_descriptor
 from .catalog import (
+    remove_cached_library,
     rebuild_indexes_from_cache,
     refresh_catalog,
     resolve_dataset,
@@ -32,7 +34,7 @@ from .downloads import (
     run_download_job,
 )
 from .ingest import IngestError, ingest_downloaded_component
-from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library
+from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library, unregister_library
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
 from .registry import load_registry
@@ -123,6 +125,19 @@ def _cmd_library(args: argparse.Namespace) -> int:
                 print(f"库显示名称未变化：{lib['name']}")
             print(f"  库 ID：{lib['id']}")
             print(f"  路径（未改动）：{lib['path']}")
+        if cat is not None:
+            _warn(cat.get("warnings", []))
+        return 0
+    if sub == "unregister":
+        result = unregister_library(args.id, home=home)
+        cat = remove_cached_library(result["library"]["id"], home=home)
+        if args.json:
+            _print_json(result)
+        else:
+            lib = result["library"]
+            print(f"已删除库在插件中的注册：{lib['name']} ({lib['id']})")
+            print(f"  原路径（未改动）：{lib['path']}")
+            print("库目录、库内数据与索引文件均未删除；之后仍可重新登记该库。")
         if cat is not None:
             _warn(cat.get("warnings", []))
         return 0
@@ -710,7 +725,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %%LOCALAPPDATA%%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)
 
-    lib = sub.add_parser("library", help="库管理：新建、登记、重命名、列表（所有库地位平等）")
+    lib = sub.add_parser("library", help="库管理：新建、登记、重命名、删除注册、列表（所有库地位平等）")
     libsub = lib.add_subparsers(dest="library_command", required=True)
     c = libsub.add_parser("create", help="新建一个空库（初始化目录与索引，不搬数据）")
     c.add_argument("--path", required=True, help="新库根目录，例如 X:\\OmicsStore")
@@ -733,6 +748,10 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--name", required=True, help="新的库显示名称")
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=_cmd_library)
+    ur = libsub.add_parser("unregister", help="删除库在插件中的注册（不删除库目录、数据或索引）")
+    ur.add_argument("--id", dest="id", required=True, help="要删除注册的库 ID")
+    ur.add_argument("--json", action="store_true")
+    ur.set_defaults(func=_cmd_library)
     ls = libsub.add_parser("list", help="列出已登记的库及在线状态")
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(func=_cmd_library)
@@ -883,6 +902,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # pythonw.exe has no console streams; use devnull when launched hidden.
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     # Keep piped/captured output UTF-8 even on Windows consoles with legacy code pages.
     for stream in (sys.stdout, sys.stderr):
         try:

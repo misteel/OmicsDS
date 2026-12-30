@@ -240,6 +240,32 @@ def rename_library(library_id: str, name: str, *, home: str | os.PathLike[str] |
     return {"library": {"id": ident, "name": new_name, "path": rec.get("path", "")}, "previous_name": old_name, "renamed": True}
 
 
+@with_state_lock("home")
+def unregister_library(library_id: str, *, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Remove a library from this machine's registry only.
+
+    The library folder, its ``.omics-library`` marker, index and data files are
+    never modified or deleted; the library can be registered again later.
+    """
+    ident = str(library_id or "").strip()
+    if not ident:
+        raise LibraryError("library id must not be empty")
+    registry = load_registry(home)
+    rec = find_registered(registry, library_id=ident)
+    if not rec:
+        raise LibraryError(f"library not found: {ident}")
+    registry["libraries"] = [
+        item for item in registry.get("libraries", [])
+        if not (isinstance(item, dict) and str(item.get("id") or "") == ident)
+    ]
+    save_registry(registry, home)
+    return {
+        "library": {"id": ident, "name": rec.get("name") or ident, "path": rec.get("path") or ""},
+        "unregistered": True,
+        "contents_preserved": True,
+    }
+
+
 def probe_library(record: dict[str, Any]) -> tuple[bool, str | None]:
     """Check whether a registered library is currently available and has a matching marker."""
     p = record.get("path")

@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from omicsds.assets import add_derived_asset
 from omicsds.catalog import load_catalog, refresh_catalog, resolve_dataset, search_datasets
 from omicsds.edit import DatasetEditError, update_dataset_metadata
-from omicsds.library import LibraryError, create_library, inspect_library, register_library, rename_library
+from omicsds.library import LibraryError, create_library, inspect_library, register_library, rename_library, unregister_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
 from omicsds.registry import catalog_cache_path, load_registry, registry_path
@@ -213,6 +213,79 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(load_yaml(self.lib / ".omics-library" / "library.yaml")["name"], "New Fast Name")
         self.assertEqual((self.lib / "INDEX.xlsx").read_bytes(), index_before)
         self.assertEqual(dataset_yaml.read_bytes(), dataset_bytes)
+
+    def test_unregister_library_removes_registration_only(self):
+        from omicsds import cli
+
+        first = create_library(self.lib, "Keep Contents", home=self.home)
+        lib_id = first["library"]["id"]
+        other_lib = self.root / "OtherLibrary"
+        second = create_library(other_lib, "Other", home=self.home)
+        other_id = second["library"]["id"]
+        add_dataset(self.lib, "public", "SYN-UNREGISTER", title="Unregister keeps files")
+        refresh_catalog(self.home)
+
+        dataset_file = self.lib / "datasets" / "public" / "SYN-UNREGISTER" / "dataset.yaml"
+        dataset_bytes = dataset_file.read_bytes()
+        marker_before = (self.lib / ".omics-library" / "library.yaml").read_bytes()
+        index_before = (self.lib / "INDEX.xlsx").read_bytes()
+        readme_before = (self.lib / "README.md").read_bytes()
+
+        # Add cached asset/recycle/duplicate references so cache cleanup is covered.
+        cat = load_catalog(self.home)
+        cat["assets"] = [{"library_id": lib_id, "library_name": "Keep Contents", "asset_id": "SYN-ASSET"}]
+        cat["recycle_bin"] = [{"library_id": lib_id, "trash_id": "SYN-TRASH", "dataset_id": "SYN-TRASH"}]
+        cat["duplicates"] = [{
+            "kind": "dataset_id", "key": "syn-unregister", "dataset_ids": ["SYN-UNREGISTER"],
+            "libraries": [{"id": lib_id, "name": "Keep Contents"}, {"id": other_id, "name": "Other"}],
+        }]
+        write_json(catalog_cache_path(self.home), cat)
+
+        with mock.patch("omicsds.cli.refresh_catalog", side_effect=AssertionError("full catalog refresh must not run during unregister")):
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                rc = cli._cmd_library(SimpleNamespace(
+                    library_command="unregister", id=lib_id, json=True, home=self.home,
+                ))
+        self.assertEqual(rc, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertTrue(payload["unregistered"])
+        self.assertTrue(payload["contents_preserved"])
+        self.assertEqual(payload["library"]["id"], lib_id)
+
+        registry = load_registry(self.home)
+        self.assertEqual([lib["id"] for lib in registry["libraries"]], [other_id])
+        updated = load_catalog(self.home)
+        self.assertEqual([lib["id"] for lib in updated["libraries"]], [other_id])
+        self.assertEqual(updated["datasets"], [])
+        self.assertEqual(updated["assets"], [])
+        self.assertEqual(updated["recycle_bin"], [])
+        self.assertEqual(updated["duplicates"], [])
+
+        # Everything on the library disk remains byte-identical.
+        self.assertEqual(dataset_file.read_bytes(), dataset_bytes)
+        self.assertEqual((self.lib / ".omics-library" / "library.yaml").read_bytes(), marker_before)
+        self.assertEqual((self.lib / "INDEX.xlsx").read_bytes(), index_before)
+        self.assertEqual((self.lib / "README.md").read_bytes(), readme_before)
+
+        # The untouched library can be registered again afterwards.
+        again = register_library(self.lib, home=self.home)
+        self.assertEqual(again["library"]["id"], lib_id)
+        self.assertEqual(len(load_registry(self.home)["libraries"]), 2)
+        with self.assertRaises(LibraryError):
+            unregister_library(lib_id, home=self.root / "missing-home")
+
+    def test_cli_pythonw_null_streams_do_not_crash(self):
+        import sys
+        from omicsds import cli
+
+        with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+            with self.assertRaises(SystemExit) as raised:
+                cli.main(["--version"])
+            for stream in (sys.stdout, sys.stderr):
+                if stream is not None:
+                    stream.close()
+        self.assertEqual(raised.exception.code, 0)
 
     def test_cli_edit_defer_index_patches_cache_and_builds_index_later(self):
         from omicsds import cli

@@ -1,6 +1,6 @@
 {
   "name": "omicsds-dsh-plugin",
-  "version": "1.0.0",
+  "version": "1.1.0-beta.1",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "publishConfig": {
@@ -13,15 +13,22 @@
   "bugs": {
     "url": "https://github.com/misteel/OmicsDS/issues"
   },
-  "description": "OmicsDS：DSH 原生风格的本地组学数据工作区：缓存优先加载与自动检测外部变化、非阻塞通知、页面内元数据编辑、库显示名重命名、英文科学名物种、直达数据与组件文件目录、平等多库切换与原生文件夹选择、内容下载与自动代理、右上角下载目录与下载动画、暂停/继续/取消下载、独占内容根删除（一个组件一个文件或文件夹）、已下载组件的下载源与按需分页下载清单、分段式大类切换与 DSH 风格自定义下拉菜单、统一高度添加库弹窗（登记已有库预填名称）、轻量界面过渡、回收站恢复与永久清空。",
+  "description": "OmicsDS帮助用户整理组学数据分析过程中堆积的大量数据集文件，极大程度上降低了用户与Agent的访问和取用成本。OmicsDS插件用于可视化浏览和管理本地组学数据集：集中查看多个数据盘，按库、数据类型和物种筛选，编辑数据集信息等元数据。支持按需下载与断点续传、删除前预览，以及回收站恢复；首次使用会引导安装配套的 Python CLI 与 Skill。",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": "^0.3.0-rc.3 || ^0.4.0-alpha.2"
+    "dsh": ">=0.3.0-rc.3 <1.0.0-0 || ^0.4.0-alpha.2 || ^0.4.1-alpha.1"
   },
   "omicsds": {
+    "dsh": {
+      "tested": [
+        "0.3.0-rc.5",
+        "0.4.0-rc.1",
+        "0.4.1-alpha.1"
+      ]
+    },
     "toolchain": {
-      "version": "1.0.0",
-      "compatible": "^1.0.0"
+      "version": "1.1.0",
+      "compatible": "^1.1.0"
     }
   },
   "exports": {

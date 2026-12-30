@@ -8,11 +8,43 @@ import * as plugin from '../packages/dsh-plugin/index.js';
 const pluginManifest = JSON.parse(
   fs.readFileSync(new URL('../packages/dsh-plugin/package.json', import.meta.url), 'utf8'),
 );
-assert.deepEqual(
-  pluginManifest.engines.dsh.split('||').map((range) => range.trim()),
-  ['^0.3.0-rc.3', '^0.4.0-alpha.2'],
-  'DSH 0.3.x lightweight compatibility and the existing 0.4.x range are both declared',
+assert.equal(
+  pluginManifest.engines.dsh,
+  '>=0.3.0-rc.3 <1.0.0-0 || ^0.4.0-alpha.2 || ^0.4.1-alpha.1',
+  'The continuity-first range should keep 0.x stable DSH releases loadable while prerelease lines need explicit opt-in',
 );
+assert.deepEqual(
+  pluginManifest.omicsds.dsh.tested,
+  ['0.3.0-rc.5', '0.4.0-rc.1', '0.4.1-alpha.1'],
+  'The manifest should list the DSH versions that were actually tested',
+);
+{
+  const stableManifest = JSON.parse(fs.readFileSync(new URL('../release.json', import.meta.url), 'utf8'));
+  const betaManifest = JSON.parse(fs.readFileSync(new URL('../release-beta.json', import.meta.url), 'utf8'));
+  const betaRelease = betaManifest.releases.find((release) => release.version === pluginManifest.version);
+  assert.ok(betaRelease, 'The beta release manifest should contain the current beta plugin version');
+  assert.match(pluginManifest.version, /^\d+\.\d+\.\d+-(?:beta|rc)\.\d+$/, 'A beta plugin version should be a SemVer prerelease');
+  assert.equal(betaRelease.engines.dsh, pluginManifest.engines.dsh, 'release-beta.json should reuse the plugin engines.dsh range');
+  assert.deepEqual(betaRelease.dsh, pluginManifest.omicsds.dsh, 'release-beta.json should record the tested DSH versions');
+  assert.deepEqual(betaRelease.toolchain, pluginManifest.omicsds.toolchain, 'The beta plugin should target the stable 1.1.0 toolchain');
+  assert.equal(betaRelease.toolchain.version, '1.1.0');
+  assert.ok(betaManifest.releases.every((release) => /-(?:beta|rc)\.\d+$/.test(release.version)),
+    'The beta release manifest must contain only prerelease versions');
+  assert.ok(stableManifest.releases.every((release) => !/-/.test(release.version)),
+    'The stable release manifest must not contain beta or rc versions');
+  assert.ok(!stableManifest.releases.some((release) => release.version === pluginManifest.version),
+    'A beta version must not be published in the stable release manifest');
+}
+{
+  const hostSource = fs.readFileSync(new URL('../packages/dsh-plugin/index.js', import.meta.url), 'utf8');
+  const workerSource = hostSource.slice(hostSource.indexOf('function downloadWorkerCommand('), hostSource.indexOf('function spawnDownload('));
+  assert.ok(workerSource.includes("path.join(path.dirname(cli), 'pythonw.exe')")
+    && workerSource.indexOf("pythonw.exe") < workerSource.indexOf("'python.exe'"),
+    'Windows managed downloads should prefer the console-less pythonw.exe worker');
+  const spawnSource = hostSource.slice(hostSource.indexOf('function spawnDownload('), hostSource.indexOf('function ', hostSource.indexOf('function spawnDownload(') + 10));
+  assert.ok(spawnSource.includes('detached: true') && spawnSource.includes("stdio: 'ignore'") && spawnSource.includes('windowsHide: true'),
+    'The hidden Windows worker must stay detached and must not inherit stdio');
+}
 
 async function invokeJson(route, method, payload) {
   return new Promise((resolve, reject) => {
@@ -88,6 +120,7 @@ const expected = [
   'exact /omicsds/api/library/inspect',
   'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
+  'exact /omicsds/api/library/unregister',
   'exact /omicsds/api/trash/purge',
   'exact /omicsds/api/trash/restore',
   'exact /omicsds/api/write-jobs/resolve',

@@ -133,6 +133,90 @@ window.__ModuleLoader__.load({
       return Boolean(component.matches);
     }
 
+    const DSH_COMPAT_DISMISSED_KEY = 'omicsds.dshCompatDismissed';
+    const DSH_COMPAT_REASSURANCE = '插件只是数据库的可视化外壳，不影响 CLI、Skill 和本地数据库的运行。';
+    let dshCompatDismissedMemory = '';
+    function readDshCompatDismissed() {
+      if (dshCompatDismissedMemory) return dshCompatDismissedMemory;
+      try {
+        return window.localStorage.getItem(DSH_COMPAT_DISMISSED_KEY) || '';
+      } catch {
+        return '';
+      }
+    }
+    function writeDshCompatDismissed(key) {
+      if (!key) return;
+      dshCompatDismissedMemory = key;
+      try {
+        window.localStorage.setItem(DSH_COMPAT_DISMISSED_KEY, key);
+      } catch {
+        /* Session memory still remembers the dismissal for this client run. */
+      }
+    }
+    function dshCompatPairKey(pluginVersion, dshVersion) {
+      const plugin = String(pluginVersion || '').trim();
+      const dsh = String(dshVersion || '').trim();
+      return plugin && dsh ? `${plugin}|${dsh}` : '';
+    }
+    function dshCompatibilityLabel(compat) {
+      if (!compat || typeof compat !== 'object') return '';
+      switch (compat.status) {
+        case 'tested': return '已测试';
+        case 'untested-newer': return '高于已测试版本';
+        case 'untested-older': return '低于已测试版本';
+        case 'untested-between':
+        case 'untested': return '尚未测试';
+        case 'incompatible': return '不在兼容范围';
+        default: return '兼容性未知';
+      }
+    }
+    // Soft DSH compatibility notice shared by the welcome gate, the main
+    // banner and the version page. DSH itself enforces engines.dsh before
+    // loading the plugin; this text never blocks CLI/Skill installation.
+    function dshCompatNotice(compat) {
+      if (!compat || typeof compat !== 'object') return null;
+      const status = compat.status || 'unknown';
+      const current = compat.current || '';
+      const tested = Array.isArray(compat.tested) ? compat.tested.filter(Boolean) : [];
+      const minTested = compat.min_tested || tested[0] || '';
+      const maxTested = compat.max_tested || tested[tested.length - 1] || '';
+      const engines = compat.engines || '';
+      let notice;
+      if (status === 'tested') return null;
+      if (status === 'incompatible') {
+        notice = {
+          tone: 'error',
+          title: '当前 DSH 与插件兼容范围不匹配',
+          detail: `当前 DSH ${current || '未知'} 不在插件声明的兼容范围${engines ? `（${engines}）` : ''}内，可能存在不兼容。DSH 通常会在加载前阻止该组合；若你通过版本豁免继续使用，请了解风险。${DSH_COMPAT_REASSURANCE}`,
+        };
+      } else if (status === 'untested-newer') {
+        notice = {
+          tone: 'warn',
+          title: '当前 DSH 版本高于插件已测试范围',
+          detail: `当前 DSH ${current || '未知'} 高于本插件已测试的最高版本 ${maxTested || '未知'}。插件尚未覆盖该版本，不保证全部功能正常，你可以继续使用，建议方便时关注插件更新。${DSH_COMPAT_REASSURANCE}`,
+        };
+      } else if (status === 'untested-older') {
+        notice = {
+          tone: 'warn',
+          title: '当前 DSH 版本低于插件已测试范围',
+          detail: `当前 DSH ${current || '未知'} 低于本插件已测试的最低版本 ${minTested || '未知'}。插件仍会尝试保持兼容，但尚未在该版本上验证，不保证全部功能正常，建议方便时更新 DSH。${DSH_COMPAT_REASSURANCE}`,
+        };
+      } else if (status === 'untested-between' || status === 'untested') {
+        notice = {
+          tone: 'warn',
+          title: '当前 DSH 版本尚未测试',
+          detail: `当前 DSH ${current || '未知'} 不在本插件已测试的版本列表${tested.length ? `（${tested.join('、')}）` : ''}中。插件尚未覆盖该版本，不保证全部功能正常，你可以继续使用。${DSH_COMPAT_REASSURANCE}`,
+        };
+      } else {
+        notice = {
+          tone: 'warn',
+          title: '无法确认 DSH 兼容性',
+          detail: `未能读取当前 DSH 版本或插件兼容范围，暂时无法确认两者的兼容性。${DSH_COMPAT_REASSURANCE}`,
+        };
+      }
+      return { ...notice, status };
+    }
+
     // Survive DSH slot unmounts when the user switches panels inside the app.
     let catalogMemory = null;
     let catalogRequest = null;
@@ -146,6 +230,7 @@ window.__ModuleLoader__.load({
     let componentJobMemory = null;
     let updateCheckMemory = null;
     let gatePassedVersionMemory = '';
+    let installSuccessMemory = null;
     // Accepted optimistic writes survive panel remounts. Job IDs come from the
     // Host response so a first-seen failed job (after remount) still rolls back.
     const pendingWrites = new Map();
@@ -245,30 +330,43 @@ window.__ModuleLoader__.load({
       return text(value).replace(/\s+/g, ' ').trim();
     }
 
-    function formatSize(GiB) {
-      const n = Number(GiB);
+    // User-facing sizes use one unit per magnitude tier:
+    // <1 MB -> KB, <1 GB -> MB, <1 TB -> GB, and so on.
+    function formatCanonicalAmount(bytes, allowZero = false) {
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n < 0) return '';
+      if (n === 0) return allowZero ? '0 KB' : '';
+      const units = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+      let value = n / 1024;
+      let unit = 0;
+      while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+      }
+      let digits;
+      if (value >= 100) digits = 0;
+      else if (value >= 10) digits = 1;
+      else if (value >= 1) digits = 2;
+      else digits = 3;
+      const fixed = value.toFixed(digits);
+      const text = fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
+      return `${text} ${units[unit]}`;
+    }
+
+    function formatSize(sizeGiB) {
+      const n = Number(sizeGiB);
       if (!Number.isFinite(n) || n <= 0) return '';
-      if (n >= 100) return `${n.toFixed(0)} GiB`;
-      if (n >= 10) return `${n.toFixed(1)} GiB`;
-      if (n >= 1) return `${n.toFixed(2)} GiB`;
-      if (n >= 0.01) return `${n.toFixed(3)} GiB`;
-      return '<0.01 GiB';
+      return formatCanonicalAmount(n * 1024 ** 3);
     }
 
     function formatBytes(bytes) {
       const n = Number(bytes);
       if (!Number.isFinite(n) || n <= 0) return '';
-      return formatSize(n / 1024 ** 3);
+      return formatCanonicalAmount(n);
     }
 
     function formatAmount(bytes) {
-      const n = Number(bytes);
-      if (!Number.isFinite(n) || n < 0) return '';
-      if (n === 0) return '0 B';
-      if (n < 1024) return `${Math.round(n)} B`;
-      if (n < 1024 ** 2) return `${(n / 1024).toFixed(n >= 102400 ? 0 : 1)} KiB`;
-      if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(n >= 1024 ** 2 * 100 ? 0 : 1)} MiB`;
-      return formatSize(n / 1024 ** 3);
+      return formatCanonicalAmount(bytes, true);
     }
 
     const LARGE_FILE_LIMIT_BYTES = 1024 ** 3;
@@ -295,8 +393,8 @@ window.__ModuleLoader__.load({
       if (!isDownloadableComponent(component)) return false;
       const largeKnown = Number(component.download_large_file_count) || 0;
       if (largeKnown > 0) return true;
-      // Confirm not only for a known single file above 1 GiB, but also when
-      // the candidate's expected total is above 1 GiB. This covers runtime
+      // Confirm not only for a known single file above 1 GB (1024^3 bytes), but also when
+      // the candidate's expected total is above 1 GB. This covers runtime
       // sources and static components whose total is large even when each
       // individual file is below the limit (or per-file sizes are incomplete).
       return componentExpectedBytes(component) > LARGE_FILE_LIMIT_BYTES;
@@ -2440,6 +2538,7 @@ window.__ModuleLoader__.load({
         downloadJobs || [], d.library_id, d.dataset_id, c.component_id, catalogGeneratedAt, nowMs,
       );
       const downloadable = comps.filter((c) => ['not_downloaded', 'unknown'].includes(c.local_status || 'unknown')
+        && c.deletion_pending !== true
         && isDownloadableComponent(c));
       const idleDownloadable = downloadable.filter((c) => !jobOf(c));
 
@@ -2575,7 +2674,10 @@ window.__ModuleLoader__.load({
                   const order = { downloaded: 0, partial: 1, unknown: 2, not_downloaded: 3 };
                   return (order[a.local_status] ?? 9) - (order[b.local_status] ?? 9);
                 }).map((c) => {
-                  const st = componentStatusOf(c);
+                  const deletionPending = c.deletion_pending === true;
+                  const st = deletionPending
+                    ? { label: '正在删除本地内容…', tone: 'warn', hint: '后台删除完成后会恢复为未下载状态，之后可重新下载。' }
+                    : componentStatusOf(c);
                   const briefPurpose = shortPurpose(c);
                   const fullPurpose = compact(c.purpose);
                   const shownPurpose = compact(c.purpose_short) || briefPurpose;
@@ -2601,7 +2703,7 @@ window.__ModuleLoader__.load({
                       && pendingDownload.componentIds.includes(c.component_id))
                     || (pendingDownload.mode === 'retry' && job && pendingDownload.jobId === job.id)
                   ));
-                  const downloadState = online && late && canDownload
+                  const downloadState = online && late && canDownload && !deletionPending
                     ? componentDownloadState(job, downloadPending, expectedSizeText)
                     : null;
                   const hasRetryableJob = Boolean(job && (job.status === 'paused' || job.status === 'failed'));
@@ -2788,7 +2890,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', className: 'od-btn od-btn-sm', disabled: !idleDownloadable.length,
               onClick: openBatchDownload,
-              title: idleDownloadable.length ? '为所有可下载且尚未下载的内容创建后台下载任务；含大文件或预计总量超过 1 GiB 时会先列出下载项供确认' : '可下载内容正在下载',
+              title: idleDownloadable.length ? '为所有可下载且尚未下载的内容创建后台下载任务；含大文件或预计总量超过 1 GB 时会先列出下载项供确认' : '可下载内容正在下载',
             }, h(DownloadIcon, { className: 'od-btnicon' }), `可下载（${idleDownloadable.length}）`),
           )
         : null;
@@ -2903,7 +3005,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'od-closebtn', onClick: closeBatch, 'aria-label': '关闭' }, '×'),
           ),
           h('div', { className: 'od-modal-modebody' },
-            h('p', { className: 'od-modal-desc' }, '所选下载项包含超过 1 GiB 的文件，或预计下载总量超过 1 GiB。全部下载可能耗时较长并占用大量磁盘空间，请勾选要下载的内容后再确认。'),
+            h('p', { className: 'od-modal-desc' }, '所选下载项包含超过 1 GB 的文件，或预计下载总量超过 1 GB。全部下载可能耗时较长并占用大量磁盘空间，请勾选要下载的内容后再确认。'),
             h('label', { className: 'od-check' },
               h('input', { type: 'checkbox', checked: allSelected, onChange: toggleAll }),
               `全选（${items.length} 项）`,
@@ -2918,7 +3020,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'od-batch-main' },
                   h('span', { className: 'od-batch-name' },
                     c.name || c.component_id || '未命名内容',
-                    large ? h('span', { className: 'od-batch-tag' }, '超过 1 GiB') : null,
+                    large ? h('span', { className: 'od-batch-tag' }, '超过 1 GB') : null,
                   ),
                   h('span', { className: 'od-batch-meta' }, [
                     c.download_bulk_ready ? '运行时来源' : '静态清单',
@@ -3254,6 +3356,19 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function withoutLibrary(catalog, libraryId) {
+      if (!catalog) return catalog;
+      const libraries = (catalog.libraries || []).filter((lib) => lib.id !== libraryId);
+      const datasets = (catalog.datasets || []).filter((dataset) => dataset.library_id !== libraryId);
+      const assets = (catalog.assets || []).filter((asset) => asset.library_id !== libraryId);
+      const recycle_bin = (catalog.recycle_bin || []).filter((entry) => entry.library_id !== libraryId);
+      const duplicates = (catalog.duplicates || []).map((group) => ({
+        ...group,
+        libraries: (group.libraries || []).filter((member) => member.id !== libraryId),
+      })).filter((group) => (group.libraries || []).length > 1);
+      return { ...catalog, libraries, datasets, assets, recycle_bin, duplicates };
+    }
+
     function withDatasetEdit(catalog, libraryId, datasetId, changes, updatedAt) {
       if (!catalog) return catalog;
       return {
@@ -3376,6 +3491,7 @@ window.__ModuleLoader__.load({
     function LibraryTabs({
       libraries, datasets, scope, onChange,
       renameId, renameName, renameBusy, onRenameStart, onRenameChange, onRenameSubmit, onRenameCancel,
+      onManageLibraries,
     }) {
       if (!libraries.length) return null;
       const countFor = (id) => (id === 'all' ? datasets.length : datasets.filter((d) => d.library_id === id).length);
@@ -3396,7 +3512,7 @@ window.__ModuleLoader__.load({
           .find((item) => item.getAttribute('data-scope') === nextKey);
         if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
       };
-      return h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
+      const tabs = h('div', { className: 'od-libtabs', role: 'tablist', 'aria-label': '选择展示的库范围' },
         h('button', {
           type: 'button', role: 'tab', 'aria-selected': scope === 'all',
           'data-scope': 'all', tabIndex: scope === 'all' ? 0 : -1,
@@ -3456,6 +3572,13 @@ window.__ModuleLoader__.load({
           );
         }),
       );
+      return h('div', { className: 'od-libbar' },
+        tabs,
+        h('button', {
+          type: 'button', className: 'od-libmanage', onClick: onManageLibraries,
+          'aria-haspopup': 'dialog', title: '管理已登记的库',
+        }, '库管理'),
+      );
     }
 
     function GateStatusRow({ label, ok, detail }) {
@@ -3464,6 +3587,33 @@ window.__ModuleLoader__.load({
       },
         h('span', { className: 'od-gate-row-k' }, label),
         h('span', { className: 'od-gate-row-v' }, detail),
+      );
+    }
+
+    function InstallSuccess({ status, expected = null, onEnter }) {
+      const data = status?.status === 'ready' ? status.data : null;
+      const pluginVersion = data?.plugin_version || expected?.pluginVersion || '';
+      const toolchain = data?.toolchain || {};
+      const targetVersion = toolchain.version || expected?.toolchainVersion || pluginVersion;
+      const cliVersion = data?.cli?.version || targetVersion;
+      const skillVersion = data?.skill?.version || targetVersion;
+      return h('div', { className: 'od-success-card', role: 'status', 'aria-live': 'polite' },
+        h('div', { className: 'od-success-glow', 'aria-hidden': true }),
+        h('div', { className: 'od-success-mark', 'aria-hidden': true },
+          h(AboutMark),
+          h('span', { className: 'od-success-check' }, h(CheckIcon)),
+        ),
+        h('div', { className: 'od-gate-eyebrow' }, 'OMICSDS · 安装完成'),
+        h('h1', { className: 'od-success-title' }, '准备就绪'),
+        h('p', { className: 'od-success-lead' }, 'OmicsDS 运行组件已安装完成，现在可以开始管理你的本地组学数据。'),
+        h('div', { className: 'od-success-chips', 'aria-label': '已安装版本' },
+          h('span', { className: 'od-success-chip' }, `插件 v${pluginVersion}`),
+          h('span', { className: 'od-success-chip' }, `CLI v${cliVersion}`),
+          h('span', { className: 'od-success-chip' }, `Skill v${skillVersion}`),
+        ),
+        h('button', {
+          type: 'button', className: 'od-btn od-btn-primary od-success-enter', onClick: onEnter, autoFocus: true,
+        }, '进入 OmicsDS'),
       );
     }
 
@@ -3482,6 +3632,9 @@ window.__ModuleLoader__.load({
       const pythonSupported = Boolean(python.found && python.supported);
       const cliCompatible = componentCompatible(cli);
       const skillCompatible = componentCompatible(skill);
+      const dshCompat = data?.dsh_compat || null;
+      const dshNotice = dshCompatNotice(dshCompat);
+      const dshCompatLabel = dshCompatibilityLabel(dshCompat);
       const needsCli = !cliCompatible;
       const needsSkill = !skillCompatible;
       const customCliBlocked = Boolean(cli.found && cli.mode === 'custom' && !cliCompatible);
@@ -3498,7 +3651,9 @@ window.__ModuleLoader__.load({
         : pythonSupported ? `已检测到 Python ${python.version}`
           : python.found ? `Python ${python.version} 版本过低（需要 3.10+）`
             : '未检测到 Python 3.10+';
-      const dshText = data?.dsh_version ? `${data.dsh_version} · 插件 v${pluginVersion}` : '未能读取版本（插件已由 DSH 加载）';
+      const dshText = data?.dsh_version
+        ? `${data.dsh_version}${dshCompatLabel ? ` · ${dshCompatLabel}` : ` · 插件 v${pluginVersion}`}`
+        : '未能读取版本（插件已由 DSH 加载）';
       const installLabel = needsCli && needsSkill ? `安装 CLI 与 Skill ${toolchainVersion}`
         : needsSkill ? `安装 Skill ${toolchainVersion}`
           : needsCli ? `安装 CLI ${toolchainVersion}`
@@ -3523,9 +3678,20 @@ window.__ModuleLoader__.load({
                 h(GateStatusRow, { label: 'Python 运行环境', ok: pythonSupported, detail: pythonText }),
                 h(GateStatusRow, { label: 'OmicsDS CLI', ok: cliCompatible, detail: cliText }),
                 h(GateStatusRow, { label: 'OmicsDS Skill', ok: skillCompatible, detail: skillText }),
-                h(GateStatusRow, { label: 'DSH 版本', ok: undefined, detail: dshText }),
+                h(GateStatusRow, {
+                  label: 'DSH 版本',
+                  ok: dshCompat ? (dshCompat.status === 'tested' ? true : dshCompat.status === 'incompatible' ? false : undefined) : undefined,
+                  detail: dshText,
+                }),
                 cli.hint ? h('p', { className: 'od-gate-note' }, cli.hint) : null,
               ),
+          dshNotice ? h('div', {
+            className: `od-gate-dshnote od-gate-dshnote-${dshNotice.tone}`,
+            role: dshNotice.tone === 'error' ? 'alert' : 'status',
+          },
+            h('div', { className: 'od-gate-dshnote-title' }, dshNotice.title),
+            h('div', { className: 'od-gate-dshnote-detail' }, dshNotice.detail),
+          ) : null,
           running ? h('div', { className: 'od-gate-progress', role: 'status', 'aria-live': 'polite' }, job?.message || '正在安装…') : null,
           failed ? h('div', { className: 'od-gate-error', role: 'alert' }, job?.error || '安装失败，请重试') : null,
           h('div', { className: 'od-gate-actions' },
@@ -3559,12 +3725,22 @@ window.__ModuleLoader__.load({
       const loading = updateCheck.status === 'loading' || updateCheck.status === 'idle';
       const data = updateCheck.status === 'ready' ? updateCheck.data : null;
       const pluginVersion = statusData.plugin_version || data?.plugin_version || '—';
+      const dshVersion = data?.dsh_version || statusData.dsh_version || '';
+      const dshCompat = data?.dsh_compat || statusData.dsh_compat || null;
+      const dshCompatLabel = dshCompatibilityLabel(dshCompat);
+      const dshCompatInfo = dshCompatNotice(dshCompat);
       const toolchain = statusData.toolchain || {};
       const toolchainVersion = toolchain.version || pluginVersion;
       const compatibleRange = toolchain.compatible || '';
       const componentsReady = Boolean(statusData.ready);
       const cliCompatible = componentCompatible(cli);
       const skillCompatible = componentCompatible(skill);
+      const compatibleUpdate = Boolean(data?.plugin_update_available && data.latest);
+      const latestPublished = data?.latest_published || null;
+      const requiresDshUpdate = Boolean(data?.plugin_update_requires_dsh && latestPublished);
+      let pluginVersionText = `v${pluginVersion}`;
+      if (compatibleUpdate) pluginVersionText += ` → 可更新至 v${data.latest.version}`;
+      else if (requiresDshUpdate) pluginVersionText += ` → 最新 v${latestPublished.version}（需更新 DSH）`;
       const rangeText = compatibleRange || `v${toolchainVersion}`;
       const cliDetail = cli.found
         ? `v${cli.version || '未知'}${cliCompatible ? ' · 在兼容范围内' : ` · 不兼容（需要 ${rangeText}）`}${cli.auto_update_skipped ? ' · 开发/自定义安装，自动更新已跳过' : ''}`
@@ -3575,19 +3751,26 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'od-update-panel' },
         h('p', { className: 'od-update-sub' }, '插件声明 CLI 与 Skill 的兼容范围；二者缺失或不在兼容范围内时才需要安装/修复，兼容范围内不会要求重装。点击版本按钮时会检查一次更新；插件本身的更新由 DSH 插件列表完成，CLI 与 Skill 由本插件在确认后安装。'),
         h('div', { className: 'od-update-cards' },
-          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS 插件'), h('span', { className: 'od-update-card-v' }, `v${pluginVersion}${data?.latest && data.plugin_update_available ? ` → 可更新至 v${data.latest.version}` : ''}`)),
-          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, '当前 DSH'), h('span', { className: 'od-update-card-v' }, data?.dsh_version || statusData.dsh_version || '版本未知')),
-          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'CLI / Skill 兼容范围'), h('span', { className: 'od-update-card-v' }, `${compatibleRange || '—'} · 目标工具版本 v${toolchainVersion}`)),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, '当前 DSH'), h('span', { className: 'od-update-card-v' }, dshVersion ? `${dshVersion}${dshCompatLabel ? ` · ${dshCompatLabel}` : ''}` : '版本未知')),
+          h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS 插件'), h('span', { className: 'od-update-card-v' }, pluginVersionText)),
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS CLI'), h('span', { className: 'od-update-card-v' }, cliDetail)),
           h('div', { className: 'od-update-card' }, h('span', { className: 'od-update-card-k' }, 'OmicsDS Skill'), h('span', { className: 'od-update-card-v' }, skillDetail)),
         ),
+        dshCompatInfo ? h('p', {
+          className: `od-update-result od-update-compat od-update-compat-${dshCompatInfo.tone}`,
+          role: dshCompatInfo.tone === 'error' ? 'alert' : 'status',
+        }, `${dshCompatInfo.title}：${dshCompatInfo.detail}`) : null,
         loading ? h('p', { className: 'od-update-result' }, '正在检查更新…')
           : updateCheck.status === 'error' ? h('p', { className: 'od-update-result od-update-result-error', role: 'alert' }, `检查更新失败：${updateCheck.error || '未知错误'}`)
-            : data ? (data.plugin_update_available && data.latest
-              ? h('p', { className: 'od-update-result od-update-result-update' }, `发现兼容当前 DSH ${data.dsh_version} 的新版本 v${data.latest.version}。请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新 OmicsDS 插件；插件更新后首次打开会重新校验一次，只有当 CLI 或 Skill 缺失或不在新插件的兼容范围内时，才要求安装/修复。`)
-              : componentsReady
+            : data ? h(React.Fragment, null,
+              compatibleUpdate ? h('p', { className: 'od-update-result od-update-result-update' }, `发现兼容当前 DSH ${data.dsh_version} 的新版本 v${data.latest.version}。请前往 DSH 的 Plugins → Installed（或 Discover 插件市场）更新 OmicsDS 插件；插件更新后首次打开会重新校验一次，只有当 CLI 或 Skill 缺失或不在新插件的兼容范围内时，才要求安装/修复。`) : null,
+              requiresDshUpdate ? h('p', { className: 'od-update-result od-update-result-dsh' },
+                `${compatibleUpdate ? '另外发现更新的插件版本' : '发现更新的插件版本'} v${latestPublished.version}，它${latestPublished.engines?.dsh ? `需要 DSH ${latestPublished.engines.dsh}` : '未声明兼容的 DSH 范围'}；当前 DSH ${dshVersion || '版本未知'} 较旧，请先更新 DSH，再更新插件。更新 DSH 后请回到本页重新检查，或前往 DSH 的 Plugins 查看可安装的兼容版本。`,
+              ) : null,
+              !compatibleUpdate && !requiresDshUpdate ? (componentsReady
                 ? h('p', { className: 'od-update-result' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），CLI 与 Skill 均在兼容范围内且已完整安装。`)
-                : h('p', { className: 'od-update-result od-update-result-update' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），但 CLI 或 Skill 缺失或不在兼容范围内；请返回主界面点击「修复组件」完成修复。`))
+                : h('p', { className: 'od-update-result od-update-result-update' }, `当前插件 v${pluginVersion} 已是最新兼容版本（DSH ${data.dsh_version}），但 CLI 或 Skill 缺失或不在兼容范围内；请返回主界面点击「修复组件」完成修复。`)) : null,
+            )
               : h('p', { className: 'od-update-result' }, '尚未检查更新。'),
         h('div', { className: 'od-update-actions' },
           h('button', { type: 'button', className: 'od-btn', onClick: onRefresh, disabled: loading }, loading ? '正在检查…' : '重新检查更新'),
@@ -3749,6 +3932,8 @@ window.__ModuleLoader__.load({
         if (!gatePassedVersionMemory) gatePassedVersionMemory = readGatePassedVersion();
         return gatePassedVersionMemory;
       });
+      const [dshCompatDismissed, setDshCompatDismissed] = React.useState(() => readDshCompatDismissed());
+      const [installSuccess, setInstallSuccess] = React.useState(() => installSuccessMemory || null);
       const [repairOpen, setRepairOpen] = React.useState(false);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
@@ -3759,6 +3944,11 @@ window.__ModuleLoader__.load({
       const aboutReturnFocusRef = React.useRef('privacy');
       useDialogFocus(Boolean(repairOpen), repairDialogRef);
       const currentPluginVersion = componentStatus.data?.plugin_version || '';
+      const currentDshVersion = componentStatus.data?.dsh_version || componentStatus.data?.dsh_compat?.current || '';
+      const dshCompatState = componentStatus.data?.dsh_compat || null;
+      const dshCompatInfo = dshCompatNotice(dshCompatState);
+      const dshCompatKey = dshCompatPairKey(currentPluginVersion, currentDshVersion);
+      const showDshCompatBanner = Boolean(dshCompatInfo && dshCompatKey && dshCompatDismissed !== dshCompatKey);
       const componentsAligned = componentStatus.status === 'ready' && Boolean(componentStatus.data?.ready);
       const gatePassedForVersion = Boolean(currentPluginVersion && gatePassedVersion === currentPluginVersion);
       const gateReady = gateAllowsMain({
@@ -3774,7 +3964,10 @@ window.__ModuleLoader__.load({
       const mainScrollRestorePendingRef = React.useRef(true);
       const componentJobRunning = Boolean(componentJob && ['running', 'queued'].includes(componentJob.status));
       const componentJobId = componentJob?.id || '';
-      const updateAvailable = updateCheck.status !== 'idle' && Boolean(updateCheck.data?.plugin_update_available);
+      const updateCheckReady = updateCheck.status !== 'idle';
+      const compatibleUpdateAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_available);
+      const dshUpdateRequiredAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_requires_dsh);
+      const updateAvailable = compatibleUpdateAvailable || dshUpdateRequiredAvailable;
       const recordGatePassed = React.useCallback((version) => {
         if (!version) return;
         gatePassedVersionMemory = version;
@@ -3798,6 +3991,11 @@ window.__ModuleLoader__.load({
         setRepairOpen(true);
         refreshComponentStatus();
       }, [refreshComponentStatus]);
+      const dismissDshCompatBanner = React.useCallback(() => {
+        if (!dshCompatKey) return;
+        writeDshCompatDismissed(dshCompatKey);
+        setDshCompatDismissed(dshCompatKey);
+      }, [dshCompatKey]);
       const closeRepairDialog = React.useCallback(() => setRepairOpen(false), []);
       const startComponentInstall = React.useCallback(async () => {
         try {
@@ -3808,6 +4006,19 @@ window.__ModuleLoader__.load({
           setComponentJob({ status: 'failed', error: err?.message || String(err), message: '安装失败' });
         }
       }, []);
+      const startGateInstall = React.useCallback(async () => {
+        const data = componentStatus.status === 'ready' ? componentStatus.data : null;
+        const toolchain = data?.toolchain || {};
+        const next = {
+          pending: true,
+          pluginVersion: data?.plugin_version || '',
+          toolchainVersion: toolchain.version || data?.plugin_version || '',
+        };
+        installSuccessMemory = next;
+        setInstallSuccess(next);
+        setComponentJob({ status: 'queued', message: '正在准备安装…' });
+        await startComponentInstall();
+      }, [componentStatus, startComponentInstall]);
       const refreshUpdateCheck = React.useCallback(async () => {
         setUpdateCheck((s) => ({ status: 'loading', data: s.data, error: '' }));
         try {
@@ -4184,6 +4395,16 @@ window.__ModuleLoader__.load({
         if (componentJob) componentJobMemory = componentJob;
       }, [componentJob]);
       React.useEffect(() => {
+        installSuccessMemory = installSuccess;
+      }, [installSuccess]);
+      React.useEffect(() => {
+        if (!installSuccess || !installSuccess.pending) return;
+        if (componentJob && componentJob.status === 'failed') {
+          installSuccessMemory = null;
+          setInstallSuccess(null);
+        }
+      }, [componentJob, installSuccess]);
+      React.useEffect(() => {
         if (updateCheck.status === 'ready' || updateCheck.status === 'error') updateCheckMemory = updateCheck;
       }, [updateCheck]);
       React.useEffect(() => {
@@ -4408,8 +4629,17 @@ window.__ModuleLoader__.load({
           h(OnboardingGate, {
             status: componentStatus,
             job: componentJob,
-            onInstall: startComponentInstall,
+            onInstall: startGateInstall,
             onRetry: refreshComponentStatus,
+          }),
+        );
+      }
+      if (installSuccess && gatePassedForVersion) {
+        return h('div', { className: 'od-root od-success-root' },
+          h(InstallSuccess, {
+            status: componentStatus,
+            expected: installSuccess,
+            onEnter: () => { installSuccessMemory = null; setInstallSuccess(null); },
           }),
         );
       }
@@ -4423,7 +4653,7 @@ window.__ModuleLoader__.load({
       if (!state.catalog && state.loading) hud = '正在读取本地目录…';
       else if (libraries.length) {
         const onlineText = onlineCount === libraries.length ? `${libraries.length} 个库在线` : `${onlineCount}/${libraries.length} 个库在线`;
-        hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${totalSize.toFixed(2)} GiB` : ''}`;
+        hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${formatSize(totalSize)}` : ''}`;
       } else hud = '尚未登记本地库';
       const backgroundRunning = background?.status === 'running';
       const openDialog = (mode) => {
@@ -4500,6 +4730,42 @@ window.__ModuleLoader__.load({
         } finally {
           renameRequestRef.current = false;
           setRenameBusy(false);
+        }
+      };
+
+      const openLibraryManager = () => {
+        if (actionBusy) return;
+        setActionDialog({ type: 'libraries', confirmLibraryId: '', error: '' });
+      };
+
+      const removeLibraryRegistration = async (libraryId) => {
+        if (actionBusy) return false;
+        const target = libraries.find((lib) => lib.id === libraryId) || null;
+        if (!target) {
+          setActionDialog((prev) => (prev ? { ...prev, error: '找不到该库，请刷新后重试' } : prev));
+          return false;
+        }
+        setActionBusy(true);
+        setActionDialog((prev) => (prev ? { ...prev, error: '' } : prev));
+        try {
+          await api('/library/unregister', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ library_id: libraryId }),
+          });
+          const optimistic = withoutLibrary(catalogMemory || state.catalog, libraryId);
+          if (optimistic) {
+            if (selectedKey && selected && selected.library_id === libraryId) setSelectedKey(null);
+            rememberCatalog(optimistic);
+          }
+          setActionDialog(null);
+          setToast(`已删除库注册：${target.name || target.id}（库内容保留）`);
+          return true;
+        } catch (err) {
+          setActionDialog((prev) => (prev ? { ...prev, error: `无法删除库：${err?.message || String(err)}` } : prev));
+          return false;
+        } finally {
+          setActionBusy(false);
         }
       };
 
@@ -4875,6 +5141,7 @@ window.__ModuleLoader__.load({
               local_size_gib: '',
               owned_file_paths: [],
               owned_file_count: 0,
+              deletion_pending: true,
             };
           });
           if (!touched) return ds;
@@ -5097,7 +5364,9 @@ window.__ModuleLoader__.load({
               'data-update': updateAvailable ? 'true' : undefined,
               onClick: openAbout,
               'aria-label': '关于 OmicsDS',
-              title: updateAvailable ? '关于 OmicsDS · 有可用更新' : '关于 OmicsDS', 'aria-haspopup': 'dialog',
+              title: updateAvailable
+                ? `关于 OmicsDS · ${compatibleUpdateAvailable ? '有可用更新' : '有版本更新需先更新 DSH'}`
+                : '关于 OmicsDS', 'aria-haspopup': 'dialog',
             }, h(InfoIcon), aboutEggClicked ? null : h(AboutSantaHat),
               updateAvailable ? h('span', { className: 'od-about-update-dot', 'aria-hidden': true }) : null,
             ),
@@ -5211,8 +5480,12 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: `od-about-linkbtn od-about-versionbtn${updateAvailable ? ' od-about-versionbtn-update' : ''}`,
               'data-about-action': 'version',
-              'aria-label': updateAvailable ? `${aboutVersion}，发现可用更新，查看版本与更新` : `${aboutVersion}，查看版本与更新`,
-              title: updateAvailable ? '发现可用更新，查看版本与更新' : '查看版本与更新',
+              'aria-label': updateAvailable
+                ? `${aboutVersion}，${compatibleUpdateAvailable ? '发现可用更新' : '发现新版本，需先更新 DSH'}，查看版本与更新`
+                : `${aboutVersion}，查看版本与更新`,
+              title: updateAvailable
+                ? (compatibleUpdateAvailable ? '发现可用更新，查看版本与更新' : '发现新版本，需先更新 DSH')
+                : '查看版本与更新',
               onClick: openUpdateView,
             },
               updateAvailable ? h('span', { className: 'od-about-version-arrow', 'aria-hidden': true }, '↑') : null,
@@ -5523,11 +5796,24 @@ window.__ModuleLoader__.load({
           h('div', { className: 'od-repair-banner-title' }, 'OmicsDS 组件需要修复'),
           h('div', { className: 'od-repair-banner-detail' }, repairDetail),
         ),
-        h('button', { type: 'button', className: 'od-btn od-repair-open', onClick: openRepairDialog }, '修复组件'),
+          h('button', { type: 'button', className: 'od-btn od-repair-open', onClick: openRepairDialog }, '修复组件'),
+      ) : null;
+      const dshCompatBanner = showDshCompatBanner ? h('div', {
+        className: `od-notice od-dshcompat-banner od-dshcompat-${dshCompatInfo.tone}`,
+        role: 'status', 'aria-live': 'polite',
+      },
+        h('div', { className: 'od-dshcompat-main' },
+          h('div', { className: 'od-dshcompat-title' }, dshCompatInfo.title),
+          h('div', { className: 'od-dshcompat-detail' }, dshCompatInfo.detail),
+        ),
+        h('button', {
+          type: 'button', className: 'od-dshcompat-dismiss', onClick: dismissDshCompatBanner,
+          'aria-label': '关闭 DSH 兼容性提示', title: '关闭提示',
+        }, '知道了'),
       ) : null;
 
       if (!state.catalog && state.loading) {
-        return h('div', { className: 'od-root' }, head, repairNotice, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null, repairModal, aboutModal);
+        return h('div', { className: 'od-root' }, head, dshCompatBanner, repairNotice, h('div', { className: 'od-main' }, h('div', { className: 'od-loading' }, '正在读取本地目录…')), snowEggOn ? h(SnowLayer, { paused: aboutOpen }) : null, repairModal, aboutModal);
       }
 
       const confirmingCreate = dialog === 'create' && confirming;
@@ -5633,9 +5919,64 @@ window.__ModuleLoader__.load({
         const a = actionDialog;
         const libName = (id) => (libraries.find((l) => l.id === id) || {}).name || id || '';
         const closeAction = () => { if (!actionBusy) setActionDialog(null); };
-        const modalTitle = a.type === 'trash' ? '回收站' : (a.type === 'dataset-delete' ? '删除数据集' : '删除本地内容');
+        const modalTitle = a.type === 'trash' ? '回收站'
+          : (a.type === 'libraries' ? '库管理' : (a.type === 'dataset-delete' ? '删除数据集' : '删除本地内容'));
         let body = null;
-        if (a.type === 'trash') {
+        if (a.type === 'libraries') {
+          const confirmLib = a.confirmLibraryId
+            ? (libraries.find((lib) => lib.id === a.confirmLibraryId) || null)
+            : null;
+          if (confirmLib) {
+            const count = datasets.filter((dataset) => dataset.library_id === confirmLib.id).length;
+            body = h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '删除库只会移除该库在插件中的注册，不会删除库目录、库内数据或索引文件。之后仍可通过「添加库 → 登记已有库」重新加入。'),
+              h('div', { className: 'od-confirm' },
+                h('dl', { className: 'od-facts od-facts-comp' },
+                  h(Fact, { label: '库名称' }, confirmLib.name || confirmLib.id),
+                  h(Fact, { label: '库 ID' }, confirmLib.id),
+                  h(Fact, { label: '路径' }, confirmLib.path || '—'),
+                  h(Fact, { label: '包含数据' }, `${count} 个数据集`),
+                ),
+              ),
+              h('div', { className: 'od-notice od-notice-warn' }, '此操作只删除插件中的库注册，不删除完整库；磁盘上的库目录、数据和索引文件都会保留。'),
+              h('div', { className: 'od-modal-actions' },
+                h('button', {
+                  type: 'button', className: 'od-btn', disabled: actionBusy,
+                  onClick: () => setActionDialog((prev) => (prev ? { ...prev, confirmLibraryId: '', error: '' } : prev)),
+                }, '返回'),
+                h('button', {
+                  type: 'button', className: 'od-btn od-btn-danger-solid', disabled: actionBusy,
+                  onClick: () => removeLibraryRegistration(confirmLib.id),
+                }, actionBusy ? '正在删除注册…' : '确认删除库'),
+              ),
+            );
+          } else {
+            body = h(React.Fragment, null,
+              h('p', { className: 'od-modal-desc' }, '选择一个库，将其从插件中移除注册。删除库注册不会删除库目录、库内数据或索引文件。'),
+              libraries.length ? h('div', { className: 'od-libmanage-list' }, libraries.map((lib) => {
+                const count = datasets.filter((dataset) => dataset.library_id === lib.id).length;
+                return h('div', { key: lib.id, className: 'od-libmanage-item' },
+                  h('div', { className: 'od-libmanage-main' },
+                    h('div', { className: 'od-libmanage-name' },
+                      h(StatusDot, { tone: lib.online ? 'ok' : 'off' }),
+                      h('span', { className: 'od-truncate' }, lib.name || lib.id),
+                    ),
+                    h('div', { className: 'od-small od-muted' }, `${lib.online ? '在线' : '离线'} · ${count} 个数据集`),
+                    lib.path ? h('div', { className: 'od-small od-muted od-libmanage-path', title: lib.path }, lib.path) : null,
+                  ),
+                  h('button', {
+                    type: 'button', className: 'od-btn od-btn-danger od-libmanage-remove',
+                    disabled: actionBusy, 'aria-label': `删除库 ${lib.name || lib.id} 的注册`,
+                    onClick: () => setActionDialog((prev) => (prev ? { ...prev, confirmLibraryId: lib.id, error: '' } : prev)),
+                  }, '删除库'),
+                );
+              })) : h('div', { className: 'od-empty od-empty-inline' }, h('div', { className: 'od-muted' }, '当前没有已登记的库。')),
+              h('div', { className: 'od-modal-actions' },
+                h('button', { type: 'button', className: 'od-btn', onClick: closeAction, disabled: actionBusy }, '关闭'),
+              ),
+            );
+          }
+        } else if (a.type === 'trash') {
           const entries = (cat.recycle_bin || []).slice().sort((x, y) => String(y.deleted_at || '').localeCompare(String(x.deleted_at || '')));
           const onlineEntries = entries.filter((entry) => entry.library_online !== false);
           if (a.purgeConfirm) {
@@ -5796,7 +6137,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'od-closebtn', onClick: closeAction, disabled: actionBusy, 'aria-label': '关闭' }, '×'),
           ),
           h('div', {
-            key: `${a.type}:${a.step || 'ready'}:${a.purgeConfirm ? 'purge' : 'main'}`,
+            key: `${a.type}:${a.step || 'ready'}:${a.purgeConfirm ? 'purge' : 'main'}:${a.confirmLibraryId || ''}`,
             className: 'od-modal-modebody',
           }, body),
           a.error && a.step !== 'error' ? h('div', { className: 'od-notice od-notice-error', role: 'alert' }, a.error) : null,
@@ -5966,6 +6307,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'od-root' },
         head,
+        dshCompatBanner,
         repairNotice,
         h('div', {
           className: 'od-main', ref: mainRef,
@@ -5984,6 +6326,7 @@ window.__ModuleLoader__.load({
               renameId, renameName, renameBusy,
               onRenameStart: startRename, onRenameChange: setRenameName,
               onRenameSubmit: submitRename, onRenameCancel: cancelRename,
+              onManageLibraries: openLibraryManager,
             }),
             state.error && datasets.length ? h('div', { className: 'od-notice od-notice-warn' }, `刷新目录失败：${state.error}。当前显示本地缓存。`) : null,
             offline.length ? h('div', { className: 'od-notice od-notice-warn' }, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
@@ -6140,12 +6483,21 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); border-color: transparent; opacity: 1; }
 .od-linkbtn { border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: inherit; cursor: pointer; padding: 0; text-align: left; }
 .od-linkbtn:hover { text-decoration: underline; }
-    .od-btn:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-thanks-btn:focus-visible, .od-thanks-viewport:focus-visible, .od-tip-amount:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .od-btn:focus-visible, .od-libmanage:focus-visible, .od-aboutbtn:focus-visible, .od-about-linkbtn:focus-visible, .od-about-tipbtn:focus-visible, .od-thanks-btn:focus-visible, .od-thanks-viewport:focus-visible, .od-tip-amount:focus-visible, .od-dlbtn:focus-visible, .od-linkbtn:focus-visible, .od-row:focus-visible, .od-chip:focus-visible, .od-chip-remove:focus-visible, .od-category:focus-visible, .od-tab:focus-visible, .od-mode-tab:focus-visible, .od-menutrigger:focus-visible, .od-menu-option:focus-visible, .od-libtab:focus-visible, .od-libtab-edit:focus-visible, .od-libtab-action:focus-visible, .od-input:focus-visible, .od-closebtn:focus-visible, .od-download-delete:focus-visible, .od-root summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
     .od-thanks-switch:focus-visible { outline: 2px solid #ffe08a; outline-offset: 2px; }
 .od-notice { border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--od-border-subtle); background: var(--dsw-alias-bg-layer-1); }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
 .od-notice-error { border-color: var(--dsw-alias-state-error-primary); }
+.od-dshcompat-banner { flex: none; margin: 0 28px 8px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 9px 12px; box-sizing: border-box; }
+.od-dshcompat-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.od-dshcompat-title { font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--od-text-warn); }
+.od-dshcompat-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 62%, var(--od-border-subtle)); }
+.od-dshcompat-error .od-dshcompat-title { color: var(--od-text-error); }
+.od-dshcompat-detail { font-size: 12px; line-height: 1.55; color: var(--od-label-secondary); overflow-wrap: anywhere; }
+.od-dshcompat-dismiss { flex: none; border: 0; border-radius: 6px; padding: 4px 9px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font: inherit; font-size: 12px; line-height: 1.5; cursor: pointer; }
+.od-dshcompat-dismiss:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 17%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+.od-dshcompat-dismiss:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-tabs { display: flex; align-items: center; gap: 20px; border-bottom: 1px solid var(--od-border-subtle); }
 .od-top-tabs { margin-top: 2px; }
 .od-detail-nav { display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--od-border-subtle); }
@@ -6156,7 +6508,17 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-tab:hover { color: var(--dsw-alias-label-primary); }
 .od-tab-on { color: var(--dsw-alias-label-primary); font-weight: 600; border-bottom: 2px solid var(--dsw-alias-brand-primary); }
 .od-tab-count { font-size: 11px; font-weight: 500; color: var(--od-label-secondary); background: var(--od-surface-subtle); border-radius: 999px; padding: 0 6px; line-height: 17px; }
-.od-libtabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--od-border-subtle); margin-bottom: 2px; }
+    .od-libbar { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--od-border-subtle); margin-bottom: 2px; }
+    .od-libtabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; flex: 1; min-width: 0; }
+    .od-libmanage { flex: none; margin-left: auto; border: 0; background: transparent; color: var(--od-label-secondary); font: inherit; font-size: 12.5px; line-height: 1.5; padding: 8px 4px 8px 10px; cursor: pointer; }
+    .od-libmanage:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 3px; }
+    .od-libmanage-list { display: flex; flex-direction: column; gap: 6px; max-height: min(420px, 55vh); overflow-y: auto; margin: 2px 0 4px; }
+    .od-libmanage-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--od-border-subtle); border-radius: 10px; background: var(--od-surface-subtle); }
+    .od-libmanage-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .od-libmanage-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.45; }
+    .od-libmanage-name .od-truncate { min-width: 0; }
+    .od-libmanage-path { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .od-libmanage-remove { flex: none; min-height: 30px; padding: 5px 12px; box-sizing: border-box; justify-content: center; }
 .od-libtab-group { position: relative; display: inline-flex; align-items: center; margin-bottom: -1px; }
 .od-libtab { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--od-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 7px 11px 8px; cursor: pointer; }
 .od-libtabs > .od-libtab:first-child { padding-left: 1px; }
@@ -6606,6 +6968,9 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-update-result { margin: 0; padding: 9px 11px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--dsw-alias-bg-base); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .od-update-result-update { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 46%, var(--od-border-subtle)); color: var(--dsw-alias-brand-primary); }
 .od-update-result-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, var(--od-border-subtle)); color: var(--od-text-error); }
+.od-update-result-dsh { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 56%, var(--od-border-subtle)); }
+.od-update-compat-warn { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 56%, var(--od-border-subtle)); }
+.od-update-compat-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, var(--od-border-subtle)); color: var(--od-text-error); }
 .od-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .od-gate-root { align-items: center; justify-content: center; overflow-y: auto; padding: 28px; box-sizing: border-box; }
 .od-gate-boot { margin: auto; padding: 14px 18px; color: var(--od-label-secondary); font-size: 13px; line-height: 1.6; text-align: center; }
@@ -6627,10 +6992,38 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-gate-install { font-weight: 600; }
 .od-gate-progress { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, var(--od-border-subtle)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .od-gate-error { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, var(--od-border-subtle)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent); color: var(--od-text-error); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.od-gate-dshnote { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 46%, var(--od-border-subtle)); border-radius: 8px; background: var(--dsw-alias-bg-base); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.od-gate-dshnote-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, var(--od-border-subtle)); }
+.od-gate-dshnote-title { margin-bottom: 2px; font-weight: 600; color: var(--od-text-warn); }
+.od-gate-dshnote-error .od-gate-dshnote-title { color: var(--od-text-error); }
+.od-gate-dshnote-detail { color: var(--od-label-secondary); }
 .od-gate-note { margin: 0; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.6; }
 .od-gate-links { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; }
 .od-gate-links a { color: var(--dsw-alias-label-primary); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .od-gate-links a:hover { color: var(--dsw-alias-brand-primary); }
+.od-success-root { align-items: center; justify-content: center; overflow-y: auto; padding: 28px; box-sizing: border-box; }
+.od-success-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(460px, 100%); margin: auto; padding: 38px 32px 30px; border: 1px solid var(--od-border-strong); border-radius: 20px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--od-shadow-lg); box-sizing: border-box; text-align: center; overflow: hidden; animation: od-success-card-in .38s cubic-bezier(.2,.8,.2,1) both; }
+.od-success-glow { position: absolute; left: 50%; top: -170px; width: 360px; height: 300px; border-radius: 50%; transform: translateX(-50%); background: radial-gradient(circle, color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent), transparent 68%); pointer-events: none; animation: od-success-glow 1.1s ease-out both; }
+.od-success-mark { position: relative; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; animation: od-success-pop .5s cubic-bezier(.2,.9,.3,1.2) both; }
+.od-success-mark .od-about-mark { width: 64px; height: 64px; margin: 0; }
+.od-success-mark::after { content: ''; position: absolute; inset: -6px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); border-radius: 50%; animation: od-success-ring 1s ease-out .15s both; pointer-events: none; }
+.od-success-check { position: absolute; right: -6px; bottom: -6px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--dsw-alias-bg-layer-1); background: var(--dsw-alias-state-success-primary); color: #fff; box-sizing: content-box; }
+.od-success-check svg { width: 14px; height: 14px; }
+.od-success-title { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; letter-spacing: 0; }
+.od-success-lead { margin: 0; max-width: 360px; color: var(--od-label-secondary); font-size: 13px; line-height: 1.65; }
+.od-success-chips { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.od-success-chip { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border: 1px solid var(--od-border-subtle); border-radius: 999px; background: var(--od-surface-subtle); color: var(--od-label-secondary); font-size: 11.5px; line-height: 1; }
+.od-success-enter { min-height: 38px; padding: 8px 28px; box-sizing: border-box; justify-content: center; font-weight: 600; }
+@keyframes od-success-card-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes od-success-glow { from { opacity: 0; transform: translateX(-50%) scale(.7); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+@keyframes od-success-pop { 0% { opacity: 0; transform: scale(.6); } 65% { opacity: 1; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes od-success-ring { 0% { opacity: .8; transform: scale(.72); } 100% { opacity: 0; transform: scale(1.25); } }
+@media (max-width: 520px) {
+  .od-success-root { padding: 12px; }
+  .od-success-card { padding: 30px 18px 24px; }
+  .od-success-title { font-size: 22px; }
+  .od-success-enter { width: 100%; }
+}
 .od-repair-banner { flex: none; margin: 0 28px 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; box-sizing: border-box; }
 .od-repair-banner-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .od-repair-banner-title { font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--od-text-warn); }
@@ -6645,6 +7038,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 @media (max-width: 880px) {
   .od-head { padding: 14px 18px 10px; align-items: flex-start; }
   .od-main { padding: 6px 18px 40px; }
+  .od-dshcompat-banner { margin: 0 18px 8px; }
   .od-repair-banner { margin: 0 18px 8px; }
   .od-toolbar-main { align-items: stretch; flex-direction: column; gap: 8px; }
   .od-search-inline { max-width: none; min-width: 0; width: 100%; margin-left: 0; }
@@ -6675,6 +7069,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
   .od-tip-amounts { right: calc(50% + 92px); width: 60px; }
   .od-tip-amount { padding: 6px 2px; font-size: 11.5px; }
   .od-head { flex-wrap: wrap; gap: 10px; }
+  .od-dshcompat-banner { flex-wrap: wrap; align-items: flex-start; }
   .od-repair-banner { flex-wrap: wrap; align-items: flex-start; }
   .od-repair-open { width: 100%; }
   .od-repair-actions { flex-direction: column-reverse; align-items: stretch; }
@@ -6705,7 +7100,7 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
     }
     @media (prefers-reduced-motion: reduce) {
       .od-chev, .od-mode-tab, .od-progress-fill, .od-dlring-fill, .od-menutrigger, .od-menu-chev, .od-linkchip, .od-back, .od-backicon, .od-about-tipbtn, .od-thanks-btn, .od-thanks-switch, .od-thanks-switch-knob { transition: none; }
-      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-aboutbtn-hat, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow { animation: none; }
+      .od-spinner, .od-downloadicon-active .od-download-arrow, .od-modal-modebody, .od-reveal, .od-menu-pop, .od-modal-backdrop, .od-modal, .od-about-tipbtn, .od-aboutbtn-hat, .od-tipbtn-shine::after, .od-tipbtn-sleigh-run, .od-tipbtn-leg, .od-tipbtn-snowflake, .od-tipbtn-star, .od-tipbtn-spark, .od-thanks-marquee, .od-thanks-star, .od-thanks-sparkle, .od-thanks-aurora, .od-thanks-bulb, .od-thanks-ornament, .od-thanks-santa-scene, .od-thanks-santa-bob, .od-thanks-deer-leg, .od-thanks-snowman, .od-thanks-big-tree, .od-thanks-tree-star, .od-thanks-gifts, .od-thanks-btn-spark, .od-thanks-snow, .od-success-card, .od-success-glow, .od-success-mark, .od-success-mark::after { animation: none; }
       .od-tipbtn-shine { display: none; }
       .od-thanks-snow { display: none; }
       .od-snow-layer { display: none; }
@@ -6765,10 +7160,13 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           downloadJobView, componentDownloadState, jobForComponentAt, downloadJobsChangeToast,
           pendingWriteKindLabel, pendingWriteTarget, pendingWriteStatusText, pendingWriteConfirmation,
           readinessOf, componentStatusOf, datasetVerificationNote,
+          formatAmount, formatBytes, formatSize, withoutLibrary,
           tipQrSelection,
-          OnboardingGate, VersionUpdatePanel,
+          OnboardingGate, InstallSuccess, LibraryTabs, VersionUpdatePanel,
           ComponentRepairDialog, componentCompatible,
           gateAllowsMain, readGatePassedVersion, writeGatePassedVersion,
+          dshCompatibilityLabel, dshCompatNotice, readDshCompatDismissed, writeDshCompatDismissed,
+          dshCompatPairKey,
         },
         enumerable: false,
       });

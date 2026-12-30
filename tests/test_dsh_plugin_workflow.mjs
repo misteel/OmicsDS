@@ -530,6 +530,43 @@ try {
   assert.ok(extraEntry, 'registered extra library appears in catalog');
   assert.equal(extraEntry.name, 'Preferred Extra');
   assert.match(fs.readFileSync(path.join(extraLibrary, '.omics-library', 'library.yaml'), 'utf8'), /name:\s*Preferred Extra/);
+
+  // 10) Remove only a library registration; its files stay intact.
+  for (let i = 0; i < 300; i += 1) {
+    const poll = await invokeJson(pollRoute, 'GET');
+    const background = poll.payload.background;
+    if (!background || !['queued', 'running'].includes(background.status)) break;
+    await sleep(80);
+  }
+  const removeLibraryRoute = route('library/unregister');
+  assert.ok(removeLibraryRoute, 'library unregister route is registered');
+  const extraMarkerFile = path.join(extraLibrary, '.omics-library', 'library.yaml');
+  const extraIndexFile = path.join(extraLibrary, 'INDEX.xlsx');
+  const extraMarkerBefore = fs.readFileSync(extraMarkerFile);
+  const extraIndexBefore = fs.readFileSync(extraIndexFile);
+  fs.mkdirSync(path.join(home, 'download-jobs'), { recursive: true });
+  const guardJobFile = path.join(home, 'download-jobs', 'dl-unregister-guard.json');
+  fs.writeFileSync(guardJobFile, JSON.stringify({
+    schema: 'omics-download-job/v1', id: 'dl-unregister-guard', library_id: extraEntry.id,
+    dataset_id: 'SYN-GUARD', component_ids: ['comp-guard'], status: 'running',
+    created_at: new Date().toISOString(),
+  }), 'utf8');
+  const blockedRemove = await invokeJson(removeLibraryRoute, 'POST', { library_id: extraEntry.id });
+  assert.equal(blockedRemove.status, 400, JSON.stringify(blockedRemove.payload));
+  assert.match(blockedRemove.payload.error, /下载任务/);
+  fs.unlinkSync(guardJobFile);
+
+  const removedRegistration = await invokeJson(removeLibraryRoute, 'POST', { library_id: extraEntry.id });
+  assert.equal(removedRegistration.status, 200, JSON.stringify(removedRegistration.payload));
+  assert.equal(removedRegistration.payload.unregistered, true);
+  assert.equal(removedRegistration.payload.contents_preserved, true);
+  assert.deepEqual(fs.readFileSync(extraMarkerFile), extraMarkerBefore);
+  assert.deepEqual(fs.readFileSync(extraIndexFile), extraIndexBefore);
+  const afterUnregister = await refreshCatalog();
+  assert.equal(afterUnregister.libraries.some((item) => item.id === extraEntry.id), false);
+  assert.equal(fs.existsSync(extraMarkerFile), true);
+  const repeatedRemove = await invokeJson(removeLibraryRoute, 'POST', { library_id: extraEntry.id });
+  assert.equal(repeatedRemove.status, 400);
   console.log('omicsds DSH host workflow ok: download controls, recycle/purge, offline-gated resume');
 } finally {
   if (typeof cleanup === 'function') cleanup();
