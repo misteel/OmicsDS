@@ -18,7 +18,7 @@
 
 OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据整理成**可查询、可追溯、可复用**的本地数据资产库。它由三部分组成：在 DeepSeek Harness（DSH）中提供可视化界面的插件、负责数据读写与下载管理的 Python CLI，以及指导 Agent 按统一规范操作数据的 Skill。
 
-> 当前公开版本：CLI/Skill **v1.1.1**（PyPI 正式版，2026-12-31 发布）；DSH 插件正式版 **v1.1.0**（npm `latest`）与公共测试版 **v1.1.1-beta.1**（2026-12-31 发布，npm `beta` 与 GitHub Pre-release）。`1.1.1-beta.1` 测试版重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整，配套工具链为 CLI/Skill **1.1.1**；详情见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版、**v1.1.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
+> 当前公开版本：CLI/Skill **v1.1.1**（PyPI 正式版，2026-12-31 发布）；DSH 插件正式版 **v1.1.0**（npm `latest`）与公共测试版 **v1.1.1-beta.1**（2026-12-31 已公开发布，npm `beta` 与 GitHub Pre-release）。`1.1.1-beta.1` 测试版重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整，配套工具链为 CLI/Skill **1.1.1**；详情见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版、**v1.1.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
 
 下方默认安装命令按 npm `latest` 的正式版 1.1.0 与工具链 1.1.0 编写；如需参与 1.1.1 测试，请将插件固定为 `omicsds-dsh-plugin@1.1.1-beta.1`（测试版会要求并从 PyPI 安装稳定工具链 1.1.1）。普通安装仍只获得 1.1.0。
 
