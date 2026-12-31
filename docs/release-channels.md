@@ -1,6 +1,6 @@
 # OmicsDS 正式版与测试版发布通道
 
-- 状态：策略已确认；当前为人工发布流程，尚未接入 CI 自动化；2026-12-30 已完成 1.1.0 正式版发布与测试入口归档
+- 状态：策略已确认；当前为人工发布流程，尚未接入 CI 自动化；2026-12-30 已完成 1.1.0 正式版发布与测试入口归档；2026-12-31 已发布 1.1.1-beta.1 公共测试版（npm `beta` + GitHub Pre-release，配套工具链 1.1.1 已发布为 PyPI 正式版）
 - 关联规范：[versioning-discussion.md](versioning-discussion.md)
 
 ## 1. 通道划分
@@ -73,7 +73,7 @@
 
 测试版更新提示仍遵守当前 DSH 的兼容性判断：兼容当前 DSH 才提示可更新；需要更高 DSH 时提示先更新 DSH。
 
-`1.1.0-beta.1` 的测试入口（`release-beta.json`、npm `beta`、GitHub Pre-release）已归档并保留作历史记录，不再代表最新版本；正式 `release.json` 保留 `1.0.0` 并追加 `1.1.0`。测试版发布说明见 [release-notes-1.1.0-beta.1.md](release-notes-1.1.0-beta.1.md)。
+`1.1.0-beta.1` 的测试入口（npm `beta`、GitHub Pre-release）已归档并保留作历史记录，不再代表最新版本；正式 `release.json` 保留 `1.0.0` 并追加 `1.1.0`。2026-12-31 已发布新的公共测试版 `1.1.1-beta.1`（npm `beta`、GitHub Pre-release），配套工具链 `1.1.1` 已发布为 PyPI 正式版；`release-beta.json` 保留 `1.1.0-beta.1` 历史条目并加入 `1.1.1-beta.1`，测试版说明见 [release-notes-1.1.1-beta.1.md](release-notes-1.1.1-beta.1.md)；`1.1.0-beta.1` 的发布记录见 [release-notes-1.1.0-beta.1.md](release-notes-1.1.0-beta.1.md)。
 
 ## 3. 正式版发布顺序
 

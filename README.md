@@ -18,9 +18,9 @@
 
 OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据整理成**可查询、可追溯、可复用**的本地数据资产库。它由三部分组成：在 DeepSeek Harness（DSH）中提供可视化界面的插件、负责数据读写与下载管理的 Python CLI，以及指导 Agent 按统一规范操作数据的 Skill。
 
-> 当前公开正式版：CLI/Skill **v1.1.0** 与 DSH 插件 **v1.1.0**（均于 2026-12-30 正式发布；插件 npm `latest`）。**v1.1.1-beta.1 公共测试版正在准备发布（候选，尚未公开）**，配套工具链 CLI/Skill **1.1.1**（PyPI 正式版），重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整；发布与验证状态见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
+> 当前公开正式版：CLI/Skill **v1.1.0** 与 DSH 插件 **v1.1.0**（均于 2026-12-30 正式发布；插件 npm `latest`）。**v1.1.1-beta.1 公共测试版已公开发布（2026-12-31，npm `beta` 与 GitHub Pre-release）**，配套工具链 CLI/Skill **1.1.1**（PyPI 正式版），重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整；详情见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
 
-下方默认安装命令按 npm `latest` 的正式版 1.1.0 与工具链 1.1.0 编写；如需参与 1.1.1 测试，请将插件固定为 `omicsds-dsh-plugin@1.1.1-beta.1`（测试版会要求并从 PyPI 安装稳定工具链 1.1.1）。公共测试版发布前，公开安装仍只提供 1.1.0。
+下方默认安装命令按 npm `latest` 的正式版 1.1.0 与工具链 1.1.0 编写；如需参与 1.1.1 测试，请将插件固定为 `omicsds-dsh-plugin@1.1.1-beta.1`（测试版会要求并从 PyPI 安装稳定工具链 1.1.1）。普通安装仍只获得 1.1.0。
 
 ## 功能
 
@@ -140,9 +140,9 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 ## 版本与兼容
 
-当前公开正式版：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.1.0`（npm `latest`）；候选公共测试版（准备发布）：DSH 插件 `1.1.1-beta.1`，配套工具链 CLI/Skill `1.1.1`（PyPI 正式版）；历史版本：DSH 插件 `1.0.0`（正式）、`1.1.0-beta.1`（公共测试版，历史归档）。
+当前公开正式版：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.1.0`（npm `latest`）；公共测试版（已发布）：DSH 插件 `1.1.1-beta.1`（npm `beta` 与 GitHub Pre-release），配套工具链 CLI/Skill `1.1.1`（PyPI 正式版）；历史版本：DSH 插件 `1.0.0`（正式）、`1.1.0-beta.1`（公共测试版，历史归档）。
 
-> 插件 `1.1.0` 与工具链 `1.1.0` 已于 2026-12-30 正式发布。`1.1.1-beta.1` 测试版的变更、验证与升级说明见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)；测试版不写入正式 `release.json` 与 `index.json`，也不更新 npm `latest`。`1.1.0-beta.1` 保留为历史归档，`1.1.1-beta.1` 发布后将占用 npm `beta` 测试入口。
+> 插件 `1.1.0` 与工具链 `1.1.0` 已于 2026-12-30 正式发布。`1.1.1-beta.1` 测试版已于 2026-12-31 发布到 npm `beta` 与 GitHub Pre-release，工具链 `1.1.1` 已发布到 PyPI 正式版；变更、验证与升级说明见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。测试版不写入正式 `release.json` 与 `index.json`，也不更新 npm `latest`。`1.1.0-beta.1` 保留为历史归档，npm `beta` 测试入口当前为 `1.1.1-beta.1`。
 
 ### 组成与更新权属
 
@@ -156,7 +156,7 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 | 插件版本 | DSH 硬兼容范围（`engines.dsh`） | 已测试 DSH（`omicsds.dsh.tested`） | 说明 |
 | --- | --- | --- | --- |
-| 1.1.1-beta.1（公共测试版候选，准备发布） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 新增带 SVG 插图的新手引导、准备就绪交接页、空库提示词与完成提示、库完全删除、Skill 的托管 CLI 发现/已有库确认/录入完整性规则与 refresh 收尾规则；验证状态见 1.1.1-beta.1 测试版说明 |
+| 1.1.1-beta.1（当前公共测试版，npm `beta`） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 已发布到 npm `beta` 与 GitHub Pre-release；新增带 SVG 插图的新手引导、准备就绪交接页、空库提示词与完成提示、库完全删除、Skill 的托管 CLI 发现/已有库确认/录入完整性规则与 refresh 收尾规则；验证状态见 1.1.1-beta.1 测试版说明 |
 | 1.1.0（当前公开，npm `latest` 正式版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 已发布的 npm `latest`/索引记录；完成 0.4.0 真实界面走查、0.4.1-alpha.1 隔离验证与主 DSH Desktop 公共更新/真实库只读走查 |
 | 1.0.0（历史正式版） | `^0.3.0-rc.3` 或 `^0.4.0-alpha.2` | `0.4.0-rc.1`（完整）、`0.3.0-rc.5`（轻量） | 保留在正式清单与索引中；可从 npm 固定版本安装或作为回退 |
 | 1.1.0-beta.1（历史公共测试版） | `>=0.3.0-rc.3 <1.0.0-0` 或 `^0.4.0-alpha.2` 或 `^0.4.1-alpha.1` | `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1` | 已被 1.1.0 正式版取代；保留为 npm `beta` / `release-beta.json` 历史归档 |
@@ -168,7 +168,7 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 - **通过「添加插件」输入裸包名**不会自动回退旧版本；如果最新正式版不接受当前 DSH，可更新 DSH，或通过 Discover / 按上表手动安装兼容版本。
 - **版本号规则**：错误修复、性能优化等走修订号 `z`；少量功能更新或少量破坏性更新走次版本号 `y`；大规模、结构性更新走主版本号 `x`。少量破坏性更新即使使用 `y`，也必须提供更新说明、用户确认与迁移引导。
 
-完整的策略、状态语义、破坏性数据迁移规则与未决事项见 [版本、兼容性与发布策略](docs/versioning-discussion.md)；正式版与测试版通道、发布顺序与检查清单见 [发布通道](docs/release-channels.md)。测试版不进入 `latest`、正式 `release.json` 或正式 `index.json`；`1.1.0-beta.1` 保留为历史归档，`1.1.1-beta.1` 发布后测试入口为 `release-beta.json`、npm `beta` 与 GitHub Pre-release。
+完整的策略、状态语义、破坏性数据迁移规则与未决事项见 [版本、兼容性与发布策略](docs/versioning-discussion.md)；正式版与测试版通道、发布顺序与检查清单见 [发布通道](docs/release-channels.md)。测试版不进入 `latest`、正式 `release.json` 或正式 `index.json`；`1.1.0-beta.1` 保留为历史归档，`1.1.1-beta.1` 测试入口为 `release-beta.json`、npm `beta` 与 GitHub Pre-release。
 
 ## 数据安全
 
