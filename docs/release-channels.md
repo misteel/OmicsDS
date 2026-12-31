@@ -1,6 +1,6 @@
 # OmicsDS 正式版与测试版发布通道
 
-- 状态：策略已确认；当前为人工发布流程，尚未接入 CI 自动化；2026-12-30 已完成 1.1.0 正式版发布与测试入口归档；2026-12-31 已发布 1.1.1-beta.1 公共测试版（npm `beta` + GitHub Pre-release，配套工具链 1.1.1 已发布为 PyPI 正式版）
+- 状态：策略已确认；当前为人工发布流程，尚未接入 CI 自动化；2026-12-30 已完成 1.1.0 正式版发布与测试入口归档；2026-12-31 已发布 1.1.1-beta.1 公共测试版并转为 1.1.1 正式版（npm `latest` + GitHub Release，配套工具链 1.1.1 已发布为 PyPI 正式版）
 - 关联规范：[versioning-discussion.md](versioning-discussion.md)
 
 ## 1. 通道划分
@@ -62,7 +62,7 @@
 - 保留历史正式版本，发布新版本时追加一条，不要删除旧版本；DSH Discover 会用各版本 `engines.dsh` 计算兼容性并选择最高兼容稳定版。
 - 每条记录包含 `version`、真实的 `publishTimestamp`、`source`（`npm`）和与已发布包一致的 `engines.dsh`。
 - 正式索引只收录正式版。测试索引如需使用，单独维护为 `index-beta.json`，不作为 README 默认入口。
-- 当前公开 `index.json` 保留 `1.0.0` 并追加 `1.1.0`，两条的 `engines.dsh` 均为对应已发布包的真实值。`1.1.0-beta.1` 测试版未写入正式 `index.json`。
+- 当前公开 `index.json` 保留 `1.0.0`、`1.1.0` 并追加 `1.1.1`，各条目的 `engines.dsh` 均为对应已发布包的真实值。`1.1.1-beta.1` 与 `1.1.0-beta.1` 测试版未写入正式 `index.json`。
 
 ### 2.4 `release-beta.json` 与测试入口
 
@@ -73,7 +73,7 @@
 
 测试版更新提示仍遵守当前 DSH 的兼容性判断：兼容当前 DSH 才提示可更新；需要更高 DSH 时提示先更新 DSH。
 
-`1.1.0-beta.1` 的测试入口（npm `beta`、GitHub Pre-release）已归档并保留作历史记录，不再代表最新版本；正式 `release.json` 保留 `1.0.0` 并追加 `1.1.0`。2026-12-31 已发布新的公共测试版 `1.1.1-beta.1`（npm `beta`、GitHub Pre-release），配套工具链 `1.1.1` 已发布为 PyPI 正式版；`release-beta.json` 保留 `1.1.0-beta.1` 历史条目并加入 `1.1.1-beta.1`，测试版说明见 [release-notes-1.1.1-beta.1.md](release-notes-1.1.1-beta.1.md)；`1.1.0-beta.1` 的发布记录见 [release-notes-1.1.0-beta.1.md](release-notes-1.1.0-beta.1.md)。
+`1.1.0-beta.1` 的测试入口（npm `beta`、GitHub Pre-release）已归档并保留作历史记录，不再代表最新版本；正式 `release.json` 保留 `1.0.0`、`1.1.0` 并追加 `1.1.1`。2026-12-31 已发布公共测试版 `1.1.1-beta.1`（npm `beta`、GitHub Pre-release）并转为 `1.1.1` 正式版；配套工具链 `1.1.1` 已在 PyPI 正式版。`release-beta.json` 保留 `1.1.0-beta.1` 与 `1.1.1-beta.1` 历史条目，测试版说明见 [release-notes-1.1.1-beta.1.md](release-notes-1.1.1-beta.1.md)，正式版说明见 [release-notes-1.1.1.md](release-notes-1.1.1.md)；`1.1.0-beta.1` 的发布记录见 [release-notes-1.1.0-beta.1.md](release-notes-1.1.0-beta.1.md)。
 
 ## 3. 正式版发布顺序
 
@@ -97,7 +97,7 @@
    - GitHub：创建对应标签/Release 并勾选 Pre-release。
 4. **隔离更新清单**：写入 `release-beta.json`；可选 `index-beta.json`；不修改正式 `release.json` / `index.json`。
 5. **实机验证**：用 DSH 安装指定测试版并验证更新提示、兼容提示、组件安装/修复与数据流程；记录 DSH 版本、插件版本、工具链版本和结果到 `tested`。
-6. **转正式**：验证通过后发布 `X.Y.Z` 正式版并更新正式清单与索引；删除或归档测试入口；不要重用测试版本号发布正式版。2026-12-30 已完成 `1.1.0-beta.1 → 1.1.0` 转正式，测试入口保留为历史归档。
+6. **转正式**：验证通过后发布 `X.Y.Z` 正式版并更新正式清单与索引；删除或归档测试入口；不要重用测试版本号发布正式版。2026-12-30 已完成 `1.1.0-beta.1 → 1.1.0` 转正式；2026-12-31 已完成 `1.1.1-beta.1 → 1.1.1` 转正式，测试入口保留为历史归档。
 
 ### 测试版工具链的额外检查
 

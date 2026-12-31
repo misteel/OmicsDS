@@ -43,6 +43,10 @@ assert.deepEqual(
   assert.ok(historicalBeta, 'release-beta.json should retain the archived 1.1.0-beta.1 test release');
   assert.deepEqual(historicalBeta.toolchain, { version: '1.1.0', compatible: '^1.1.0' },
     'The archived beta should keep its historical 1.1.0 toolchain contract');
+  const currentArchivedBeta = betaManifest.releases.find((release) => release.version === '1.1.1-beta.1');
+  assert.ok(currentArchivedBeta, 'release-beta.json should retain the archived 1.1.1-beta.1 test release');
+  assert.deepEqual(currentArchivedBeta.toolchain, { version: '1.1.1', compatible: '^1.1.1' },
+    'The archived 1.1.1 beta should keep its historical 1.1.1 toolchain contract');
   assert.ok(betaManifest.releases.every((release) => /-(?:beta|rc)\.\d+$/.test(release.version)),
     'The beta release manifest must contain only prerelease versions');
   assert.ok(stableManifest.releases.every((release) => !/-/.test(release.version)),
@@ -51,6 +55,8 @@ assert.deepEqual(
     'A beta version must not appear in the stable release manifest');
   assert.ok(stableManifest.releases.some((release) => release.version === '1.0.0'),
     'The stable release manifest should retain the published 1.0.0 release');
+  assert.ok(stableManifest.releases.some((release) => release.version === '1.1.0'),
+    'The stable release manifest should retain the published 1.1.0 release');
 }
 {
   const hostSource = fs.readFileSync(new URL('../packages/dsh-plugin/index.js', import.meta.url), 'utf8');

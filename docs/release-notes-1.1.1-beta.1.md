@@ -1,6 +1,6 @@
 # OmicsDS 1.1.1-beta.1 测试版说明
 
-- 状态：**已公开发布（2026-12-31）**；公共测试版（npm `beta` dist-tag 与 GitHub Pre-release），保留为测试版记录
+- 状态：**已公开发布（2026-12-31），已由 1.1.1 正式版取代，保留为历史测试版记录**（正式版见 [1.1.1 发行说明](release-notes-1.1.1.md)）
 - 发布通道：公共测试版（npm `beta` dist-tag、GitHub Pre-release）
 - 插件版本：`1.1.1-beta.1`
 - 配套工具链：CLI / Skill `1.1.1`（PyPI 正式版；本测试版插件以 `toolchain.version=1.1.1`、`compatible=^1.1.1` 为目标）
@@ -8,12 +8,12 @@
 - 已测试 DSH：`0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1`
 - 数据格式：无变化，无需数据迁移
 - 发布入口：
-  - npm 插件测试版：<https://www.npmjs.com/package/omicsds-dsh-plugin/v/1.1.1-beta.1>（发布当时及之后 `latest` 保持 `1.1.0`，`beta` 为 `1.1.1-beta.1`）
+  - npm 插件测试版：<https://www.npmjs.com/package/omicsds-dsh-plugin/v/1.1.1-beta.1>（发布时 `latest` 为 `1.1.0`、`beta` 为 `1.1.1-beta.1`；转正式后当前 `latest` 为 `1.1.1`）
   - PyPI CLI/Skill 正式版：<https://pypi.org/project/omicsds/1.1.1/>
   - GitHub Pre-release：<https://github.com/misteel/OmicsDS/releases/tag/v1.1.1-beta.1>
   - 测试更新清单：<https://github.com/misteel/OmicsDS/blob/main/release-beta.json>
 
-> 本版本重点补上插件与对话之间的新手闭环，使新用户能按「插件里建库 → 对话里迁移/录入 → 回到插件可视化管理」的默认路径走通，同时让熟悉工具的用户可以直接在对话中新建/登记库（仍须先确认路径与名称）。此外，为「删除库」补充安全的**完全删除**选项，解决此前只能移除注册、无法清理库目录的问题。
+> 本版本重点补上插件与对话之间的新手闭环，使新用户能按「插件里建库 → 对话里迁移/录入 → 回到插件可视化管理」的默认路径走通，同时让熟悉工具的用户可以直接在对话中新建/登记库（仍须先确认路径与名称）。此外，为「删除库」补充安全的**完全删除**选项，解决此前只能移除注册、无法清理库目录的问题。现已被 `1.1.1` 正式版取代，普通用户请使用 `omicsds-dsh-plugin@1.1.1`；`1.1.1-beta.1` 的 npm `beta`、`release-beta.json` 与 GitHub Pre-release 保留为历史归档。
 
 ## 变更
 
@@ -80,11 +80,11 @@
 - 插件测试版本：`1.1.1-beta.1`；`omicsds.toolchain` 为稳定工具链 `version=1.1.1`、`compatible=^1.1.1`；CLI（pyproject 与运行时版本）和 Skill 同步为 `1.1.1` 并随本次测试版发布到 PyPI。
 - DSH 兼容范围与已测试版本不变：`>=0.3.0-rc.3 <1.0.0-0 || ^0.4.0-alpha.2 || ^0.4.1-alpha.1`；已测试 `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.1-alpha.1`。
 - 已安装 CLI/Skill 1.1.0 的用户更新到插件 `1.1.1-beta.1` 后，1.1.0 不在 `^1.1.1` 内，首次打开会进入组件门禁并要求安装 CLI/Skill `1.1.1`；这是预期行为，以便取得新版 Skill 规则。无数据格式迁移。
-- 测试版不写入正式 `release.json` 与 `index.json`，也不更新 npm `latest`（保持 `1.1.0`）；`release-beta.json` 记录当前测试版并保留 `1.1.0-beta.1` 历史条目。
+- 测试版不写入正式 `release.json` 与 `index.json`，也不更新 npm `latest`（测试发布时保持 `1.1.0`）；转正式后正式清单与索引已追加 `1.1.1`。`release-beta.json` 记录 `1.1.1-beta.1` 并保留 `1.1.0-beta.1` 历史条目。
 
 ## 测试版安装与升级
 
-1. 在 DSH 的 Plugins → Add plugin 中填写 `omicsds-dsh-plugin@1.1.1-beta.1`（或在插件页打开预发布显示后选择 `1.1.1-beta.1`）；当前 npm `latest` 仍为 `1.1.0`。
+1. 在 DSH 的 Plugins → Add plugin 中填写 `omicsds-dsh-plugin@1.1.1-beta.1`（或在插件页打开预发布显示后选择 `1.1.1-beta.1`）；测试版发布时 npm `latest` 仍为 `1.1.0`，当前 `latest` 已为 `1.1.1`。
 2. 首次打开 OmicsDS 时会校验 CLI 与 Skill；按门禁提示安装 CLI 与 Skill `1.1.1`（来自 PyPI 正式版）。
 3. 已有库用户直接进入主界面，不会被强制新手引导；需要查看引导时从「关于 → 使用教程」或空库页打开。
 4. 如需在「关于 → 版本与更新」检查测试版更新，可将插件配置 `releaseUrl` 或环境变量 `OMICSDS_RELEASE_URL` 指向 `release-beta.json` 的公开地址；默认 `release.json` 只记录正式版，不会向普通用户提示测试版。
@@ -127,4 +127,4 @@
 | `omicsds-1.1.1.tar.gz` | 220,210 B | `1228b720964a1cd893e3f087ef0d3671cd537fa98cc32badd04d5e3a0b067ab2` |
 
 - `twine check` 对 wheel 与 sdist 均 PASSED；最终构建后已重新运行 Node 12/12 套件与相关契约测试。
-- 已公开发布：PyPI `omicsds 1.1.1`；npm `omicsds-dsh-plugin@1.1.1-beta.1`（`beta` 标签，`latest` 保持 `1.1.0`）；GitHub Pre-release `v1.1.1-beta.1`。正式 `release.json` 与 `index.json` 保持已发布的 1.0.0 / 1.1.0，`release-beta.json` 记录 `1.1.1-beta.1` 并保留 `1.1.0-beta.1` 历史条目。
+- 已公开发布：PyPI `omicsds 1.1.1`；npm `omicsds-dsh-plugin@1.1.1-beta.1`（`beta` 标签，发布时 `latest` 保持 `1.1.0`）；GitHub Pre-release `v1.1.1-beta.1`。转正式后，正式 `release.json` 与 `index.json` 保留 `1.0.0`、`1.1.0` 并追加 `1.1.1`；`release-beta.json` 记录 `1.1.1-beta.1` 并保留 `1.1.0-beta.1` 历史条目。

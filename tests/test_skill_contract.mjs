@@ -127,8 +127,8 @@ assert.ok(readme.includes('输入 `/omicsds` 即可调用'), 'README should docu
 assert.ok(!readme.includes('omics-data-steward'), 'README should not reference the old skill name');
 assert.ok(readme.includes('### 新手推荐路径') && readme.includes('插件建库 → 对话迁移 → 回插件可视化管理')
   && readme.includes('提示已有库、请求你明确确认目标库') && readme.includes('重新查看新手引导')
-  && readme.includes('1.1.1-beta.1') && readme.includes('已公开发布'),
-  'README should document the plugin-first newcomer path, explicit library confirmation and the published 1.1.1-beta.1 test release');
+  && readme.includes('DSH 插件 **v1.1.1**') && readme.includes('1.1.1 发行说明') && readme.includes('正式发布'),
+  'README should document the plugin-first newcomer path, explicit library confirmation and the published 1.1.1 stable release');
 assert.ok(readme.includes('也可选择「完全删除库」') && readme.includes('输入库名称确认后永久删除库目录及其中全部内容')
   && readme.includes('omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --dry-run')
   && readme.includes('omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --yes')
@@ -144,9 +144,9 @@ assert.ok(readme.includes('通用提示词（`/omicsds 我需要你帮我整理�
   && readme.includes('关闭状态按提醒内容保存在本机浏览器存储，提醒内容变化后会重新出现'),
   'README should document the short generic prompt and closable persistent reminders');
 const pluginReadme = fs.readFileSync(path.join(root, 'packages', 'dsh-plugin', 'README.md'), 'utf8');
-assert.ok(pluginReadme.includes('新手引导') && pluginReadme.includes('SVG 插图') && pluginReadme.includes('1.1.1-beta.1')
-  && pluginReadme.includes('已发布到 npm `beta`'),
-  'plugin README should describe the illustrated guide and the published 1.1.1-beta.1 test release');
+assert.ok(pluginReadme.includes('新手引导') && pluginReadme.includes('SVG 插图') && pluginReadme.includes('`1.1.1` 正式版')
+  && pluginReadme.includes('npm `latest`') && pluginReadme.includes('历史归档'),
+  'plugin README should describe the illustrated guide and the published 1.1.1 stable release');
 assert.ok(pluginReadme.includes('库管理（仅移除注册 / 完全删除库）')
   && pluginReadme.includes('也可选择「完全删除库」并输入库名称确认')
   && pluginReadme.includes('永久删除库目录、库内全部数据、资产、回收站、标记文件与 `INDEX.xlsx`')

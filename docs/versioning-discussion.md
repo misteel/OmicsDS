@@ -1,10 +1,10 @@
 # OmicsDS 版本、兼容性与发布策略
 
-- 状态：已确认策略（2026-12-30），代码已提交；CLI/Skill 1.1.0 与插件 1.1.0 已正式发布，1.1.0-beta.1 公共测试链路验证通过并归档
+- 状态：已确认策略（2026-12-30），代码已提交；CLI/Skill 1.1.1 与插件 1.1.1 已正式发布，1.1.0 与 1.1.1 的公共测试链路验证通过并归档
 - 对应人工测试问题 4、5、6
 - 发布通道操作见 [release-channels.md](release-channels.md)
 
-> 当前公开状态：CLI/Skill 工具链 **1.1.0** 与 DSH 插件 **1.1.0** 均已正式发布（PyPI / npm `latest` / GitHub Release），`release.json` 与 `index.json` 保留 `1.0.0` 并追加 `1.1.0`。`1.1.0-beta.1` 的测试入口（`release-beta.json`、npm `beta`、GitHub Pre-release）保留为历史归档。测试版已在隔离 DSH `0.4.1-alpha.1` web profile 与升级后的主 DSH Desktop `0.4.1-alpha.1` 中验证；正式版 `1.1.0` 在同一 DSH 上完成组件与真实库只读核验。
+> 当前公开状态：CLI/Skill 工具链 **1.1.1** 与 DSH 插件 **1.1.1** 均已正式发布（PyPI / npm `latest` / GitHub Release），`release.json` 与 `index.json` 保留 `1.0.0`、`1.1.0` 并追加 `1.1.1`。`1.1.1-beta.1` 与 `1.1.0-beta.1` 的测试入口（`release-beta.json`、npm `beta`、GitHub Pre-release）保留为历史归档。`1.1.1-beta.1` 已在隔离 DSH `0.4.1-alpha.1` web profile 与主 DSH Desktop 中验证，维护者测试完成后转为 `1.1.1` 正式版。
 
 ## 1. 已确认的原则
 
@@ -136,8 +136,9 @@
 
 ### 5.3 下一版本号与当前状态
 
-- `1.1.0`（按上述规则属于少量功能更新）已完成正式发布：CLI、Skill 与工具链 1.1.0 发布到 PyPI，插件 1.1.0 发布到 npm `latest` 与 GitHub Release；正式 `release.json` 与 `index.json` 保留 1.0.0 并追加 1.1.0。
-- 已通过自动回归（Python 169 项、Node 12/12 套件）、真实 DSH `0.4.0-rc.1` 窗口走查、隔离 DSH `0.4.1-alpha.1` web profile 验证，以及主 DSH Desktop 升级到 `0.4.1-alpha.1` 后的插件公共更新、CLI/Skill 1.1.0 安装与真实库只读走查。隔离链路已验证公共 npm `1.0.0 → 1.1.0-beta.1`、公共 PyPI CLI/Skill 1.1.0 自动安装、版本页提示与回退；测试版入口保留为历史归档，1.1.0-beta.1 不写入正式清单与索引。主环境 CLI 1.1.0 安装时遇阿里云镜像尚未同步，改为显式从官方 PyPI 执行插件相同的 pip 命令，随后由插件完成 Skill 安装与就绪校验。
+- `1.1.1`（按上述规则属于少量功能更新）已完成正式发布：CLI、Skill 与工具链 1.1.1 发布到 PyPI，插件 1.1.1 发布到 npm `latest` 与 GitHub Release；正式 `release.json` 与 `index.json` 保留 1.0.0、1.1.0 并追加 1.1.1。`1.1.1-beta.1` 公共测试版由维护者测试完成后转为正式版，测试入口保留为历史归档。
+- 已通过自动回归（Python 171 项、Node 12/12 套件）、隔离 DSH `0.4.1-alpha.1` web profile 新手闭环与对话迁移验证，以及维护者对 `1.1.1-beta.1` 的实机测试；正式版沿用同一功能集，无数据格式迁移。`1.1.1` 的详细验证见 [1.1.1 发行说明](release-notes-1.1.1.md)。
+- `1.1.0`（此前已发布）历史记录：CLI、Skill 与工具链 1.1.0 发布到 PyPI，插件 1.1.0 发布到 npm `latest` 与 GitHub Release；正式 `release.json` 与 `index.json` 保留 1.0.0 并追加 1.1.0。已通过自动回归（Python 169 项、Node 12/12 套件）、真实 DSH `0.4.0-rc.1` 窗口走查、隔离 DSH `0.4.1-alpha.1` web profile 验证，以及主 DSH Desktop 升级到 `0.4.1-alpha.1` 后的插件公共更新、CLI/Skill 1.1.0 安装与真实库只读走查；测试版入口保留为历史归档，1.1.0-beta.1 不写入正式清单与索引。
 - 以下此前讨论过的事项**尚未确认或实施**：CLI 与 Skill 是否强制精确同版本（目前仍分别判断是否落在 `compatible` 范围内）；插件的更新检查是否完全移除；CF-002「更新内容窗口」的数据源。后续确认后再调整。
 
 ## 6. 发布通道
