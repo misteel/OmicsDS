@@ -34,7 +34,16 @@ from .downloads import (
     run_download_job,
 )
 from .ingest import IngestError, ingest_downloaded_component
-from .library import LibraryError, create_library, inspect_library, probe_library, register_library, rename_library, unregister_library
+from .library import (
+    LibraryError,
+    create_library,
+    delete_library,
+    inspect_library,
+    probe_library,
+    register_library,
+    rename_library,
+    unregister_library,
+)
 from .migrate import MigrationError, build_migration_plan, write_plan
 from .project import ProjectAuditError, audit_project, write_project_audit
 from .registry import load_registry
@@ -139,6 +148,40 @@ def _cmd_library(args: argparse.Namespace) -> int:
             print(f"  原路径（未改动）：{lib['path']}")
             print("库目录、库内数据与索引文件均未删除；之后仍可重新登记该库。")
         if cat is not None:
+            _warn(cat.get("warnings", []))
+        return 0
+    if sub == "delete":
+        dry_run = bool(getattr(args, "dry_run", False))
+        if not dry_run and not bool(getattr(args, "yes", False)):
+            raise LibraryError("完全删除库必须同时提供 --confirm-name 与 --yes；可先用 --dry-run 预览")
+        result = delete_library(
+            args.id,
+            confirm_name=str(getattr(args, "confirm_name", "") or ""),
+            dry_run=dry_run,
+            home=home,
+        )
+        cat = None
+        cache_warning = ""
+        if not result.get("dry_run"):
+            try:
+                cat = remove_cached_library(result["library"]["id"], home=home)
+            except Exception as exc:
+                cache_warning = f"目录缓存清理失败，将在下次刷新时修正：{exc}"
+        if args.json:
+            _print_json(result)
+        else:
+            lib = result["library"]
+            if result.get("dry_run"):
+                print(f"将完全删除库：{lib['name']} ({lib['id']})")
+                print(f"  路径：{lib['path']}")
+                print("预览通过，未删除任何文件。确认后需提供 --confirm-name 与 --yes。")
+            else:
+                print(f"已完全删除库：{lib['name']} ({lib['id']})")
+                print(f"  已删除路径：{lib['path']}")
+                print("库目录、全部数据与库标记已永久删除，并从本机注册表移除；无法恢复。")
+        if cache_warning:
+            _warn([cache_warning])
+        elif cat is not None:
             _warn(cat.get("warnings", []))
         return 0
     if sub == "list" or sub == "status":
@@ -725,7 +768,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", default=None, help="本机注册表/缓存目录（默认 %%LOCALAPPDATA%%/OmicsDS 或 OMICSDS_HOME）")
     sub = p.add_subparsers(dest="command", required=True)
 
-    lib = sub.add_parser("library", help="库管理：新建、登记、重命名、删除注册、列表（所有库地位平等）")
+    lib = sub.add_parser("library", help="库管理：新建、登记、重命名、删除注册/完全删除、列表（所有库地位平等）")
     libsub = lib.add_subparsers(dest="library_command", required=True)
     c = libsub.add_parser("create", help="新建一个空库（初始化目录与索引，不搬数据）")
     c.add_argument("--path", required=True, help="新库根目录，例如 X:\\OmicsStore")
@@ -752,6 +795,13 @@ def build_parser() -> argparse.ArgumentParser:
     ur.add_argument("--id", dest="id", required=True, help="要删除注册的库 ID")
     ur.add_argument("--json", action="store_true")
     ur.set_defaults(func=_cmd_library)
+    dl = libsub.add_parser("delete", help="完全删除库目录及其本机注册（永久删除全部数据，不可恢复）")
+    dl.add_argument("--id", dest="id", required=True, help="要完全删除的库 ID")
+    dl.add_argument("--confirm-name", dest="confirm_name", default="", help="必须与库显示名称完全一致，用于确认完全删除")
+    dl.add_argument("--dry-run", dest="dry_run", action="store_true", help="只校验并显示将完全删除的库，不执行删除")
+    dl.add_argument("--yes", action="store_true", help="确认永久删除（非 --dry-run 时必填）")
+    dl.add_argument("--json", action="store_true")
+    dl.set_defaults(func=_cmd_library)
     ls = libsub.add_parser("list", help="列出已登记的库及在线状态")
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(func=_cmd_library)

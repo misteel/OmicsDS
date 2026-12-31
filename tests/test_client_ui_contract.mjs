@@ -161,6 +161,12 @@ assert.ok(source.includes('const [snowEggOn, setSnowEggOn] = React.useState(read
   && aboutModalSource.includes("'aria-label': '下雪彩蛋开关'")
   && aboutModalSource.includes('setSnowEggOn((on) => {') && aboutModalSource.includes('writeSnowEggOn(next);'),
   'Thanks header should include a small default-off snow easter egg switch next to 返回关于');
+assert.ok(source.includes('function snowToggleReminder(on)')
+  && source.includes("return on ? '已开启下雪彩蛋：建议切换到深色背景，雪花会更明显' : '';")
+  && aboutModalSource.includes('const reminder = snowToggleReminder(next);')
+  && aboutModalSource.includes('if (reminder) setToast(reminder);')
+  && source.includes('打开它再回到插件页，会有一场雪为你慢慢落下；建议切换到深色背景，雪花会更明显。'),
+  'Turning on the snow easter egg should remind the user to switch to a dark background, while turning it off stays silent');
 const closeAboutSource = source.slice(source.indexOf('const closeAbout = React.useCallback'), source.indexOf('const openAbout = React.useCallback'));
 const openAboutSource = source.slice(source.indexOf('const openAbout = React.useCallback'), source.indexOf('const openAboutView = React.useCallback'));
 assert.ok(!closeAboutSource.includes('setSnowEggOn(false)') && !openAboutSource.includes('setSnowEggOn(false)'), 'Snow easter egg should stay enabled when returning to the plugin page or reopening About');
@@ -487,11 +493,15 @@ try {
   });
   const {
     downloadJobActions, aboutVersionLabel, aboutGithubUrls, aboutFeedbackEmail,
-    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, InstallSuccess, LibraryTabs, VersionUpdatePanel, gateAllowsMain,
+    feedbackIssueUrl, feedbackEmailUrl, tipQrSelection, OnboardingGate, InstallSuccess, OnboardingGuide, ReadyNextStep, MigrationPromptCard, DismissibleNotice,
+    GuideArtIngest, GuideArtWork, GuideArtManage, LibraryTabs, VersionUpdatePanel, gateAllowsMain,
     ComponentRepairDialog, componentCompatible,
     dshCompatibilityLabel, dshCompatNotice, dshCompatPairKey, readDshCompatDismissed, writeDshCompatDismissed,
+    readPageNoticesDismissed, writePageNoticesDismissed, pageNoticeKey, snowToggleReminder,
     formatAmount, formatBytes, formatSize, withoutLibrary,
     readGatePassedVersion, writeGatePassedVersion,
+    migrationPrompt, shouldShowOnboardingGuide, shouldHoldForOnboardingCatalog, newLibraryFromCatalog,
+    readOnboardingGuideDone, writeOnboardingGuideDone, readOnboardingPendingLibrary, writeOnboardingPendingLibrary,
   } = plugin.__test;
   const propsOf = (result) => result[1] || {};
   const textOf = (node) => {
@@ -499,6 +509,10 @@ try {
     if (Array.isArray(node)) return node.slice(2).map((child) => textOf(child)).join('');
     return '';
   };
+
+  assert.equal(snowToggleReminder(true), '已开启下雪彩蛋：建议切换到深色背景，雪花会更明显',
+    'turning on the snow easter egg should remind the user to switch to a dark background');
+  assert.equal(snowToggleReminder(false), '', 'turning the snow easter egg off should stay silent');
 
   assert.equal(gateAllowsMain({ pluginVersion: '1.0.0', passedVersion: '', aligned: false }), false,
     'an unconfirmed version with incomplete tools must keep the onboarding gate');
@@ -600,6 +614,15 @@ try {
       if (node[1] && typeof node[1] === 'object' && !Array.isArray(node[1]) && typeof node[1].className === 'string') out.push(node);
       for (const child of node) {
         if (Array.isArray(child)) collectNodes(child, out);
+      }
+    }
+    return out;
+  };
+  const collectComponents = (node, out = []) => {
+    if (Array.isArray(node)) {
+      if (typeof node[0] === 'function') out.push(node);
+      for (const child of node) {
+        if (Array.isArray(child)) collectComponents(child, out);
       }
     }
     return out;
@@ -1088,6 +1111,70 @@ try {
       'Dismissal should still work in session memory when local storage is unavailable');
   }
 
+  // Persistent page reminders (duplicates, offline libraries, refresh failures, catalog warnings) are closable.
+  {
+    assert.ok(source.includes("const PAGE_NOTICE_DISMISSED_KEY = 'omicsds.dismissedPageNotices';")
+      && source.includes('function readPageNoticesDismissed()')
+      && source.includes('function writePageNoticesDismissed(')
+      && source.includes('function pageNoticeKey(kind, details)')
+      && source.includes('const [dismissedPageNotices, setDismissedPageNotices] = React.useState(() => readPageNoticesDismissed());')
+      && source.includes('const dismissPageNotice = React.useCallback((key) => {')
+      && source.includes('writePageNoticesDismissed(next);')
+      && source.includes('const duplicateNoticeKey = pageNoticeKey(')
+      && source.includes('const offlineNoticeKey = pageNoticeKey(')
+      && source.includes('const refreshErrorNoticeKey = state.error && datasets.length ? pageNoticeKey(')
+      && source.includes('const catalogWarningNotices = (cat.warnings || [])')
+      && source.includes('function DismissibleNotice({ text, onDismiss })')
+      && source.includes('const dismissibleNotice = (key, text) => {')
+      && source.includes("className: 'od-notice od-notice-warn od-page-notice', role: 'status'")
+      && source.includes("className: 'od-notice-dismiss'")
+      && source.includes("'aria-label': '关闭提醒', title: '关闭提醒'")
+      && source.includes('dupCount ? dismissibleNotice(duplicateNoticeKey, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null')
+      && source.includes('offline.length ? dismissibleNotice(offlineNoticeKey, `离线库：')
+      && source.includes('dismissibleNotice(refreshErrorNoticeKey, `刷新目录失败：')
+      && source.includes('catalogWarningNotices.map((warning) => dismissibleNotice(warning.key, warning.text))')
+      && source.includes('.od-page-notice {')
+      && source.includes('.od-notice-dismiss {')
+      && source.includes('.od-notice-dismiss:focus-visible {'),
+    'Persistent page reminders should render a closable button and remember dismissals by notice signature');
+    assert.equal(pageNoticeKey('offline', ['LIB-B', 'LIB-A']), 'offline:LIB-A|LIB-B',
+      'Notice signatures should not depend on library ordering');
+    assert.notEqual(pageNoticeKey('duplicates', ['group-a']), pageNoticeKey('duplicates', ['group-a', 'group-b']),
+      'A changed duplicate set should surface the reminder again');
+    const store = new Map();
+    globalThis.window.localStorage = {
+      getItem(key) { return store.has(key) ? store.get(key) : null; },
+      setItem(key, value) { store.set(key, String(value)); },
+      removeItem(key) { store.delete(key); },
+    };
+    assert.deepEqual(readPageNoticesDismissed(), [], 'No page reminder is dismissed before the user closes one');
+    const duplicateKey = pageNoticeKey('duplicates', ['group-a']);
+    writePageNoticesDismissed([duplicateKey]);
+    assert.deepEqual(JSON.parse(store.get('omicsds.dismissedPageNotices')), [duplicateKey]);
+    assert.deepEqual(readPageNoticesDismissed(), [duplicateKey]);
+    writePageNoticesDismissed(Array.from({ length: 40 }, (_, i) => `warning:${i}`));
+    assert.equal(readPageNoticesDismissed().length, 32, 'Dismissed notice keys should be capped');
+    assert.equal(readPageNoticesDismissed()[0], 'warning:8');
+    delete globalThis.window.localStorage;
+    assert.equal(readPageNoticesDismissed().length, 32, 'Dismissals should remain in session memory without local storage');
+    const calls = [];
+    const notice = DismissibleNotice({
+      text: '发现 1 组跨库重复数据集；不会自动合并或删除。',
+      onDismiss: () => calls.push('dismiss'),
+    });
+    assert.equal(propsOf(notice).className, 'od-notice od-notice-warn od-page-notice');
+    assert.equal(propsOf(notice).role, 'status');
+    assert.ok(allText(notice).includes('发现 1 组跨库重复数据集'));
+    const dismissButton = collectNodes(notice).find((node) => propsOf(node).className === 'od-notice-dismiss');
+    assert.ok(dismissButton && dismissButton[0] === 'button' && propsOf(dismissButton).type === 'button'
+      && propsOf(dismissButton)['aria-label'] === '关闭提醒'
+      && propsOf(dismissButton).title === '关闭提醒'
+      && typeof propsOf(dismissButton).onClick === 'function',
+    'the reminder should render a keyboard-accessible close button with a clear label');
+    propsOf(dismissButton).onClick();
+    assert.deepEqual(calls, ['dismiss'], 'clicking close should invoke the dismissal callback');
+  }
+
   // Install success transition, library management and canonical size units.
   {
     const successView = InstallSuccess({ status: syncedStatus, onEnter() {} });
@@ -1120,6 +1207,32 @@ try {
     && source.includes('此操作只删除插件中的库注册，不删除完整库')
     && source.includes("api('/library/unregister'"),
     'Library management should be borderless, list registered libraries, and warn that deletion only removes the plugin registration');
+  {
+    const purgeSource = source.slice(source.indexOf('const purgeLibraryCompletely = async'), source.indexOf('const chooseFolder = async'));
+    assert.ok(purgeSource.includes("api('/library/delete'")
+      && purgeSource.includes('confirm_name: expectedName')
+      && purgeSource.includes("String(confirmName || '').trim() !== expectedName")
+      && purgeSource.includes('库名称确认不一致，未执行完全删除')
+      && purgeSource.includes('withoutLibrary(catalogMemory || state.catalog, libraryId)')
+      && purgeSource.includes('已完全删除库：${target.name || target.id}（库目录与全部数据已永久删除）')
+      && purgeSource.includes('无法完全删除库：${err?.message || String(err)}'),
+    'Complete library deletion should require the exact confirmed name and only remove the local catalog entry after the Host API succeeds');
+    assert.ok(source.includes("role: 'radiogroup'") && source.includes("'aria-label': '删除方式'")
+      && source.includes('仅删除注册（保留数据）') && source.includes('完全删除库')
+      && source.includes('不会进入回收站，无法恢复') && source.includes('永久删除整个库目录与全部数据')
+      && source.includes('id: \'od-delete-confirm-name\'') && source.includes('od-delete-confirm-input')
+      && source.includes('const purgeReady = !isPurge || typedConfirm.trim() === confirmTarget;')
+      && source.includes('disabled: actionBusy || !purgeReady')
+      && source.includes('必须完整输入库名称后，「永久删除库」按钮才会启用。')
+      && source.includes('purgeLibraryCompletely(confirmLib.id, confirmTarget)'),
+    'Library deletion should offer explicit registration-only and complete-delete modes, with typed-name confirmation required for the irreversible option');
+    assert.ok(source.includes("className: 'od-delete-modes'")
+      && source.includes("className: `od-delete-mode od-delete-mode-danger${deleteMode === 'purge' ? ' od-delete-mode-on' : ''}`")
+      && source.includes('.od-delete-mode-danger.od-delete-mode-on {')
+      && source.includes(".od-delete-mode:focus-visible {")
+      && source.includes('.od-delete-confirm-input { width: 100%; }'),
+    'The delete-mode selector should have visible selected states, keyboard focus, and a full-width confirmation input');
+  }
   {
     const removed = withoutLibrary({
       libraries: [{ id: 'LIB-A' }, { id: 'LIB-B' }],
@@ -1189,7 +1302,212 @@ try {
   });
   assert.equal(textOf(failed[0][2]), '重试下载');
   assert.equal(propsOf(failed[0]).disabled, true, 'offline retry stays disabled');
-  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename, About page, privacy, feedback, developer contact');
+
+  // Newcomer loop: illustrated guide, state-driven visibility, prompt hand-off and completion notice.
+  {
+    const store = new Map();
+    globalThis.window.localStorage = {
+      getItem(key) { return store.has(key) ? store.get(key) : null; },
+      setItem(key, value) { store.set(key, String(value)); },
+      removeItem(key) { store.delete(key); },
+    };
+    assert.equal(readOnboardingGuideDone(), false, 'a fresh install starts with the newcomer guide not yet done');
+    assert.equal(readOnboardingPendingLibrary(), '', 'no guided library is pending before one is added');
+    writeOnboardingGuideDone(true);
+    writeOnboardingPendingLibrary('LIB-1');
+    assert.equal(store.get('omicsds.onboardingGuideDone'), '1');
+    assert.equal(store.get('omicsds.onboardingPendingLibraryId'), 'LIB-1');
+    assert.equal(readOnboardingGuideDone(), true);
+    assert.equal(readOnboardingPendingLibrary(), 'LIB-1');
+    writeOnboardingGuideDone(false);
+    writeOnboardingPendingLibrary('');
+    assert.equal(store.has('omicsds.onboardingGuideDone'), false);
+    assert.equal(store.has('omicsds.onboardingPendingLibraryId'), false);
+    delete globalThis.window.localStorage;
+    assert.equal(readOnboardingGuideDone(), false, 'guide state degrades safely without local storage');
+    writeOnboardingGuideDone(true);
+    assert.equal(readOnboardingPendingLibrary(), '');
+  }
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: false, catalogResolved: true, libraryCount: 0 }),
+    true,
+    'a new user with no libraries should see the illustrated guide after the component gate',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: false, catalogResolved: true, libraryCount: 1 }),
+    false,
+    'a user who already registered a library must go straight to the main panel',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: true, catalogResolved: true, libraryCount: 0 }),
+    false,
+    'once done or skipped the automatic guide must not return',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: true, forced: true, libraryCount: 2 }),
+    true,
+    'the guide can be reopened manually from the tutorial even when libraries already exist',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: false, catalogResolved: false, libraryCount: 0 }),
+    false,
+    'the guide waits for the catalog before choosing between new and existing users',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: false, guideDone: false, forced: true, libraryCount: 0 }),
+    false,
+    'the component gate always comes before the guide',
+  );
+  assert.equal(
+    shouldShowOnboardingGuide({ gateReady: true, guideDone: false, catalogResolved: true, libraryCount: 0, hasError: true }),
+    false,
+    'a catalog error should not trap the user in the guide',
+  );
+  assert.equal(
+    shouldHoldForOnboardingCatalog({ gateReady: true, guideDone: false, catalogResolved: false }),
+    true,
+    'newcomers should not see the final welcome before the catalog decides whether the guide applies',
+  );
+  assert.equal(
+    shouldHoldForOnboardingCatalog({ gateReady: true, guideDone: false, forced: true, catalogResolved: false }),
+    false,
+    'a forced guide does not wait for the catalog',
+  );
+  assert.equal(
+    shouldHoldForOnboardingCatalog({ gateReady: true, guideDone: true, catalogResolved: false }),
+    false,
+    'returning users are not delayed by the guide decision',
+  );
+  {
+    const libs = [
+      { id: 'A', name: 'Alpha', path: 'G:\\Alpha' },
+      { id: 'B', name: 'New Lib', path: 'G:\\New' },
+    ];
+    assert.equal(newLibraryFromCatalog(libs, { path: 'g:\\new', name: 'ignored', knownIds: new Set(['A']) }).id, 'B',
+      'the added library should be matched by path even when its name was edited during creation');
+    assert.equal(newLibraryFromCatalog(libs, { path: '', name: 'New Lib', knownIds: new Set(['A']) }).id, 'B',
+      'the added library should fall back to its display name');
+    assert.equal(newLibraryFromCatalog(libs, { path: 'G:\\unknown', name: 'Unknown', knownIds: new Set(['A']) }).id, 'B',
+      'the only newly appeared library should still be recognised');
+    assert.equal(newLibraryFromCatalog(libs, { path: 'G:\\unknown', name: 'Unknown', knownIds: new Set(['A', 'B']) }), null,
+      'a library that was already known must not be treated as newly added');
+  }
+  const prompt = migrationPrompt({ name: 'My Library', path: 'G:\\Omics\\My Lib' });
+  assert.equal(prompt, '/omicsds 我需要你帮我整理并迁移录入一些组学数据集',
+    'the hand-off prompt should stay short and generic instead of embedding library identity or workflow instructions');
+  assert.equal(migrationPrompt({ name: '', path: '' }), prompt,
+    'the prompt should not depend on library metadata');
+  {
+    const guideSteps = [0, 1, 2].map((step) => OnboardingGuide({
+      step, hasLibraries: false, onStep() {}, onCreate() {}, onRegister() {}, onDismiss() {},
+    }));
+    const guideTexts = guideSteps.map((view) => allText(view));
+    assert.ok(guideTexts[0].includes('初次使用') && guideTexts[0].includes('建库，再把数据迁进来'),
+      'guide step 1 should cover first use, library creation and migration');
+    assert.ok(guideTexts[1].includes('对话中工作') && guideTexts[1].includes('查询、核对与整理'),
+      'guide step 2 should cover working in the conversation');
+    assert.ok(guideTexts[2].includes('可视化管理') && guideTexts[2].includes('回到 DSH 插件'),
+      'guide step 3 should cover visual management back in the plugin');
+    assert.ok(guideTexts[0].includes('新建我的第一个库') && guideTexts[0].includes('登记已有库')
+      && guideTexts[0].includes('暂时跳过'),
+    'the newcomer guide should offer the plugin-first create/register actions and a skip option');
+    assert.ok(guideTexts[0].includes('请你确认目标库'),
+      'the guide should say that an existing library is suggested first and only used after the user confirms it');
+    assert.ok(guideTexts[0].includes('进阶') && guideTexts[0].includes('确认路径和名称'),
+      'creating a library directly in chat should be presented as an advanced path that still confirms path and name');
+    const artComponents = guideSteps.map((view) => collectComponents(view).find((node) => /^GuideArt/.test(node[0].name)));
+    assert.deepEqual(artComponents.map((node) => node[0].name), ['GuideArtIngest', 'GuideArtWork', 'GuideArtManage'],
+      'each guide step should render its own dedicated illustration component');
+    for (const [index, Art] of [GuideArtIngest, GuideArtWork, GuideArtManage].entries()) {
+      const svg = Art();
+      assert.equal(propsOf(svg).className, 'od-guide-art');
+      assert.equal(propsOf(svg).viewBox, '0 0 360 220');
+      assert.ok(typeof propsOf(svg)['aria-label'] === 'string' && propsOf(svg)['aria-label'].length > 8,
+        'each guide illustration needs a descriptive accessible label');
+      const shapes = collectNodes(svg).filter((node) => ['rect', 'circle', 'ellipse', 'path', 'text'].includes(node[0]));
+      assert.ok(shapes.length >= 15, `guide illustration ${index + 1} should be a real drawing (found ${shapes.length} shapes)`);
+    }
+    const advancedGuide = OnboardingGuide({
+      step: 2, hasLibraries: true, onStep() {}, onCreate() {}, onRegister() {}, onDismiss() {},
+    });
+    assert.ok(allText(advancedGuide).includes('新建一个库') && allText(advancedGuide).includes('返回')
+      && !allText(advancedGuide).includes('暂时跳过'),
+    'a reopened guide with existing libraries should offer return instead of newcomer skip wording');
+    assert.ok(collectNodes(advancedGuide).some((node) => propsOf(node).className === 'od-guide-tab od-guide-tab-on'
+      && propsOf(node)['data-guide-step'] === 'manage'),
+    'the active guide step should be marked in the step rail');
+  }
+  {
+    const lib = { id: 'LIB-A', name: 'My Library', path: 'G:\\Omics\\My Library', online: true };
+    const next = ReadyNextStep({ mode: 'create', library: lib, onEnter() {} });
+    const nextText = allText(next);
+    assert.ok(nextText.includes('准备就绪') && nextText.includes('库已建好') && nextText.includes('My Library')
+      && nextText.includes('G:\\Omics\\My Library') && nextText.includes('进入 OmicsDS'),
+    'creating a first library should lead to a ready-to-continue hand-off that names the target library');
+    assert.ok(nextText.includes('新开一个对话') && nextText.includes('经你确认后再迁移')
+      && nextText.includes('请你确认目标库') && nextText.includes('自动显示'),
+    'the hand-off should explain the conversation step, explicit confirmation and automatic plugin refresh');
+    assert.ok(collectNodes(next).some((node) => propsOf(node).className === 'od-btn od-btn-primary od-ready-enter'
+      && typeof propsOf(node).onClick === 'function'),
+    'the hand-off should keep an explicit enter action for visual management');
+    const registered = ReadyNextStep({ mode: 'register', library: lib, onEnter() {} });
+    assert.ok(allText(registered).includes('库已登记') && !allText(registered).includes('库已建好'),
+      'registering an existing library should use its own ready wording');
+    const card = MigrationPromptCard({ library: lib });
+    const cardText = allText(card);
+    assert.ok(cardText.includes('去对话里迁移或录入数据') && cardText.includes('/omicsds 我需要你帮我整理并迁移录入一些组学数据集')
+      && cardText.includes('Agent 会先请你确认目标库，再问你旧数据的位置')
+      && !cardText.includes('「My Library」') && !cardText.includes('请我确认要用它'),
+    'the prompt card should expose the short generic prompt as selectable text and explain that the Agent will ask for the target library and old data location');
+    assert.ok(collectNodes(card).some((node) => typeof node[0] === 'function'
+      && node[0].name === 'CopyPromptButton'
+      && propsOf(node).className === 'od-promptcard-copy'),
+    'the prompt card should include the copy action next to the prompt');
+  }
+  {
+    const copySource = source.slice(source.indexOf('function CopyPromptButton('), source.indexOf('function MigrationPromptCard('));
+    assert.ok(copySource.includes('copyTextToClipboard(prompt)')
+      && copySource.includes("state === 'ok' ? '已复制'")
+      && copySource.includes("'aria-live': 'polite'")
+      && copySource.includes("setTimeout(() => setState('idle'), 2200)"),
+    'copying the prompt should use the clipboard helper and report success or failure accessibly');
+    assert.ok(source.includes('function GuideArtIngest(') && source.includes('function GuideArtWork(')
+      && source.includes('function GuideArtManage(') && source.includes("viewBox: '0 0 360 220'"),
+    'the three guide illustrations should remain inline SVG artwork');
+    assert.ok(source.includes('h(OnboardingGuide, {') && source.includes('h(ReadyNextStep, {')
+      && source.includes("h(MigrationPromptCard, { library: guideLibrary, className: 'od-empty-prompt' })"),
+    'the guide, ready hand-off and empty-library prompt should all be wired into the client');
+    const guideReturn = source.indexOf('if (onboardingGuideVisible) {');
+    const nextStepReturn = source.indexOf('if (onboardingNextStep) {');
+    const welcomeReturn = source.indexOf('if (installSuccess && gatePassedForVersion) {');
+    assert.ok(guideReturn > 0 && guideReturn < nextStepReturn && nextStepReturn < welcomeReturn,
+      'the gate should be followed by the guide, then the library hand-off, then the final welcome');
+    assert.ok(source.includes('onboardingCatalogPending') && source.includes('正在准备新手引导…')
+      && source.includes('onboardingGuideVisible') && source.includes('onboardingNextStep'),
+    'guide and hand-off visibility should be state-driven before the main panel');
+    assert.ok(source.includes('pendingLibraryAddRef.current = pendingAdd;')
+      && source.includes('const found = newLibraryFromCatalog(libraries, pending);')
+      && source.includes('setOnboardingNextStep({ mode: pending.mode, library: found });')
+      && source.includes('writeOnboardingPendingLibrary(found.id);')
+      && source.includes('已检测到「${target.name || target.id}」录入了 ${count} 个数据集，可以开始可视化管理了'),
+    'adding a library should advance the guide from the real catalog and close the loop once datasets arrive');
+    assert.ok(source.includes('if (!gateReady || !catalogResolved || state.error || guideForced || guideDone) return;')
+      && source.includes('onClick: openGuide') && source.includes('重新查看新手引导')
+      && source.includes('查看新手引导'),
+    'existing-library users should skip the automatic guide and be able to reopen it from the tutorial or empty state');
+    assert.ok(source.includes('在对话里让 Agent 迁移或录入后，回到插件会自动显示。')
+      && source.includes('完成后回到插件会自动显示') && !source.includes('刷新即可看到'),
+    'empty-library and tutorial copy should describe automatic refresh instead of asking for a manual refresh');
+    assert.ok(source.includes('function MigrationPromptCard(') && source.includes('function ReadyNextStep(')
+      && source.includes("id: 'od-guide-title'") && source.includes("id: 'od-ready-title'"),
+    'guide and ready pages should have accessible labelled headings');
+    assert.ok(source.includes('.od-guide-art .ia-brand { fill: var(--dsw-alias-brand-primary); }')
+      && source.includes('.od-guide-art .ia-success-soft {')
+      && source.includes("grid-template-columns: repeat(3, minmax(0, 1fr))")
+      && source.includes(".od-guide-panel { grid-template-columns: 1fr;"),
+    'SVG illustrations should use theme-adaptive fills and responsive layouts');
+  }
+  console.log('client UI contract ok: adaptive theme tokens, detail nav row, in-flight actions, touch rename, About page, privacy, feedback, developer contact, illustrated newcomer onboarding');
 } finally {
   delete globalThis.__OMICSDS_CLIENT_TEST__;
   delete globalThis.window;

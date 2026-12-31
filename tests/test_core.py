@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -14,10 +15,10 @@ from openpyxl import load_workbook
 from omicsds.assets import add_derived_asset
 from omicsds.catalog import load_catalog, refresh_catalog, resolve_dataset, search_datasets
 from omicsds.edit import DatasetEditError, update_dataset_metadata
-from omicsds.library import LibraryError, create_library, inspect_library, register_library, rename_library, unregister_library
+from omicsds.library import LibraryError, create_library, delete_library, inspect_library, register_library, rename_library, unregister_library
 from omicsds.migrate import build_migration_plan, write_plan
 from omicsds.project import ProjectAuditError, audit_project, write_project_audit
-from omicsds.registry import catalog_cache_path, load_registry, registry_path
+from omicsds.registry import catalog_cache_path, load_registry, registry_path, save_registry
 from omicsds.transfer import TransferError, _copy_one_file, apply_migration, verify_library
 from omicsds.util import dump_yaml, load_yaml, long_path, remove_tree, write_json
 
@@ -274,6 +275,131 @@ class LibraryAndCatalogTest(unittest.TestCase):
         self.assertEqual(len(load_registry(self.home)["libraries"]), 2)
         with self.assertRaises(LibraryError):
             unregister_library(lib_id, home=self.root / "missing-home")
+
+    def test_delete_library_completely_removes_directory_and_registration(self):
+        from omicsds import cli
+
+        first = create_library(self.lib, "Full Delete Library", home=self.home)
+        lib_id = first["library"]["id"]
+        other = self.root / "OtherLibraryKeep"
+        second = create_library(other, "Other Keep", home=self.home)
+        other_id = second["library"]["id"]
+        dataset_dir = add_dataset(self.lib, "public", "SYN-DELETE-LIB", title="Deleted with library")
+        (dataset_dir / "payload.bin").write_bytes(b"\x00\x01payload")
+        (dataset_dir / "readonly.txt").write_text("read only", encoding="utf-8")
+        os.chmod(dataset_dir / "readonly.txt", 0o444)
+        add_asset(self.lib, "SYN-ASSET-DELETE", "SYN-DELETE-LIB")
+        refresh_catalog(self.home)
+
+        # Dry-run validates the target and changes nothing.
+        preview = delete_library(lib_id, dry_run=True, home=self.home)
+        self.assertTrue(preview["dry_run"])
+        self.assertTrue(preview["would_delete"])
+        self.assertFalse(preview["deleted"])
+        self.assertFalse(preview["unregistered"])
+        self.assertTrue(self.lib.exists())
+        self.assertEqual(len(load_registry(self.home)["libraries"]), 2)
+
+        # A wrong or missing confirmation name never deletes files.
+        for bad_name in ("", "wrong name"):
+            with self.assertRaises(LibraryError):
+                delete_library(lib_id, confirm_name=bad_name, home=self.home)
+            self.assertTrue(self.lib.exists())
+            self.assertEqual(len(load_registry(self.home)["libraries"]), 2)
+
+        # The CLI layer requires --yes for an actual deletion.
+        with self.assertRaises(LibraryError):
+            cli._cmd_library(SimpleNamespace(
+                library_command="delete", id=lib_id, confirm_name="Full Delete Library",
+                dry_run=False, yes=False, json=True, home=self.home,
+            ))
+        self.assertTrue(self.lib.exists())
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = cli._cmd_library(SimpleNamespace(
+                library_command="delete", id=lib_id, confirm_name="Full Delete Library",
+                dry_run=False, yes=True, json=True, home=self.home,
+            ))
+        self.assertEqual(rc, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertTrue(payload["deleted"])
+        self.assertTrue(payload["unregistered"])
+        self.assertFalse(payload["contents_preserved"])
+        self.assertFalse(payload["dry_run"])
+
+        self.assertFalse(self.lib.exists())
+        self.assertTrue(other.exists())
+        registry = load_registry(self.home)
+        self.assertEqual([lib["id"] for lib in registry["libraries"]], [other_id])
+        updated = load_catalog(self.home)
+        self.assertEqual([lib["id"] for lib in updated["libraries"]], [other_id])
+        self.assertEqual(updated["datasets"], [])
+        self.assertEqual(updated["assets"], [])
+
+        with self.assertRaises(LibraryError):
+            delete_library(lib_id, confirm_name="Full Delete Library", home=self.home)
+        with self.assertRaises(LibraryError):
+            unregister_library(lib_id, home=self.home)
+
+    def test_delete_library_guards_offline_downloads_marker_protected_paths_and_overlap(self):
+        first = create_library(self.lib, "Guarded Library", home=self.home)
+        lib_id = first["library"]["id"]
+        marker_file = self.lib / ".omics-library" / "library.yaml"
+
+        # Unfinished download jobs block complete deletion.
+        jobs_dir = self.home / "download-jobs"
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        job_file = jobs_dir / "dl-delete-guard.json"
+        write_json(job_file, {
+            "schema": "omics-download-job/v1", "id": "dl-delete-guard", "library_id": lib_id,
+            "dataset_id": "SYN-GUARD", "component_ids": ["c1"], "status": "running",
+        })
+        with self.assertRaises(LibraryError) as raised:
+            delete_library(lib_id, confirm_name="Guarded Library", home=self.home)
+        self.assertIn("下载任务", str(raised.exception))
+        self.assertTrue(self.lib.exists())
+        job_file.unlink()
+
+        # A marker whose ID differs from the registry is never trusted.
+        marker = load_yaml(marker_file) or {}
+        marker["id"] = "LIB-MISMATCH"
+        dump_yaml(marker_file, marker)
+        with self.assertRaises(LibraryError):
+            delete_library(lib_id, confirm_name="Guarded Library", home=self.home)
+        self.assertTrue(self.lib.exists())
+        marker["id"] = lib_id
+        dump_yaml(marker_file, marker)
+
+        # Never delete a directory that contains the user's home directory.
+        with mock.patch("omicsds.library.Path.home", return_value=self.lib):
+            with self.assertRaises(LibraryError):
+                delete_library(lib_id, confirm_name="Guarded Library", home=self.home)
+        self.assertTrue(self.lib.exists())
+
+        # An offline/unplugged library is left registered and untouched.
+        moved = self.root / "MovedOfflineLibrary"
+        self.lib.rename(moved)
+        with self.assertRaises(LibraryError) as raised:
+            delete_library(lib_id, confirm_name="Guarded Library", home=self.home)
+        self.assertIn("库目录不存在", str(raised.exception))
+        self.assertEqual(len(load_registry(self.home)["libraries"]), 1)
+        moved.rename(self.lib)
+
+        # A second registered library nested inside the target blocks deletion.
+        nested = self.lib / "datasets" / "nested-registered-library"
+        nested.mkdir(parents=True)
+        registry = load_registry(self.home)
+        registry["libraries"].append({
+            "id": "LIB-NESTED-OTHER", "name": "Nested Other", "path": str(nested),
+            "added_at": "2026-01-01T00:00:00+08:00",
+        })
+        save_registry(registry, self.home)
+        with self.assertRaises(LibraryError) as raised:
+            delete_library(lib_id, confirm_name="Guarded Library", home=self.home)
+        self.assertIn("重叠", str(raised.exception))
+        self.assertTrue(self.lib.exists())
+        self.assertEqual(len(load_registry(self.home)["libraries"]), 2)
 
     def test_cli_pythonw_null_streams_do_not_crash(self):
         import sys

@@ -1,7 +1,7 @@
 ---
 name: omicsds
-description: "OmicsDS 本地组学数据管理助理。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要登记、下载、删除/恢复、收尾整理数据时使用。不负责联网找候选数据集；下载按组件运行时来源或已登记静态直链清单；任何删除、移动或覆盖都先预览并经用户明确确认。"
-version: 1.1.0
+description: "OmicsDS 本地组学数据管理助理。当你在组学项目中提到数据集/数据管理，想查看本地有哪些数据、作者提供了哪些文件、以前有没有可复用产出，或要新建/登记库、把旧数据迁移或整理进库、登记、下载、删除/恢复、收尾整理数据时使用。不负责联网找候选数据集；下载按组件运行时来源或已登记静态直链清单；任何删除、移动或覆盖都先预览并经用户明确确认。"
+version: 1.1.1
 ---
 
 # OmicsDS 数据管理助理（omicsds）
@@ -14,10 +14,20 @@ version: 1.1.0
 - **不负责**：联网找候选数据集（由 Agent 的其他检索技能完成）；不擅自修改原始数据、删除或移动文件。下载与删除功能只在用户明确要求、且完成必要核对与确认后使用。
 - 只在需要时读取必要的信息；回答简洁，优先用表格和一屏摘要。
 
+## 与插件配合的默认路径
+
+- 新手推荐顺序：先打开一次 DSH 的 OmicsDS 插件完成组件安装/首次门禁，并在插件里新建一个空库（或登记已有库）；随后到对话里用 `/omicsds` 让 Agent 盘点数据、给出迁移计划，经用户确认后迁移或录入；完成后再回到插件做可视化管理。
+- 不要默认引导新手跳过插件、直接在对话里建库；直接新建或登记库是进阶用法，同样必须先取得用户对路径与名称的明确确认。
+- 插件与对话共享同一份本机状态（`registry.yaml` / `catalog.json`，位于 `%LOCALAPPDATA%\OmicsDS`、`~/.local/share/omicsds` 或 `OMICSDS_HOME`）。用户在插件里新建的库会立即出现在 `omicsds library status --json` 中；在对话中完成的新建、迁移、录入或整理会写回同一份状态，回到插件会自动同步显示。不要另建一份注册表或缓存。
+
 ## 每次被调用时先做
 
 1. **读项目状态**（若存在）：查看当前项目里的 `project.yaml`、`datasets.yaml`，了解已选数据集、来源 bundle、本地离线副本、未决问题。保留你不认识的字段；不要把已确认的决定丢掉。
-2. **确认 CLI**：优先用当前仓库虚拟环境里的 `\.venv\Scripts\omicsds.exe`（若存在），否则使用 PATH 中的 `omicsds`。在 PowerShell 中运行；如果都不可用，告诉用户需要先安装/配置 CLI，不要编造结果。
+2. **确认 CLI**：在 PowerShell 中按以下顺序找到第一个可用的即可：
+   1) 当前仓库虚拟环境里的 `\.venv\Scripts\omicsds.exe`（若存在）；
+   2) 插件托管 CLI：若设置了 `OMICSDS_HOME`，用 `$env:OMICSDS_HOME\runtime\cli-venv\Scripts\omicsds.exe`；否则 Windows 用 `%LOCALAPPDATA%\OmicsDS\runtime\cli-venv\Scripts\omicsds.exe`，macOS/Linux 用 `~/.local/share/omicsds/runtime/cli-venv/bin/omicsds`；
+   3) PATH 中的 `omicsds`。
+   如果都不可用，告诉用户需要先打开一次 DSH 的 OmicsDS 插件完成组件安装或修复（或自行安装 CLI），不要编造结果；不要因为 PATH 中没有 `omicsds` 就断言用户没安装。
 3. **识别当前需求**：用户是在“探索/找本地数据”“查看某数据集”“准备分析并复用已有产出”“下载/登记新数据”“项目收尾”，还是只是随口提到某个数据集？**对话中新出现的相关数据集或数据需求也要处理**；不明确的关键点再问。
 
 ## 与用户讨论和决策：优先调用选择框
@@ -28,6 +38,15 @@ version: 1.1.0
 - 一次只问一个真正需要用户决定的问题；能从本地事实、项目记录或既有规则判断的内容自行判断并说明，不把判断成本转嫁给用户。
 - 收到选择后严格按用户所选执行；用户跳过或未回答时，按推荐项继续并简要说明，不要反复追问。
 - 只有当信息无法用选项表达时（例如需要用户填写路径、长文本或具体名称），才用简短文字请用户自由输入。
+
+## 已有库优先提示，经用户确认后再复用；新建/登记前确认路径与名称
+
+- **先看已登记库**：接手迁移、录入、新建或登记库的请求时，先运行 `omicsds library status --json` 查看本机全部已登记库（包括还没有数据集的空库；`search` 查不到空库，不能只靠 `search`）。再决定目标库。
+- **优先提示已有库，并请用户确认**：用户说“我要迁移到刚在插件里建的库”“迁移进那个库”，或提示词里带有库名/路径时，按名称、ID、路径与 `library status` 结果匹配，**先向用户提示**候选库的名称、ID、路径和在线状态，并请用户明确确认要使用哪个库（推荐项放首位并标注“推荐”）。当提示词很简短、没有指定库（例如插件复制的通用提示词 `/omicsds 我需要你帮我整理并迁移录入一些组学数据集`）时，同样必须先运行 `omicsds library status --json`，把已登记库的名称、ID、路径和在线状态列给用户确认，**不能自行假定或挑选目标库**。即使用户描述与唯一候选高度匹配、本机只有一个库，也必须得到用户的明确确认后才能把它作为目标库继续。**未得到确认（包括用户跳过或未回答）前，不得开始迁移或录入，也不得把候选库当作已选目标。** 有多个候选或匹配不唯一时，用 `ask_user_question` 列出候选让用户选择。确认后使用该库的路径作为 `migrate plan --target` / `migrate apply --library` 的参数。**不得重复调用 `library create`，不得另行登记同路径库。**
+- **匹配不到时**：向用户说明本机没有找到匹配的已登记库，并询问是到插件里新建/登记，还是直接在本对话里新建（进阶；对新手推荐去插件）。只有用户明确选择后，才进入下面的创建/登记确认流程。
+- **执行前必须确认路径与名称**：运行 `omicsds library create` 或 `omicsds library register` 前，必须取得用户对**绝对路径**和**显示名称**的明确确认。不得自行推断或沿用当前目录、用户目录、盘符根目录或任何默认目录，也不得替用户起好名字后直接执行。可以给出明确标注“建议”的路径或名称，但必须等用户明确同意或修改；执行前复述将使用的绝对路径与名称。未确认前不得创建目录、写入库标记或登记，也不得改用文件系统操作绕过。
+- 所有库都是平等的数据位置，不要替用户设定主库、默认库或主从关系。
+- 库的创建/登记、迁移/录入完成后，运行 `omicsds refresh --json` 更新本机目录快照，并明确告诉用户：回到 OmicsDS 插件会自动显示新库与数据集（打开中的插件会自动刷新，无需手动点“刷新”）。只在对话里留下计划或文件而没有完成 refresh 与告知，视为流程没有收尾。
 
 ## 可复用资产（derived asset）的判断与推荐
 
@@ -47,6 +66,8 @@ omicsds library inspect --path <已有库根目录> --json
 omicsds library register --path <已有库根目录> [--name "<库显示名>"]
 omicsds library rename --id <库 ID> --name "<新的库显示名>"
 omicsds library unregister --id <库 ID> --json
+omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --dry-run --json
+omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --yes --json
 omicsds search "关键词" --json
 omicsds show <dataset_id> --json
 omicsds edit <dataset_id> --library <库路径> [--title <名称>] [--data-type <显示类型>] [--assay <实验方法>] [--species <物种>] [--tags <逗号分隔>] [--summary-short <短简介>] [--summary <完整说明>] --json
@@ -76,7 +97,16 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 用户明确要求“删除库/卸载库（仅从插件移除，不删库内容）”时，使用 `omicsds library unregister --id <库 ID> --json`，或在插件库标签行最右侧的「库管理」按钮中选择该库并确认删除库。此操作只移除该库在本机注册表中的登记与本地目录缓存，不删除库目录、`.omics-library` 标记、`INDEX.xlsx`、README 或任何数据文件；执行前向用户展示库名称、ID 与路径并明确说明数据会保留，之后仍可用 `library register` 重新登记。不要用文件删除或手工编辑注册表来代替。
 
-插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、通过单一「添加库」按钮（弹窗内切换新建空库/登记已有库，两种模式都有库名称字段；登记已有库输入或选择路径后通过只读 `library inspect` 预填库内名称，可修改）、与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。库标签行最右侧的「库管理」按钮打开简洁的库管理页，可删除库在插件中的注册（不删除库内容）；有活动/待处理下载任务或同库写入进行中时不允许删除注册。写入任务意图会先保存到本机 `write-jobs/`：若 DSH 在任务完成前退出，重启后不会自动执行，插件会列出待处理操作，由用户选择继续或取消；继续前先核对当前实际状态，删除/清空等破坏性操作会重新展示当前预览并再次确认。`library register --name` 只在名称与库内原名不同时复用重命名流程同步库标记/注册表/README，不改文件夹、库 ID 或数据；`library inspect` 只读不登记不修改。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
+“删除库”有两种语义，不能混用：**仅删除注册（保留数据）** 与 **完全删除库（永久删除磁盘内容）**。用户只说“删掉这个库 / 清理库”、没有说明是否保留数据时，先用 `ask_user_question` 让用户二选一（推荐项放首位并标注“推荐”）：`仅删除注册（保留数据，推荐）` 或 `完全删除库（永久删除库目录与全部数据，不可恢复）`；不要替用户猜，也不要把“删除库”直接当成完全删除。
+
+用户明确选择或要求完全删除库时：
+
+1. 先运行 `omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --dry-run --json` 核对库名称、ID、路径与数据量，向用户展示并明确告知：库目录及其中全部内容（数据集与全部数据文件、可复用资产、回收站、`INDEX.xlsx`、README、`.omics-library` 标记）会被永久删除，不进回收站、不可恢复；同时说明这会同时移除该库在插件中的注册与本地目录缓存。
+2. 取得用户明确确认后，才运行 `omicsds library delete --id <库 ID> --confirm-name "<库显示名称>" --yes --json`。`--confirm-name` 必须与登记的显示名称完全一致；不确定时先运行 `omicsds library status --json` 核对，不得猜测或沿用文件夹名。用户犹豫、只想让库不再显示在插件里、或数据仍需保留时，改用 `omicsds library unregister`。
+3. 完全删除受护栏保护：库离线、库标记 ID 与登记不一致、路径是磁盘根目录/符号链接或目录联接、库目录与其他已登记库重叠、包含用户主目录/当前工作目录/OmicsDS 状态目录，或存在未完成（queued/running/paused/failed）的下载任务时，CLI 会拒绝删除并保留注册。遇到拒绝时如实向用户说明原因并协助处理（例如先完成或移除下载任务、重新连接磁盘、仅移除注册），不要绕过护栏、手工删除目录、编辑 `registry.yaml` 或改用文件管理器/递归删除命令。
+4. 插件「库管理 → 删除库」同样提供「仅删除注册（保留数据）」与「完全删除库」两种模式；选择「完全删除库」时必须输入库名称确认，成功后库目录与注册一并移除，并提示已永久删除。不要让用户在对话里执行未经确认的完全删除。
+
+插件对轻量写入采用“前端乐观更新 + 后台权威写入 + 缓存就地补丁 + 后台单飞任务”：信息编辑、原位重命名、通过单一「添加库」按钮（弹窗内切换新建空库/登记已有库，两种模式都有库名称字段；登记已有库输入或选择路径后通过只读 `library inspect` 预填库内名称，可修改）、与手动刷新均立即返回，不等待数据盘；信息编辑或重命名没有任何字段变化时只退出编辑，不产生后台任务或索引重建；有变化时后台依次持久化并排队重建索引或扫描新库，失败时前端回滚并提示。库标签行最右侧的「库管理」按钮打开简洁的库管理页，可只删除库在插件中的注册（不删除库内容），也可选择「完全删除库」并在输入库名称确认后永久删除库目录及其中全部内容；有活动/待处理下载任务或同库写入进行中时不允许删除。写入任务意图会先保存到本机 `write-jobs/`：若 DSH 在任务完成前退出，重启后不会自动执行，插件会列出待处理操作，由用户选择继续或取消；继续前先核对当前实际状态，删除/清空等破坏性操作会重新展示当前预览并再次确认。`library register --name` 只在名称与库内原名不同时复用重命名流程同步库标记/注册表/README，不改文件夹、库 ID 或数据；`library inspect` 只读不登记不修改。右上角紧凑刷新按钮空闲显示“刷新”，后台任务进行中只显示按钮内加载动画，不使用状态文字。对应的 CLI 快路径为 `omicsds edit ... --defer-index`、`omicsds library register ... --defer-refresh` 与 `omicsds refresh --index-only --library-id <库ID>`；直接运行普通 `omicsds edit` / `library register` 仍会同步刷新全库，适合 Agent 在批处理末尾确保索引一致。
 
 右上角下载图标常驻，点击展开「下载目录」面板，可统一查看任务并暂停、继续、取消或重试；每张下载卡片有常亮浅红底的垃圾桶图标按钮删除该记录（进行中任务需先暂停或取消），面板顶部有浅红底文字按钮「删除全部记录」删除所有记录（保留进行中任务）；有排队/下载任务时图标显示下载动画和进行中数量。回收站入口也始终常驻（有条目时附数量），空回收站也可打开查看；刷新按钮只反映元数据后台任务。下载任务独立于元数据写/索引队列；每个任务开始时自动检测网络环境（`OMICSDS_PROXY` → 标准代理环境变量 → 系统代理；无代理时直连），不弹窗、不需要用户选择代理，也不把端口写死。代理连接失败不会静默改走直连。任务状态和 `.part` 续传分片保留在本机；插件中可手动暂停/继续/取消下载：普通下载阶段会安全停止，取消会清理暂存分片与任务记录；若暂停/取消请求恰在最后写入元数据的提交阶段到达，不会强杀写入，而是等待提交完成并如实显示结果。若下载已完成但目录刷新失败，任务保留“目录待刷新/刷新失败”状态，可点右上角刷新重试，不会回退为可再次下载。只有重新打开插件且任务所属库确实在线时才自动续传；库离线、任务已暂停、失败或已取消时不会自动开始。仅当用户当前明确要求下载时使用 `omicsds download`，不要为了“准备好”而批量下载大文件。
 
@@ -140,11 +170,13 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 ## 场景 C：新数据或下载完成
 
+- 接手“把旧数据迁移进库”时，先按“已有库优先提示，经用户确认后再复用；新建/登记前确认路径与名称”核对候选库，并请用户确认目标库；目标库未确认前不要运行 `migrate plan`、`migrate apply` 或其他写操作。用户已在插件中建好库时，也要先提示该库并等用户明确确认后再使用。
+- **录入/迁移前先查全作者文件（必做）**：`components.tsv` 描述作者提供了什么，本地目录与 bundle 只描述已经拿到什么；用户给的本地目录或单个文件只是“待录入内容”，**不是完整组件清单**。在创建数据集记录、写 `components.tsv` 或运行 `ingest` / `migrate apply` 之前，必须调用联网工具核对官方来源（GEO/ENA/SRA/BioProject/PRIDE/ArrayExpress/论文等）中该数据集的全部作者文件与获取方式：系列级补充文件、样本级补充文件、官方归档包，以及关联的 SRA/ENA/BioProject 原始测序 reads（通常应作为独立的 `raw_reads` 或 `raw_fastq` 组件）。本地有的按实际状态登记；确认存在但本地没有的组件必须一并登记为 `not_downloaded`，填写 `source_url`、`download_source_status`、`notes`、可确认的 `download_size_bytes`，并按上文规则登记 `downloads.tsv` / `bulk_source`（原始 reads 用 `study_level_only`，不写逐文件直链，不伪造一键下载）。**不要因为“用户只给了本地文件”“只是测试库或临时库”“本次只录入这个文件”而省略其他组件；登记未下载组件只是元数据，不会下载或复制文件，不需要用户先确认下载。** 只有实际下载或 `ingest` 其他文件时才需要用户明确要求。若官方来源无法访问，明确告诉用户只核实了本地文件、外部核对未完成，不能把数据集宣称为完整；不要编造清单或写假的 `last_checked`。另一个库的同名数据集记录只能作为线索和交叉核对，必须回到官方来源确认，不能直接照抄它或把它当作已完成核对。
 - 公开数据集的标准元数据（标题、论文、作者提供文件清单）必须从 GEO/ENA/PRIDE/ArrayExpress/论文等来源核对；可按需调用其他联网工具，不要猜测。
 - 不完整的信息写 `unknown` 或留空；`not_downloaded` 只用于已确认存在但未下载的组件。
 - 写元数据时按上面的“面向界面的文案约定”同时提供 `summary_short` 与组件的 `purpose_short`（能确认时）；详细证据放进 `summary`/`notes`。这样新登记的数据在插件里默认就是简短可读的介绍与用途。
 - 录入/迁移时按“一个组件一个文件或文件夹”组织本地内容：优先一个组件一个独立 bundle；若同一交付包保留多个组件共用一个 bundle，则每个组件各自占用互不重叠的单个文件或独立文件夹，绝不把父文件夹与其中子文件夹登记成两个组件，也不要让两个组件指向同一文件。实际数据文件保留在 `bundles/<bundle_id>/files/`，不要为了缩短路径随意移动；每个已下载组件按最终落盘位置写 `local_dir`，并逐文件登记 `component_files.tsv` 归属；目录或归属变化后同步更新并 refresh。已有旧数据若目录重叠/嵌套，不自动搬动；先向用户列出涉及的数据集、组件与拆分方案（移入独立文件夹或独立 bundle）及对既有脚本路径的影响，经明确确认后再拆分并更新元数据。
-- **可下载来源登记**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记以下至少一种可下载来源：① 官方 API/目录可按项目、实验或文件编号解析的公开多文件来源，在 `components.tsv` 的可选列 `bulk_source` 写单行 JSON 描述（见下条），下载时由插件解析当前文件清单，不预存逐文件链接；② 其余可确认逐文件直链的来源，登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有可用下载来源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。
+- **可下载来源登记**：登记未下载组件时，除了在 `components.tsv` 写 `local_status=not_downloaded` 与来源链接 `source_url`，还必须核对并登记以下至少一种可下载来源：① 官方 API/目录可按项目、实验或文件编号解析的公开多文件来源，在 `components.tsv` 的可选列 `bulk_source` 写单行 JSON 描述（见下条），下载时由插件解析当前文件清单，不预存逐文件链接；② 其余可确认逐文件直链的来源，登记数据集根目录 `downloads.tsv`，列为 `component_id | path | url | size_bytes | sha256`。`url` 必须是直接文件地址，不能把落地页、查询页或 DOI 页面当直链；`path` 是相对新 bundle `files/` 的安全正斜杠路径，不能以 `/`、盘符或 `..` 开头，也不能含 `.` 段；同一组件内 `path` 不能重复；一个组件可对应多行文件。能从来源确认的 `size_bytes` 与 `sha256` 应填写；不能确认则留空，下载后会计算实际值并写入 manifest，不能编造。没有可用下载来源时保留 `source_url` 并在对话中说明，不要抓取网页猜测直链，也不要创建空的 `downloads.tsv`。所有确认存在的未下载作者组件都必须按本规则登记，不能只登记本次要录入的那个组件。
 - `source_url` 继续表示来源页面，不要求它是直链；不要把仅有的来源页面自动复制为 `downloads.tsv` 的 `url`。
 - 补录既有 `downloads.tsv` 时：从官方 API/目录获取直接文件 URL 与可确认的 `size_bytes`，不得猜测或编造大小与 `sha256`（MD5 不能当 SHA-256），无法确认的 `sha256` 留空；只登记公开可访问文件，受控访问（如 GDC controlled、EGA 需授权）或私有数据不生成直链，保留 `source_url` 并在 `notes` 说明；抽样验证 URL 可达与大小；补录后运行 `omicsds refresh --json` 并确认 catalog 无 `download_manifest_error`。
 - 未纳入 `bulk_source` 运行时批量模式的原始测序 reads 组件（当前主要为 SRA/ENA 按 run 提供的 FASTQ/BAM，如 `raw_reads*`、`raw_fastq*`）仅保留研究级获取信息（GEO/SRA/ENA/BioProject/ENCODE 编号、来源页、核对的 run/文件/大小汇总），不登记逐文件 `downloads.tsv`，插件中这些组件不显示一键下载按钮，保留来源页面链接与预计大小，界面提示从来源页面手动下载或由 Agent 协助下载，下载后可用 `omicsds ingest` 录入；已纳入 `bulk_source` 的 ENCODE 原始 reads 聚合组件由运行时来源解析后下载；原始测序 reads 不存在官方单文件整合包直链，不要把 ENA filereport 的 URL 清单接口当作数据直链。若组件本身就是官方单文件归档或直接文件（如 `GSE..._RAW.tar`、PRIDE 原始质谱 `.raw`、Zenodo 数据包、空间组学原始数据 zip），仍按直接文件登记。
@@ -152,7 +184,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 - **运行时批量来源 `bulk_source`**：`components.tsv` 可选列 `bulk_source` 存单行 JSON（不含制表符/换行），至少包含 `provider`、`expected_file_count`、`expected_bytes`；支持 `pride`（accession=PXD，categories/suffixes 筛选）、`encode`（experiments=ENCSR 列表，可选 include/exclude output categories、output_types、file_formats、assemblies、exclude_accessions）、`gdc`（file_ids 集合，或 manifest_url + exclude_file_names/file_ids + include_manifest_file）、`geo`（series=GSE、scope=gsm_suppl、include_suffixes）、`catlas`（base_url、include_suffixes）。仅登记公开可访问文件；受控、私有、需登录来源不写。运行时解析的文件数或总字节与描述符不符时中止且不写半成品；与 `downloads.tsv` 并存时运行时优先，解析失败记录任务告警后回退静态清单；两者都没有则不显示下载按钮。写入后运行 `omicsds refresh --json`，确认 catalog 暴露 `download_bulk_ready` 与预计文件数/字节；具体编号、实验列表与预计字节由私有审计逐项验证，不写进公开仓库。SRA/ENA 等超大原始 reads 不纳入一键下载，也不写入 `downloads.tsv` 或 `bulk_source` 伪装成一键下载；当前仍按 `study_level_only` 保留来源页与预计大小，界面提示手动或 Agent 协助下载，下载后通过 `omicsds ingest` 录入。
 - 新增、迁移、编辑或手工修改 `dataset.yaml` 后运行 `omicsds refresh --json` 更新目录快照与 `INDEX.xlsx`。打开中的插件会自动检测目录更新并静默刷新，不需要用户再点“刷新”；不要只写 YAML 而不刷新目录。
 - 本地状态口径：`components.tsv` 的 `local_status` 与由此推导的 `local_state` 是登记/推导状态，`dataset.yaml` 中旧的显式 `local_state` 不再覆盖组件事实；`catalog` 会附 `local_verified`（组件）、`local_state_verified`、`last_verified_at`、`verification_warnings`（数据集），其中 `refresh` 只核对活跃组件的内容根（文件或文件夹）是否存在，不逐文件重算哈希；`omicsds verify --hash` 才是完整校验。若界面显示“登记状态待核实/缺文件”，先用 `show`、`verify` 核实实际文件，不要把它直接当作已下载或未下载。
-- 当前迁移路径：先 `migrate plan` 生成只读计划，确认复核项后，仅对确认过的数据集 `migrate apply`；不要跳过复核标记。
+- 当前迁移路径：先 `migrate plan` 生成只读计划，向用户展示计划与复核项并取得确认后，仅对确认过的数据集执行 `migrate apply`；不要跳过复核标记。迁移/录入完成后运行 `omicsds refresh --json`，核对目录快照已包含新库/新数据集，并提醒用户回到 OmicsDS 插件即可看到（插件会自动刷新）。
+- **完成前自检与汇报**：确认 `components.tsv` 已包含全部作者组件（本地已有/已录入的，以及已登记未下载的），且数据集的本地状态真实反映缺失组件（例如还有未下载组件时为 `partial` 而不是 `downloaded`）。向用户汇报时分别列出“已录入/本地已有”和“已登记但未下载的其他组件”（组件名、来源、预计文件数/大小、获取方式），不能只说“其他文件没有本地副本”而不登记；只有全部确认存在的作者组件都已登记，才能称录入/迁移完成。
 - 旧盘原始数据只读；不要修改旧盘源数据。
 
 ## 场景 C2：下载内容、删除内容与回收站（破坏性操作必须确认）
@@ -165,7 +198,7 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 手动或 Agent 协助下载后的组件录入（`ingest`，用于 SRA/ENA 等超大原始 reads 或没有一键来源的本地下载文件；仅在用户要求时执行）：
 
-1. 先确认目标组件为 `not_downloaded`/`unknown`、没有本地 bundle 或 `local_dir`，也没有未完成的下载任务；不要把这类组件写入 `downloads.tsv` 或 `bulk_source` 来伪装成一键下载。
+1. 先按上文“录入/迁移前先查全作者文件（必做）”核对官方来源并补齐数据集记录：`ingest` 只更新你指定的那个组件，不会自动发现、创建或登记其他作者组件。再确认目标组件为 `not_downloaded`/`unknown`、没有本地 bundle 或 `local_dir`，也没有未完成的下载任务；不要把这类组件写入 `downloads.tsv` 或 `bulk_source` 来伪装成一键下载。
 2. 核对下载来源、文件数、大小与可确认的校验值；可先运行 `omicsds ingest <dataset_id> --library <库路径> --component <内容 ID> --source <已下载文件或文件夹> --dry-run --json` 检查路径、组件状态与目标盘空间。`ingest` 默认只读复制，不修改或删除源文件。
 3. 运行 `omicsds ingest <dataset_id> --library <库路径> --component <内容 ID> --source <已下载文件或文件夹> --json`。命令将文件顺序复制到新的 `ing-*` bundle，逐文件计算 SHA-256，写入 `manifest.tsv`、`bundle.yaml`（来源 `local_ingest`）、`component_files.tsv` 文件归属，并原子更新 `components.tsv`、`dataset.yaml`、README 与目录缓存；源文件保留。
 4. 源路径不存在、组件已下载/有进行中或失败任务、目标空间不足时会拒绝且不提交；不要绕过这些校验直接改 manifest/bundle 或覆盖本地内容。需要重新录入时先按删除流程清空该组件本地内容，再重新 `ingest`。
@@ -197,7 +230,8 @@ omicsds project audit --project-dir <项目工作区> --out <报告输出目录>
 
 ## 必须遵守的规则
 
-- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先展示预览、取得用户明确确认才执行；`delete` 必须 `--dry-run` 预览后再 `--yes`，`trash restore` 也要先确认恢复目标，`trash purge` 必须单独确认永久清空。
+- **作者组件必须查全**：在录入、迁移或新建数据集记录之前，必须按官方来源核对全部作者提供的文件/组件（包括未下载的原始 reads、补充表、其他归档等），不能只登记用户本地目录里恰好有的那几个文件，也不能因为其他库已有同名记录就跳过核对或照抄。`components.tsv` 描述作者提供了什么，本地目录/bundle 只描述已经拿到什么；确认存在的每个作者组件都要出现在 `components.tsv` 中，未下载的标 `not_downloaded` 并填写来源与获取方式。登记未下载组件只是元数据，不会下载文件。
+- 原始数据只读；**绝不擅自移动、删除或覆盖**；所有破坏性操作先展示预览、取得用户明确确认才执行；`delete` 必须 `--dry-run` 预览后再 `--yes`，`trash restore` 也要先确认恢复目标，`trash purge` 必须单独确认永久清空；`library delete` 同样先 `--dry-run`、确认库名称并在用户明确确认完全删除后才加 `--yes`（仅移除注册始终用 `library unregister`）。
 - 不编造论文、作者文件清单或本地状态；查不到就写未知/留空。
 - 只把任务相关的信息带回来：不要一次打印全部目录、整份 manifest 或长日志；用 `--json` 后只取需要的字段。
 - 用户没有明确说“清理/删除/移动”时不要做；只做查询和登记。

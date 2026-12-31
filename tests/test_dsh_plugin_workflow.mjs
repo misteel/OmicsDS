@@ -567,7 +567,61 @@ try {
   assert.equal(fs.existsSync(extraMarkerFile), true);
   const repeatedRemove = await invokeJson(removeLibraryRoute, 'POST', { library_id: extraEntry.id });
   assert.equal(repeatedRemove.status, 400);
-  console.log('omicsds DSH host workflow ok: download controls, recycle/purge, offline-gated resume');
+
+  // 11) Completely delete a library: typed name confirmation, guards, and removal of files + registration + cache.
+  const registerAgain = await invokeJson(route('library/register'), 'POST', {
+    path: extraLibrary, name: 'Completely Purge Me',
+  });
+  assert.equal(registerAgain.status, 200, JSON.stringify(registerAgain.payload));
+  await waitCatalogRevision(revision);
+  catalog = await refreshCatalog();
+  const purgeEntry = catalog.libraries.find((item) => item.path === extraLibrary);
+  assert.ok(purgeEntry, 're-registered library appears in catalog');
+  assert.equal(purgeEntry.name, 'Completely Purge Me');
+  const purgeRoute = route('library/delete');
+  assert.ok(purgeRoute, 'library complete-delete route is registered');
+  const mainLibraryRoot = libraryRoot;
+  const purgeMarkerFile = path.join(extraLibrary, '.omics-library', 'library.yaml');
+
+  const missingConfirm = await invokeJson(purgeRoute, 'POST', { library_id: purgeEntry.id });
+  assert.equal(missingConfirm.status, 400, JSON.stringify(missingConfirm.payload));
+  assert.match(missingConfirm.payload.error, /确认|请输入库名称/);
+  const wrongConfirm = await invokeJson(purgeRoute, 'POST', { library_id: purgeEntry.id, confirm_name: 'Wrong Name' });
+  assert.equal(wrongConfirm.status, 400, JSON.stringify(wrongConfirm.payload));
+  assert.match(wrongConfirm.payload.error, /不一致|确认/);
+  assert.equal(fs.existsSync(extraLibrary), true, 'name mismatch leaves the library directory intact');
+  assert.equal(fs.existsSync(purgeMarkerFile), true, 'name mismatch leaves the library marker intact');
+  assert.equal(fs.readFileSync(path.join(home, 'registry.yaml'), 'utf8').includes(purgeEntry.id), true, 'name mismatch keeps registration');
+
+  const purgeGuardFile = path.join(home, 'download-jobs', 'dl-delete-guard.json');
+  fs.writeFileSync(purgeGuardFile, JSON.stringify({
+    schema: 'omics-download-job/v1', id: 'dl-delete-guard', library_id: purgeEntry.id,
+    dataset_id: 'SYN-GUARD', component_ids: ['comp-guard'], status: 'paused',
+    created_at: new Date().toISOString(),
+  }), 'utf8');
+  const blockedPurge = await invokeJson(purgeRoute, 'POST', { library_id: purgeEntry.id, confirm_name: 'Completely Purge Me' });
+  assert.equal(blockedPurge.status, 400, JSON.stringify(blockedPurge.payload));
+  assert.match(blockedPurge.payload.error, /下载任务/);
+  assert.equal(fs.existsSync(extraLibrary), true, 'download guard leaves the library directory intact');
+  fs.unlinkSync(purgeGuardFile);
+
+  const purged = await invokeJson(purgeRoute, 'POST', { library_id: purgeEntry.id, confirm_name: 'Completely Purge Me' });
+  assert.equal(purged.status, 200, JSON.stringify(purged.payload));
+  assert.equal(purged.payload.deleted, true);
+  assert.equal(purged.payload.unregistered, true);
+  assert.equal(purged.payload.contents_preserved, false);
+  assert.equal(fs.existsSync(extraLibrary), false, 'complete deletion removes the whole library directory');
+  assert.equal(fs.existsSync(purgeMarkerFile), false, 'complete deletion removes the library marker');
+  assert.equal(fs.readFileSync(path.join(home, 'registry.yaml'), 'utf8').includes(purgeEntry.id), false, 'complete deletion removes the registration');
+  catalog = await refreshCatalog();
+  assert.equal(catalog.libraries.some((item) => item.id === purgeEntry.id), false, 'complete deletion removes the cached catalog entry');
+  const mainAfterPurge = catalog.libraries.find((item) => item.path === mainLibraryRoot);
+  assert.ok(mainAfterPurge, 'other registered libraries remain after a complete delete');
+  assert.equal(fs.existsSync(mainLibraryRoot), true, 'other library directories remain after a complete delete');
+  const repeatedPurge = await invokeJson(purgeRoute, 'POST', { library_id: purgeEntry.id, confirm_name: 'Completely Purge Me' });
+  assert.equal(repeatedPurge.status, 400, JSON.stringify(repeatedPurge.payload));
+
+  console.log('omicsds DSH host workflow ok: download controls, recycle/purge, offline-gated resume, complete library deletion');
 } finally {
   if (typeof cleanup === 'function') cleanup();
   for (const response of slowResponses) {

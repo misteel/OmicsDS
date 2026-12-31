@@ -2693,6 +2693,35 @@ export function apply(ctx, config = {}) {
       sendJson(res, 200, { ok: true, library_id: libraryId, ...parsed });
     });
 
+    route('POST', `${API}/library/delete`, async (req, res) => {
+      const body = await readJsonBody(req);
+      const libraryId = String(body.library_id || '').trim();
+      const confirmName = String(body.confirm_name || '').trim();
+      if (!libraryId) throw new Error('缺少库 ID');
+      if (!confirmName) throw new Error('请输入库名称以确认完全删除');
+      const catalog = readCache(home);
+      const target = (catalog?.libraries || []).find((item) => item.id === libraryId);
+      if (!target) throw new Error('找不到要删除的库，请刷新后重试');
+      const cli = getCli();
+      if (!cli) throw new Error('未找到 omicsds CLI，无法完全删除库');
+      const activeDownload = readDownloadJobs().some((job) => String(job.library_id || '') === libraryId
+        && ['queued', 'running', 'paused', 'failed'].includes(job.status));
+      if (activeDownload) {
+        throw new Error('该库有进行中、已暂停或待处理的下载任务；请先完成或移除下载任务后再完全删除');
+      }
+      const pendingSameLibrary = (jobRunning && WRITE_KINDS.has(currentJob?.kind) && String(currentJob?.library_id || '') === libraryId)
+        || jobQueue.some((job) => WRITE_KINDS.has(job.kind) && String(job.library_id || '') === libraryId);
+      if (pendingSameLibrary) throw new Error('该库有其他写入操作正在进行，请稍后再试');
+      const stdout = await callCli(cli, [
+        'library', 'delete', '--id', libraryId,
+        '--confirm-name', confirmName, '--yes', '--json',
+      ], home, 30 * 60 * 1000);
+      let parsed = {};
+      try { parsed = JSON.parse(stdout || '{}'); } catch { parsed = {}; }
+      markMutation();
+      sendJson(res, 200, { ok: true, library_id: libraryId, ...parsed });
+    });
+
     route('POST', `${API}/library/register`, async (req, res) => {
       const body = await readJsonBody(req);
       const targetPath = String(body.path || '').trim();

@@ -117,6 +117,66 @@ window.__ModuleLoader__.load({
         /* Session memory still keeps the pass for the current client run. */
       }
     }
+    const ONBOARDING_GUIDE_DONE_KEY = 'omicsds.onboardingGuideDone';
+    const ONBOARDING_PENDING_LIBRARY_KEY = 'omicsds.onboardingPendingLibraryId';
+    function readOnboardingGuideDone() {
+      try {
+        return window.localStorage.getItem(ONBOARDING_GUIDE_DONE_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+    function writeOnboardingGuideDone(done) {
+      try {
+        if (done) window.localStorage.setItem(ONBOARDING_GUIDE_DONE_KEY, '1');
+        else window.localStorage.removeItem(ONBOARDING_GUIDE_DONE_KEY);
+      } catch {
+        /* Session state still remembers the choice for the current client run. */
+      }
+    }
+    function readOnboardingPendingLibrary() {
+      try {
+        return window.localStorage.getItem(ONBOARDING_PENDING_LIBRARY_KEY) || '';
+      } catch {
+        return '';
+      }
+    }
+    function writeOnboardingPendingLibrary(libraryId) {
+      try {
+        if (libraryId) window.localStorage.setItem(ONBOARDING_PENDING_LIBRARY_KEY, String(libraryId));
+        else window.localStorage.removeItem(ONBOARDING_PENDING_LIBRARY_KEY);
+      } catch {
+        /* Completion feedback is best-effort without local storage. */
+      }
+    }
+    // The newcomer path is: create a library in the plugin, migrate/ingest in a
+    // conversation, then manage the result back in the plugin. The guide is
+    // offered only before the first library exists; returning users with
+    // libraries go straight to the main panel and can still reopen it from the
+    // tutorial or the empty state at any time.
+    function shouldShowOnboardingGuide({ gateReady, guideDone, forced = false, catalogResolved = false, libraryCount = 0, hasError = false }) {
+      if (!gateReady) return false;
+      if (forced) return true;
+      if (guideDone || hasError || !catalogResolved) return false;
+      return libraryCount === 0;
+    }
+    function shouldHoldForOnboardingCatalog({ gateReady, guideDone, forced = false, catalogResolved = false, hasError = false }) {
+      return Boolean(gateReady && !guideDone && !forced && !catalogResolved && !hasError);
+    }
+    function newLibraryFromCatalog(libraries, pending) {
+      if (!pending || !Array.isArray(libraries)) return null;
+      const known = pending.knownIds instanceof Set ? pending.knownIds : new Set();
+      const candidates = libraries.filter((lib) => lib && !known.has(lib.id));
+      const targetPath = String(pending.path || '').trim().toLowerCase();
+      const targetName = String(pending.name || '').trim();
+      if (!candidates.length) return null;
+      return candidates.find((lib) => targetPath && String(lib.path || '').trim().toLowerCase() === targetPath)
+        || candidates.find((lib) => targetName && String(lib.name || '').trim() === targetName)
+        || candidates[0];
+    }
+    function migrationPrompt() {
+      return '/omicsds 我需要你帮我整理并迁移录入一些组学数据集';
+    }
     // A gate pass is remembered for the plugin version it was verified for.
     // Once tools are complete and aligned for that version, the welcome gate
     // must not appear again until a different plugin version is loaded.
@@ -157,6 +217,39 @@ window.__ModuleLoader__.load({
       const plugin = String(pluginVersion || '').trim();
       const dsh = String(dshVersion || '').trim();
       return plugin && dsh ? `${plugin}|${dsh}` : '';
+    }
+    const PAGE_NOTICE_DISMISSED_KEY = 'omicsds.dismissedPageNotices';
+    const PAGE_NOTICE_DISMISSED_LIMIT = 32;
+    let pageNoticesDismissedMemory = null;
+    function readPageNoticesDismissed() {
+      if (pageNoticesDismissedMemory !== null) return pageNoticesDismissedMemory;
+      try {
+        const raw = window.localStorage.getItem(PAGE_NOTICE_DISMISSED_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+          ? parsed.filter((key) => typeof key === 'string' && key).slice(-PAGE_NOTICE_DISMISSED_LIMIT)
+          : [];
+      } catch {
+        return [];
+      }
+    }
+    function writePageNoticesDismissed(keys) {
+      const list = (Array.isArray(keys) ? keys : [])
+        .filter((key) => typeof key === 'string' && key)
+        .slice(-PAGE_NOTICE_DISMISSED_LIMIT);
+      pageNoticesDismissedMemory = list;
+      try {
+        window.localStorage.setItem(PAGE_NOTICE_DISMISSED_KEY, JSON.stringify(list));
+      } catch {
+        /* Session memory still remembers dismissed page notices for this client run. */
+      }
+    }
+    function pageNoticeKey(kind, details) {
+      const parts = (Array.isArray(details) ? details : [details])
+        .map((item) => String(item == null ? '' : item).trim())
+        .filter(Boolean)
+        .sort();
+      return `${kind}:${parts.join('|')}`;
     }
     function dshCompatibilityLabel(compat) {
       if (!compat || typeof compat !== 'object') return '';
@@ -1326,7 +1419,7 @@ window.__ModuleLoader__.load({
       { kind: 'line', text: '我们知道，这个管理工具可能还不够完美，仍有不足；但我们会不断进步、持续更新，努力带来更好的体验——这一切都离不开你的支持。' },
       { kind: 'line', text: '如果使用中遇到任何困难或建议，欢迎随时联系开发者，或在 GitHub 上提交 Issue。' },
       { kind: 'line', text: '如果你喜欢这个工具插件，欢迎去 GitHub 为我们点上一颗星，或打赏开发者。' },
-      { kind: 'line', text: '「返回关于」右侧还藏着一个下雪彩蛋开关——打开它再回到插件页，会有一场雪为你慢慢落下。' },
+      { kind: 'line', text: '「返回关于」右侧还藏着一个下雪彩蛋开关——打开它再回到插件页，会有一场雪为你慢慢落下；建议切换到深色背景，雪花会更明显。' },
       { kind: 'line', text: '雪花会悄悄落在按钮、文字与卡片上并渐渐堆积；它不会挡住操作，关掉开关便会放晴。' },
       { kind: 'sign', text: '感谢一路同行' },
       { kind: 'sign', text: '—— OmicsDS 开发者' },
@@ -1710,6 +1803,9 @@ window.__ModuleLoader__.load({
       } catch {
         /* Storage may be unavailable; the in-memory switch state still works for this session. */
       }
+    }
+    function snowToggleReminder(on) {
+      return on ? '已开启下雪彩蛋：建议切换到深色背景，雪花会更明显' : '';
     }
     function readSnowElapsed() {
       try {
@@ -3195,10 +3291,21 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function DismissibleNotice({ text, onDismiss }) {
+      return h('div', { className: 'od-notice od-notice-warn od-page-notice', role: 'status' },
+        h('span', { className: 'od-page-notice-text' }, text),
+        h('button', {
+          type: 'button', className: 'od-notice-dismiss', onClick: onDismiss,
+          'aria-label': '关闭提醒', title: '关闭提醒',
+        }, '×'),
+      );
+    }
+
     function DatasetList({ datasets, libraries, scope, setScope, query, setQuery, filters, setFilters, category, setCategory, sort, setSort, onOpen, scanning }) {
       const tokens = tokensOf(query);
       const hasAdvancedFilters = !!(filters.dataType || filters.species);
       const currentLibrary = scope === 'all' ? null : (libraries.find((l) => l.id === scope) || null);
+      const guideLibrary = currentLibrary || (libraries.length === 1 ? libraries[0] : null);
       const scoped = scope === 'all' ? datasets : datasets.filter((d) => d.library_id === scope);
       const showLibrary = scope === 'all' && libraries.length > 1;
       const typeOptions = Array.from(new Set(scoped.map(datasetTypeOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
@@ -3287,7 +3394,10 @@ window.__ModuleLoader__.load({
         ),
         !rows.length ? h('div', { className: 'od-empty' },
           h('div', { className: 'od-empty-title' }, scoped.length ? '没有匹配的数据集' : (scanning ? '正在后台扫描这个库…' : (currentLibrary ? '这个库还没有数据集' : '库里还没有数据集'))),
-          h('div', { className: 'od-muted' }, scoped.length ? '试试更换关键词，或清除当前筛选条件。' : (scanning ? '扫描完成后会自动显示数据集，期间可以继续操作。' : '使用 Agent 和 omicsds CLI 登记或迁移后，刷新即可看到。')),
+          h('div', { className: 'od-muted' }, scoped.length ? '试试更换关键词，或清除当前筛选条件。' : (scanning ? '扫描完成后会自动显示数据集，期间可以继续操作。' : '在对话里让 Agent 迁移或录入后，回到插件会自动显示。')),
+          !scoped.length && !scanning && guideLibrary && guideLibrary.online !== false
+            ? h(MigrationPromptCard, { library: guideLibrary, className: 'od-empty-prompt' })
+            : null,
           anyFilter ? h('button', { type: 'button', className: 'od-btn', onClick: clearAll }, '清除搜索与筛选') : (scope !== 'all' ? h('button', { type: 'button', className: 'od-btn', onClick: () => setScope('all') }, '查看所有库') : null),
         ) : h('div', { className: `od-list od-table${showLibrary ? ' od-table-with-lib' : ''}` },
           h('div', { className: 'od-listhead' },
@@ -3617,6 +3727,370 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const ONBOARDING_STEPS = [
+      {
+        key: 'ingest',
+        tab: '迁移录入',
+        tabSub: '初次使用',
+        title: '初次使用：建库，再把数据迁进来',
+        lead: '先在插件里新建一个空库（或登记已有库），位置和名称都由你填写并确认。然后新开一个对话，输入 /omicsds 并粘贴插件提供的提示词。',
+        points: [
+          '旧数据：Agent 先核对并提示已有库，请你确认目标库；再盘点数据、给出迁移计划，经你确认后才迁移。',
+          '新数据：下载或分析得到的数据，也可以让 Agent 按规范登记录入。',
+          '全程不擅自移动、删除或覆盖原始文件。',
+        ],
+      },
+      {
+        key: 'work',
+        tab: '查询整理',
+        tabSub: '对话中工作',
+        title: '对话中工作：查询、核对与整理',
+        lead: '数据进库后，日常的查询和整理继续在对话里用 /omicsds 完成。Agent 会按同一套 Skill 规范操作本机库。',
+        points: [
+          '查本地有哪些库和数据集，核对作者提供的文件、本地状态和可用来源。',
+          '整理元数据、维护项目数据清单，也可以做复用检查和项目收尾。',
+          '所有库都是平等的数据位置，默认检索全部已登记库；可复用资产的晋升会先征求你的确认。',
+        ],
+      },
+      {
+        key: 'manage',
+        tab: '可视化管理',
+        tabSub: 'DSH 插件',
+        title: '可视化管理：回到 DSH 插件',
+        lead: '回到 OmicsDS 插件，会自动看到对话里新建的库和数据集。',
+        points: [
+          '按库、数据类型和物种浏览与筛选，查看数据集概览、内容和版本。',
+          '编辑标题、简介、标签等信息，管理下载任务；删除数据集先进入回收站，可恢复或清空。',
+          '对话里完成的迁移、录入或整理会写回本机目录，插件会自动同步显示。',
+        ],
+      },
+    ];
+
+    function guideSparkle(key, x, y, size, tone = 'amber') {
+      return h('path', {
+        key, className: `ia-${tone}`,
+        d: `M${x} ${y - size} C${x + size * 0.18} ${y - size * 0.18} ${x + size * 0.18} ${y - size * 0.18} ${x + size} ${y} C${x + size * 0.18} ${y + size * 0.18} ${x + size * 0.18} ${y + size * 0.18} ${x} ${y + size} C${x - size * 0.18} ${y + size * 0.18} ${x - size * 0.18} ${y + size * 0.18} ${x - size} ${y} C${x - size * 0.18} ${y - size * 0.18} ${x - size * 0.18} ${y - size * 0.18} ${x} ${y - size} Z`,
+      });
+    }
+
+    function GuideArtIngest() {
+      return h('svg', {
+        className: 'od-guide-art', viewBox: '0 0 360 220', role: 'img',
+        'aria-label': '插图：在插件里新建库，再从对话里把数据文件迁入库中',
+      },
+        h('ellipse', { cx: 92, cy: 62, rx: 78, ry: 54, className: 'ia-brand-soft' }),
+        h('ellipse', { cx: 292, cy: 166, rx: 58, ry: 42, className: 'ia-success-soft' }),
+        h('g', { className: 'ia-muted' },
+          h('circle', { cx: 36, cy: 152, r: 1.8 }),
+          h('circle', { cx: 50, cy: 168, r: 1.8 }),
+          h('circle', { cx: 66, cy: 182, r: 1.8 }),
+          h('circle', { cx: 314, cy: 40, r: 1.8 }),
+          h('circle', { cx: 330, cy: 54, r: 1.8 }),
+        ),
+        h('g', { transform: 'translate(22 38)' },
+          h('path', {
+            d: 'M20 0 H118 A20 20 0 0 1 138 20 V54 A20 20 0 0 1 118 74 H48 L28 94 V74 H20 A20 20 0 0 1 0 54 V20 A20 20 0 0 1 20 0 Z',
+            className: 'ia-paper ia-stroke-soft', strokeWidth: 1.6, strokeLinejoin: 'round',
+          }),
+          h('circle', { cx: 20, cy: 22, r: 3.2, className: 'ia-brand' }),
+          h('circle', { cx: 30, cy: 22, r: 3.2, className: 'ia-brand-tint' }),
+          h('circle', { cx: 40, cy: 22, r: 3.2, className: 'ia-brand-tint' }),
+          h('text', {
+            x: 52, y: 26.5, className: 'ia-text-brand',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12.5, fontWeight: 700,
+          }, '/omicsds'),
+          h('rect', { x: 16, y: 41, width: 72, height: 6, rx: 3, className: 'ia-brand-tint' }),
+          h('rect', { x: 16, y: 54, width: 48, height: 5, rx: 2.5, className: 'ia-muted' }),
+        ),
+        guideSparkle('ingest-spark-1', 176, 30, 7, 'amber'),
+        h('g', { transform: 'translate(156 58) rotate(-7)' },
+          h('rect', { x: 0, y: 0, width: 36, height: 44, rx: 8, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+          h('rect', { x: 8, y: 9, width: 20, height: 7, rx: 3.5, className: 'ia-brand-tint' }),
+          h('rect', { x: 8, y: 24, width: 20, height: 4, rx: 2, className: 'ia-line' }),
+          h('rect', { x: 8, y: 32, width: 13, height: 4, rx: 2, className: 'ia-muted' }),
+        ),
+        h('g', { transform: 'translate(186 82) rotate(5)' },
+          h('rect', { x: 0, y: 0, width: 38, height: 46, rx: 8, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+          h('rect', { x: 8, y: 9, width: 22, height: 7, rx: 3.5, className: 'ia-amber-soft' }),
+          h('rect', { x: 8, y: 24, width: 22, height: 4, rx: 2, className: 'ia-line' }),
+          h('rect', { x: 8, y: 32, width: 14, height: 4, rx: 2, className: 'ia-muted' }),
+        ),
+        h('path', {
+          d: 'M176 112 C188 120 200 120 210 116', fill: 'none', className: 'ia-stroke-brand',
+          strokeWidth: 2, strokeLinecap: 'round', strokeDasharray: '2 6',
+        }),
+        h('path', { d: 'M214 114 l-9 -4 l2 8 Z', className: 'ia-brand' }),
+        h('g', { transform: 'translate(238 36)' },
+          h('rect', { x: 8, y: 0, width: 110, height: 32, rx: 10, className: 'ia-paper ia-stroke-brand', strokeWidth: 1.8 }),
+          h('rect', { x: 19, y: 8, width: 30, height: 17, rx: 5, className: 'ia-amber-soft ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 53, y: 8, width: 38, height: 17, rx: 5, className: 'ia-brand-soft ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 10, y: 24, width: 88, height: 132, rx: 14, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.6 }),
+          h('rect', { x: 20, y: 36, width: 68, height: 30, rx: 8, className: 'ia-base ia-stroke-soft', strokeWidth: 1.1 }),
+          h('rect', { x: 28, y: 43, width: 15, height: 15, rx: 5, className: 'ia-brand-soft' }),
+          h('rect', { x: 52, y: 50, width: 22, height: 4.5, rx: 2.25, className: 'ia-line' }),
+          h('rect', { x: 20, y: 74, width: 68, height: 30, rx: 8, className: 'ia-base ia-stroke-soft', strokeWidth: 1.1 }),
+          h('rect', { x: 28, y: 81, width: 15, height: 15, rx: 5, className: 'ia-amber-soft' }),
+          h('rect', { x: 52, y: 88, width: 22, height: 4.5, rx: 2.25, className: 'ia-line' }),
+          h('rect', { x: 20, y: 112, width: 68, height: 30, rx: 8, className: 'ia-base ia-stroke-soft', strokeWidth: 1.1 }),
+          h('rect', { x: 28, y: 119, width: 15, height: 15, rx: 5, className: 'ia-success-soft' }),
+          h('rect', { x: 52, y: 126, width: 22, height: 4.5, rx: 2.25, className: 'ia-line' }),
+          h('circle', { cx: 1, cy: 12, r: 16, className: 'ia-brand ia-stroke-paper', strokeWidth: 3 }),
+          h('path', { d: 'M-6 12 H8 M1 5 V19', fill: 'none', className: 'ia-stroke-white', strokeWidth: 2.4 }),
+          h('circle', { cx: 102, cy: 148, r: 16, className: 'ia-success ia-stroke-paper', strokeWidth: 3 }),
+          h('path', { d: 'M94 148 l6 6 l11 -12', fill: 'none', className: 'ia-stroke-white', strokeWidth: 2.8 }),
+        ),
+        guideSparkle('ingest-spark-2', 206, 196, 5, 'brand'),
+        guideSparkle('ingest-spark-3', 334, 86, 6, 'amber'),
+      );
+    }
+
+    function GuideArtWork() {
+      return h('svg', {
+        className: 'od-guide-art', viewBox: '0 0 360 220', role: 'img',
+        'aria-label': '插图：在对话里用 omicsds 查询并核对数据集',
+      },
+        h('ellipse', { cx: 272, cy: 66, rx: 66, ry: 52, className: 'ia-brand-soft' }),
+        h('ellipse', { cx: 74, cy: 172, rx: 62, ry: 42, className: 'ia-success-soft' }),
+        h('g', { className: 'ia-muted' },
+          h('circle', { cx: 32, cy: 104, r: 1.8 }),
+          h('circle', { cx: 46, cy: 120, r: 1.8 }),
+          h('circle', { cx: 62, cy: 134, r: 1.8 }),
+          h('circle', { cx: 334, cy: 46, r: 1.8 }),
+        ),
+        h('g', { transform: 'translate(22 38)' },
+          h('path', {
+            d: 'M20 0 H130 A20 20 0 0 1 150 20 V54 A20 20 0 0 1 130 74 H48 L28 94 V74 H20 A20 20 0 0 1 0 54 V20 A20 20 0 0 1 20 0 Z',
+            className: 'ia-paper ia-stroke-soft', strokeWidth: 1.6, strokeLinejoin: 'round',
+          }),
+          h('circle', { cx: 20, cy: 22, r: 4, className: 'ia-brand' }),
+          h('text', {
+            x: 32, y: 27, className: 'ia-text-brand',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 13, fontWeight: 700,
+          }, '/omicsds'),
+          h('rect', { x: 16, y: 43, width: 88, height: 6, rx: 3, className: 'ia-brand-tint' }),
+          h('rect', { x: 16, y: 56, width: 60, height: 5, rx: 2.5, className: 'ia-muted' }),
+        ),
+        h('g', { transform: 'translate(188 30) rotate(3)' },
+          h('rect', { x: 0, y: 0, width: 148, height: 48, rx: 12, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+          h('rect', { x: 12, y: 12, width: 24, height: 24, rx: 7, className: 'ia-brand-soft' }),
+          h('rect', { x: 19, y: 19, width: 10, height: 10, rx: 3, className: 'ia-brand' }),
+          h('rect', { x: 46, y: 13, width: 62, height: 6, rx: 3, className: 'ia-line' }),
+          h('rect', { x: 46, y: 27, width: 42, height: 4.5, rx: 2.25, className: 'ia-muted' }),
+          h('circle', { cx: 128, cy: 22, r: 4.5, className: 'ia-success' }),
+        ),
+        h('g', { transform: 'translate(198 86) rotate(-2)' },
+          h('rect', { x: 0, y: 0, width: 148, height: 48, rx: 12, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+          h('rect', { x: 12, y: 12, width: 24, height: 24, rx: 7, className: 'ia-amber-soft' }),
+          h('rect', { x: 19, y: 19, width: 10, height: 10, rx: 3, className: 'ia-amber' }),
+          h('rect', { x: 46, y: 13, width: 48, height: 6, rx: 3, className: 'ia-line' }),
+          h('rect', { x: 46, y: 27, width: 34, height: 4.5, rx: 2.25, className: 'ia-muted' }),
+          h('rect', { x: 110, y: 17, width: 26, height: 11, rx: 5.5, className: 'ia-amber-soft' }),
+        ),
+        h('g', { transform: 'translate(184 142) rotate(2)' },
+          h('rect', { x: 0, y: 0, width: 148, height: 48, rx: 12, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+          h('rect', { x: 12, y: 12, width: 24, height: 24, rx: 7, className: 'ia-success-soft' }),
+          h('rect', { x: 19, y: 19, width: 10, height: 10, rx: 3, className: 'ia-success' }),
+          h('rect', { x: 46, y: 13, width: 70, height: 6, rx: 3, className: 'ia-line' }),
+          h('rect', { x: 46, y: 27, width: 48, height: 4.5, rx: 2.25, className: 'ia-muted' }),
+          h('circle', { cx: 128, cy: 22, r: 4.5, className: 'ia-success' }),
+        ),
+        h('g', { transform: 'translate(156 112)' },
+          h('circle', { cx: 0, cy: 0, r: 25, className: 'ia-base ia-stroke-brand', strokeWidth: 5 }),
+          h('circle', { cx: 0, cy: 0, r: 16, className: 'ia-brand-soft' }),
+          h('path', { d: 'M-10 -6 A12 12 0 0 1 0 -12', fill: 'none', className: 'ia-stroke-white', strokeWidth: 2.4, opacity: .9 }),
+          h('path', { d: 'M18 18 L37 37', fill: 'none', className: 'ia-stroke-brand', strokeWidth: 7, strokeLinecap: 'round' }),
+        ),
+        guideSparkle('work-spark-1', 176, 22, 6, 'amber'),
+        guideSparkle('work-spark-2', 334, 196, 5, 'brand'),
+        guideSparkle('work-spark-3', 60, 30, 4, 'brandTint'),
+      );
+    }
+
+    function GuideArtManage() {
+      return h('svg', {
+        className: 'od-guide-art', viewBox: '0 0 360 220', role: 'img',
+        'aria-label': '插图：OmicsDS 插件界面，按库浏览和管理数据集',
+      },
+        h('ellipse', { cx: 76, cy: 62, rx: 68, ry: 50, className: 'ia-brand-soft' }),
+        h('ellipse', { cx: 302, cy: 176, rx: 56, ry: 42, className: 'ia-success-soft' }),
+        h('g', { transform: 'translate(26 24)' },
+          h('rect', { x: 0, y: 0, width: 304, height: 168, rx: 16, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.8 }),
+          h('circle', { cx: 16, cy: 16, r: 3.4, className: 'ia-brand' }),
+          h('circle', { cx: 27, cy: 16, r: 3.4, className: 'ia-brand-tint' }),
+          h('circle', { cx: 38, cy: 16, r: 3.4, className: 'ia-muted' }),
+          h('rect', { x: 54, y: 9, width: 58, height: 13, rx: 6.5, className: 'ia-brand-soft' }),
+          h('rect', { x: 194, y: 8, width: 94, height: 15, rx: 7.5, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('circle', { cx: 203, cy: 15.5, r: 3.2, fill: 'none', className: 'ia-stroke-line', strokeWidth: 1.6 }),
+          h('path', { d: 'M206 18.5 l3 3', fill: 'none', className: 'ia-stroke-line', strokeWidth: 1.6, strokeLinecap: 'round' }),
+          h('path', { d: 'M216 15.5 H242', fill: 'none', className: 'ia-stroke-soft', strokeWidth: 2, strokeLinecap: 'round' }),
+          h('path', { d: 'M0 30 H304', fill: 'none', className: 'ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 12, y: 42, width: 64, height: 114, rx: 11, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 18, y: 50, width: 52, height: 22, rx: 8, className: 'ia-brand-soft ia-stroke-brand', strokeWidth: 1 }),
+          h('rect', { x: 26, y: 57, width: 28, height: 3.5, rx: 1.75, className: 'ia-brand' }),
+          h('rect', { x: 18, y: 80, width: 52, height: 22, rx: 8, fill: 'none', className: 'ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 26, y: 87, width: 26, height: 3.5, rx: 1.75, className: 'ia-line' }),
+          h('rect', { x: 18, y: 110, width: 52, height: 22, rx: 8, fill: 'none', className: 'ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 26, y: 117, width: 20, height: 3.5, rx: 1.75, className: 'ia-line' }),
+          h('circle', { cx: 44, cy: 143, r: 8, className: 'ia-brand-soft' }),
+          h('path', { d: 'M40 143 H48 M44 139 V147', fill: 'none', className: 'ia-stroke-brand', strokeWidth: 1.8, strokeLinecap: 'round' }),
+          h('rect', { x: 88, y: 44, width: 204, height: 30, rx: 9, className: 'ia-brand-soft ia-stroke-brand', strokeWidth: 1.2 }),
+          h('rect', { x: 98, y: 52, width: 15, height: 15, rx: 4.5, className: 'ia-brand' }),
+          h('rect', { x: 122, y: 51, width: 66, height: 5.5, rx: 2.75, className: 'ia-brand-tint' }),
+          h('rect', { x: 122, y: 61, width: 42, height: 4, rx: 2, className: 'ia-muted' }),
+          h('rect', { x: 250, y: 54, width: 32, height: 11, rx: 5.5, className: 'ia-paper ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 256, y: 58, width: 20, height: 3, rx: 1.5, className: 'ia-success' }),
+          h('rect', { x: 88, y: 80, width: 204, height: 30, rx: 9, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 98, y: 88, width: 15, height: 15, rx: 4.5, className: 'ia-amber' }),
+          h('rect', { x: 122, y: 87, width: 54, height: 5.5, rx: 2.75, className: 'ia-line' }),
+          h('rect', { x: 122, y: 97, width: 34, height: 4, rx: 2, className: 'ia-muted' }),
+          h('rect', { x: 250, y: 90, width: 32, height: 11, rx: 5.5, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 256, y: 94, width: 16, height: 3, rx: 1.5, className: 'ia-line' }),
+          h('rect', { x: 88, y: 116, width: 204, height: 30, rx: 9, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 98, y: 124, width: 15, height: 15, rx: 4.5, className: 'ia-success' }),
+          h('rect', { x: 122, y: 123, width: 72, height: 5.5, rx: 2.75, className: 'ia-line' }),
+          h('rect', { x: 122, y: 133, width: 38, height: 4, rx: 2, className: 'ia-muted' }),
+          h('rect', { x: 250, y: 126, width: 32, height: 11, rx: 5.5, className: 'ia-base ia-stroke-soft', strokeWidth: 1 }),
+          h('rect', { x: 256, y: 130, width: 16, height: 3, rx: 1.5, className: 'ia-line' }),
+        ),
+        h('circle', { cx: 324, cy: 180, r: 20, className: 'ia-brand ia-stroke-paper', strokeWidth: 3 }),
+        h('path', { d: 'M324 168 V182 M317 175 L324 182 L331 175', fill: 'none', className: 'ia-stroke-white', strokeWidth: 2.8 }),
+        h('path', { d: 'M314 185 V189 H334 V185', fill: 'none', className: 'ia-stroke-white', strokeWidth: 2.4 }),
+        h('circle', { cx: 30, cy: 188, r: 17, className: 'ia-paper ia-stroke-soft', strokeWidth: 1.4 }),
+        h('path', {
+          d: 'M23 184 H37 M25 184 L26 195 H34 L35 184 M28 181 H32 M29 187 V192 M32 187 V192',
+          fill: 'none', className: 'ia-stroke-line', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+        guideSparkle('manage-spark-1', 342, 52, 6, 'amber'),
+        guideSparkle('manage-spark-2', 18, 76, 5, 'brand'),
+        guideSparkle('manage-spark-3', 214, 206, 4, 'success'),
+      );
+    }
+
+    function OnboardingGuide({ step = 0, hasLibraries = false, onStep, onCreate, onRegister, onDismiss }) {
+      const index = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, Number(step) || 0));
+      const current = ONBOARDING_STEPS[index];
+      const Art = index === 0 ? GuideArtIngest : index === 1 ? GuideArtWork : GuideArtManage;
+      return h('div', { className: 'od-root od-guide-root' },
+        h('article', { className: 'od-guide-card', 'aria-labelledby': 'od-guide-title' },
+          h('header', { className: 'od-guide-head' },
+            h('div', { className: 'od-guide-mark' }, h(AboutMark)),
+            h('div', { className: 'od-guide-headcopy' },
+              h('div', { className: 'od-gate-eyebrow' }, 'OMICSDS · 新手引导'),
+              h('h1', { className: 'od-guide-title', id: 'od-guide-title' }, '把数据安顿好，从建一个库开始'),
+              h('p', { className: 'od-guide-lead' }, '推荐顺序：在插件里建库，到对话里迁移，再回插件管理。下面三部分帮你把每一步都走顺。'),
+            ),
+          ),
+          h('nav', { className: 'od-guide-rail', 'aria-label': '新手引导步骤' },
+            ...ONBOARDING_STEPS.map((item, i) => h('button', {
+              key: item.key, type: 'button', 'data-guide-step': item.key,
+              className: `od-guide-tab${i === index ? ' od-guide-tab-on' : ''}`,
+              'aria-current': i === index ? 'step' : undefined,
+              onClick: () => { if (typeof onStep === 'function') onStep(i); },
+            },
+              h('span', { className: 'od-guide-tab-num', 'aria-hidden': true }, String(i + 1)),
+              h('span', { className: 'od-guide-tab-text' },
+                h('span', { className: 'od-guide-tab-label' }, item.tab),
+                h('span', { className: 'od-guide-tab-sub' }, item.tabSub),
+              ),
+            )),
+          ),
+          h('section', { className: 'od-guide-panel', 'aria-label': current.title },
+            h(Art),
+            h('div', { className: 'od-guide-copy' },
+              h('div', { className: 'od-guide-stepmeta' }, `第 ${index + 1} 步 / 共 ${ONBOARDING_STEPS.length} 步`),
+              h('h2', { className: 'od-guide-step-title' }, current.title),
+              h('p', { className: 'od-guide-step-lead' }, current.lead),
+              h('ul', { className: 'od-guide-points' }, ...current.points.map((point, i) => h('li', { key: `point-${i}` }, point))),
+            ),
+          ),
+          h('footer', { className: 'od-guide-foot' },
+            h('div', { className: 'od-guide-nav' },
+              h('button', {
+                type: 'button', className: 'od-btn od-btn-sm od-guide-prev', disabled: index === 0,
+                onClick: () => { if (typeof onStep === 'function') onStep(Math.max(0, index - 1)); },
+              }, '上一步'),
+              index < ONBOARDING_STEPS.length - 1 ? h('button', {
+                type: 'button', className: 'od-btn od-btn-sm od-guide-next',
+                onClick: () => { if (typeof onStep === 'function') onStep(Math.min(ONBOARDING_STEPS.length - 1, index + 1)); },
+              }, '下一步') : null,
+            ),
+            h('div', { className: 'od-guide-actions' },
+              h('button', { type: 'button', className: 'od-btn od-btn-ghost od-guide-dismiss', onClick: onDismiss }, hasLibraries ? '返回' : '暂时跳过'),
+              h('button', { type: 'button', className: 'od-btn od-guide-register', onClick: onRegister }, '登记已有库'),
+              h('button', { type: 'button', className: 'od-btn od-btn-primary od-guide-create', onClick: onCreate, autoFocus: true }, hasLibraries ? '新建一个库' : '新建我的第一个库'),
+            ),
+          ),
+          h('p', { className: 'od-guide-advanced' }, '进阶：熟悉之后，也可以直接在对话里让 Agent 新建或登记库；Agent 会先向你确认路径和名称。'),
+        ),
+      );
+    }
+
+    function CopyPromptButton({ prompt, className = '' }) {
+      const [state, setState] = React.useState('idle');
+      const timerRef = React.useRef(null);
+      React.useEffect(() => () => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+      }, []);
+      const copy = async () => {
+        const ok = await copyTextToClipboard(prompt);
+        setState(ok ? 'ok' : 'fail');
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setState('idle'), 2200);
+      };
+      const label = state === 'ok' ? '已复制' : state === 'fail' ? '复制失败' : '复制提示词';
+      return h('button', {
+        type: 'button',
+        className: `od-btn od-btn-sm od-copybtn${state === 'ok' ? ' od-copybtn-ok' : ''}${state === 'fail' ? ' od-copybtn-fail' : ''}${className ? ` ${className}` : ''}`,
+        onClick: copy, title: state === 'fail' ? '请手动选中提示词复制' : '复制提示词',
+      }, h('span', { 'aria-live': 'polite' }, label));
+    }
+
+    function MigrationPromptCard({ library, heading = true, className = '' }) {
+      const prompt = migrationPrompt(library);
+      return h('div', { className: `od-promptcard${className ? ` ${className}` : ''}` },
+        heading ? h('div', { className: 'od-promptcard-title' }, '去对话里迁移或录入数据') : null,
+        heading ? h('div', { className: 'od-promptcard-sub' }, '新开一个对话并粘贴下面的提示词；Agent 会先请你确认目标库，再问你旧数据的位置。') : null,
+        h('div', { className: 'od-promptcard-row' },
+          h('pre', { className: 'od-promptcard-text', 'aria-label': '迁移提示词' }, prompt),
+          h(CopyPromptButton, { prompt, className: 'od-promptcard-copy' }),
+        ),
+      );
+    }
+
+    function ReadyNextStep({ mode = 'create', library, onEnter }) {
+      const lib = library || {};
+      const created = mode === 'register' ? '库已登记' : '库已建好';
+      return h('div', { className: 'od-root od-ready-root' },
+        h('article', { className: 'od-ready-card', 'aria-labelledby': 'od-ready-title' },
+          h('header', { className: 'od-ready-head' },
+            h('div', { className: 'od-guide-mark' }, h(AboutMark)),
+            h('div', { className: 'od-ready-headcopy' },
+              h('div', { className: 'od-gate-eyebrow' }, 'OMICSDS · 准备就绪'),
+              h('h1', { className: 'od-ready-title', id: 'od-ready-title' }, created),
+              h('p', { className: 'od-ready-lead' }, '接下来，让 Agent 把数据迁移或录入到这个库。'),
+            ),
+          ),
+          h('div', { className: 'od-ready-lib' },
+            h('div', { className: 'od-ready-lib-main' },
+              h('span', { className: 'od-ready-lib-label' }, '目标库'),
+              h('span', { className: 'od-ready-lib-name' }, lib.name || '刚添加的库'),
+            ),
+            lib.path ? h('div', { className: 'od-ready-lib-path', title: lib.path }, lib.path) : null,
+          ),
+          h('ol', { className: 'od-ready-steps' },
+            h('li', null, '在 DSH 新开一个对话。'),
+            h('li', null, '粘贴下面的提示词并发送；Agent 会先请你确认目标库，再问你旧数据的位置。'),
+            h('li', null, 'Agent 核对已有库、提示并请你确认目标库，再盘点数据并给出计划，经你确认后再迁移；完成后回到插件会自动显示。'),
+          ),
+          h(MigrationPromptCard, { library: lib, heading: false }),
+          h('p', { className: 'od-ready-note' }, 'Agent 不会擅自移动、删除或覆盖原始文件。迁移完成后会执行 refresh，让本机目录与插件保持同步。'),
+          h('div', { className: 'od-ready-actions' },
+            h('button', { type: 'button', className: 'od-btn od-btn-primary od-ready-enter', onClick: onEnter, autoFocus: true }, '进入 OmicsDS'),
+          ),
+        ),
+      );
+    }
+
     function OnboardingGate({ status, job, onInstall, onRetry }) {
       const loading = status.status === 'loading' || status.status === 'idle';
       const data = status.status === 'ready' ? status.data : null;
@@ -3888,6 +4362,7 @@ window.__ModuleLoader__.load({
       const refreshRequestRef = React.useRef(false);
       const autoFailureRef = React.useRef(false);
       const pendingScopeRef = React.useRef(null);
+      const pendingLibraryAddRef = React.useRef(null);
       const [editOpen, setEditOpen] = React.useState(() => Boolean(savedView?.editOpen && savedView?.selectedKey));
       const [editForm, setEditForm] = React.useState(() => savedView?.editForm || { title: '', data_type: '', assay: '', species: '', tags: '', summary_short: '', summary: '' });
       const [editNewType, setEditNewType] = React.useState(() => Boolean(savedView?.editNewType));
@@ -3933,7 +4408,13 @@ window.__ModuleLoader__.load({
         return gatePassedVersionMemory;
       });
       const [dshCompatDismissed, setDshCompatDismissed] = React.useState(() => readDshCompatDismissed());
+      const [dismissedPageNotices, setDismissedPageNotices] = React.useState(() => readPageNoticesDismissed());
       const [installSuccess, setInstallSuccess] = React.useState(() => installSuccessMemory || null);
+      const [guideDone, setGuideDone] = React.useState(readOnboardingGuideDone);
+      const [guideForced, setGuideForced] = React.useState(false);
+      const [guideStep, setGuideStep] = React.useState(0);
+      const [onboardingNextStep, setOnboardingNextStep] = React.useState(null);
+      const [onboardingPendingLibraryId, setOnboardingPendingLibraryId] = React.useState(readOnboardingPendingLibrary);
       const [repairOpen, setRepairOpen] = React.useState(false);
       const addDialogRef = React.useRef(null);
       const actionDialogRef = React.useRef(null);
@@ -3968,6 +4449,25 @@ window.__ModuleLoader__.load({
       const compatibleUpdateAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_available);
       const dshUpdateRequiredAvailable = updateCheckReady && Boolean(updateCheck.data?.plugin_update_requires_dsh);
       const updateAvailable = compatibleUpdateAvailable || dshUpdateRequiredAvailable;
+      const cat = state.catalog || { libraries: [], datasets: [], assets: [], duplicates: [], warnings: [] };
+      const datasets = cat.datasets || [];
+      const libraries = cat.libraries || [];
+      const catalogResolved = Boolean(state.catalog) || Boolean(state.error);
+      const onboardingGuideVisible = shouldShowOnboardingGuide({
+        gateReady,
+        guideDone,
+        forced: guideForced,
+        catalogResolved,
+        libraryCount: libraries.length,
+        hasError: Boolean(state.error),
+      });
+      const onboardingCatalogPending = shouldHoldForOnboardingCatalog({
+        gateReady,
+        guideDone,
+        forced: guideForced,
+        catalogResolved,
+        hasError: Boolean(state.error),
+      });
       const recordGatePassed = React.useCallback((version) => {
         if (!version) return;
         gatePassedVersionMemory = version;
@@ -3996,6 +4496,15 @@ window.__ModuleLoader__.load({
         writeDshCompatDismissed(dshCompatKey);
         setDshCompatDismissed(dshCompatKey);
       }, [dshCompatKey]);
+      const dismissPageNotice = React.useCallback((key) => {
+        if (!key) return;
+        setDismissedPageNotices((prev) => {
+          if (prev.includes(key)) return prev;
+          const next = [...prev, key].slice(-PAGE_NOTICE_DISMISSED_LIMIT);
+          writePageNoticesDismissed(next);
+          return next;
+        });
+      }, []);
       const closeRepairDialog = React.useCallback(() => setRepairOpen(false), []);
       const startComponentInstall = React.useCallback(async () => {
         try {
@@ -4258,7 +4767,10 @@ window.__ModuleLoader__.load({
         if (!finishedNow) return;
         if (trackedTerminal) pendingWrites.delete(job.id);
         if (job.status === 'failed') {
-          if (job.kind === 'create' || job.kind === 'register') pendingScopeRef.current = null;
+          if (job.kind === 'create' || job.kind === 'register') {
+            pendingScopeRef.current = null;
+            pendingLibraryAddRef.current = null;
+          }
           if (['edit', 'rename', 'create', 'register', 'delete-content', 'delete-dataset'].includes(job.kind)) {
             api('/catalog').then((fresh) => {
               if (fresh && Array.isArray(fresh.libraries)) rememberCatalog(fresh);
@@ -4437,6 +4949,54 @@ window.__ModuleLoader__.load({
         refreshUpdateCheck();
       }, [gateReady, updateCheck.status, refreshUpdateCheck]);
       React.useEffect(() => {
+        // Returning users who already registered a library should never be held
+        // in the newcomer guide or its catalog-loading step.
+        if (!gateReady || !catalogResolved || state.error || guideForced || guideDone) return;
+        if (libraries.length > 0) {
+          setGuideDone(true);
+          writeOnboardingGuideDone(true);
+        }
+      }, [gateReady, catalogResolved, state.error, guideForced, guideDone, libraries.length]);
+      React.useEffect(() => {
+        // A library added in the dialog is created by a background job. Pick the
+        // new entry up from the refreshed catalog, remember it for the
+        // completion notice, and show the conversation hand-off for a first library.
+        const pending = pendingLibraryAddRef.current;
+        if (!pending) return;
+        const found = newLibraryFromCatalog(libraries, pending);
+        if (!found) return;
+        pendingLibraryAddRef.current = null;
+        if (found.id) {
+          setLibraryScope(found.id);
+          setSelectedKey(null);
+          setOnboardingPendingLibraryId(found.id);
+          writeOnboardingPendingLibrary(found.id);
+        }
+        if (pending.wasFirstLibrary) {
+          setOnboardingNextStep({ mode: pending.mode, library: found });
+        }
+      }, [libraries]);
+      React.useEffect(() => {
+        // Close the loop when the conversation has actually produced data: the
+        // catalog poll picks it up, and the first return to the main panel gets
+        // a single completion notice pointing at visual management.
+        if (!onboardingPendingLibraryId) return;
+        const target = libraries.find((lib) => lib.id === onboardingPendingLibraryId);
+        if (!target) {
+          if (catalogResolved) {
+            setOnboardingPendingLibraryId('');
+            writeOnboardingPendingLibrary('');
+          }
+          return;
+        }
+        const count = datasets.filter((d) => d.library_id === target.id).length;
+        if (count > 0 && !onboardingGuideVisible && !onboardingNextStep && !installSuccess) {
+          setToast(`已检测到「${target.name || target.id}」录入了 ${count} 个数据集，可以开始可视化管理了`);
+          setOnboardingPendingLibraryId('');
+          writeOnboardingPendingLibrary('');
+        }
+      }, [onboardingPendingLibraryId, libraries, datasets, catalogResolved, onboardingGuideVisible, onboardingNextStep, installSuccess]);
+      React.useEffect(() => {
         if (gateReady || !aboutOpen) return;
         setAboutOpen(false);
         setAboutView('home');
@@ -4606,9 +5166,6 @@ window.__ModuleLoader__.load({
           window.removeEventListener('keydown', onKey);
         };
       }, [downloadPanelOpen]);
-      const cat = state.catalog || { libraries: [], datasets: [], assets: [], duplicates: [], warnings: [] };
-      const datasets = cat.datasets || [];
-      const libraries = cat.libraries || [];
       React.useEffect(() => {
         if (state.catalog && libraryScope !== 'all' && !libraries.some((l) => l.id === libraryScope)) setLibraryScope('all');
       }, [state.catalog, libraryScope, libraries]);
@@ -4619,6 +5176,42 @@ window.__ModuleLoader__.load({
           setEditOpen(false);
         }
       }, [state.catalog, selectedKey, selected]);
+      const openDialog = (mode) => {
+        setDialogError('');
+        setConfirming(false);
+        setPicking(false);
+        setPathProbing(false);
+        setNameAuto(true);
+        setForm({ path: '', name: '' });
+        if (!renameRequestRef.current) {
+          setRenameId('');
+          setRenameName('');
+        }
+        setDialog(mode);
+      };
+      const openGuide = () => {
+        setGuideStep(0);
+        setGuideForced(true);
+      };
+      const dismissGuide = () => {
+        setGuideForced(false);
+        if (!guideDone) {
+          setGuideDone(true);
+          writeOnboardingGuideDone(true);
+        }
+      };
+      const startFromGuide = (mode) => {
+        if (!guideDone) {
+          setGuideDone(true);
+          writeOnboardingGuideDone(true);
+        }
+        setGuideForced(false);
+        setGuideStep(0);
+        installSuccessMemory = null;
+        setInstallSuccess(null);
+        openDialog(mode);
+      };
+      const enterOnboardingTarget = () => setOnboardingNextStep(null);
       if (!gateReady) {
         if (componentStatus.status === 'loading' && !componentStatus.data) {
           return h('div', { className: 'od-root od-gate-root' },
@@ -4634,6 +5227,28 @@ window.__ModuleLoader__.load({
           }),
         );
       }
+      if (onboardingCatalogPending) {
+        return h('div', { className: 'od-root od-gate-root' },
+          h('div', { className: 'od-gate-boot', role: 'status', 'aria-live': 'polite' }, '正在准备新手引导…'),
+        );
+      }
+      if (onboardingGuideVisible) {
+        return h(OnboardingGuide, {
+          step: guideStep,
+          hasLibraries: libraries.length > 0,
+          onStep: setGuideStep,
+          onCreate: () => startFromGuide('create'),
+          onRegister: () => startFromGuide('register'),
+          onDismiss: dismissGuide,
+        });
+      }
+      if (onboardingNextStep) {
+        return h(ReadyNextStep, {
+          mode: onboardingNextStep.mode,
+          library: onboardingNextStep.library,
+          onEnter: enterOnboardingTarget,
+        });
+      }
       if (installSuccess && gatePassedForVersion) {
         return h('div', { className: 'od-root od-success-root' },
           h(InstallSuccess, {
@@ -4647,6 +5262,17 @@ window.__ModuleLoader__.load({
       const onlineCount = libraries.filter((l) => l.online).length;
       const offline = libraries.filter((l) => !l.online);
       const dupCount = (cat.duplicates || []).length;
+      const duplicateNoticeKey = pageNoticeKey('duplicates', (cat.duplicates || []).map((group) => `${(group.dataset_ids || []).join('+')}@${(group.libraries || []).map((lib) => lib.id || lib.name || '').sort().join('+')}`));
+      const offlineNoticeKey = pageNoticeKey('offline', offline.map((lib) => lib.id || lib.name || ''));
+      const refreshErrorNoticeKey = state.error && datasets.length ? pageNoticeKey('refresh-error', [state.error]) : '';
+      const catalogWarningNotices = (cat.warnings || [])
+        .filter((w) => !/offline/i.test(w) && !/离线/.test(w))
+        .slice(0, 2)
+        .map((w) => ({ key: pageNoticeKey('warning', [w]), text: w }));
+      const dismissibleNotice = (key, text) => {
+        if (!key || dismissedPageNotices.includes(key)) return null;
+        return h(DismissibleNotice, { text, onDismiss: () => dismissPageNotice(key) });
+      };
       const dataTypeSuggestions = Array.from(new Set(datasets.map(datasetTypeOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
       const speciesSuggestions = Array.from(new Set(datasets.flatMap((d) => speciesNames(d.species)))).sort((a, b) => a.localeCompare(b, 'en'));
       let hud;
@@ -4656,19 +5282,6 @@ window.__ModuleLoader__.load({
         hud = `${onlineText} · ${datasets.length} 个数据集${totalSize > 0 ? ` · 约 ${formatSize(totalSize)}` : ''}`;
       } else hud = '尚未登记本地库';
       const backgroundRunning = background?.status === 'running';
-      const openDialog = (mode) => {
-        setDialogError('');
-        setConfirming(false);
-        setPicking(false);
-        setPathProbing(false);
-        setNameAuto(true);
-        setForm({ path: '', name: '' });
-        if (!renameRequestRef.current) {
-          setRenameId('');
-          setRenameName('');
-        }
-        setDialog(mode);
-      };
 
       const switchDialogMode = (mode) => {
         if (busy || picking || confirming) return;
@@ -4735,7 +5348,10 @@ window.__ModuleLoader__.load({
 
       const openLibraryManager = () => {
         if (actionBusy) return;
-        setActionDialog({ type: 'libraries', confirmLibraryId: '', error: '' });
+        setActionDialog({
+          type: 'libraries', confirmLibraryId: '', deleteMode: 'unregister',
+          purgeConfirmName: '', error: '',
+        });
       };
 
       const removeLibraryRegistration = async (libraryId) => {
@@ -4763,6 +5379,42 @@ window.__ModuleLoader__.load({
           return true;
         } catch (err) {
           setActionDialog((prev) => (prev ? { ...prev, error: `无法删除库：${err?.message || String(err)}` } : prev));
+          return false;
+        } finally {
+          setActionBusy(false);
+        }
+      };
+
+      const purgeLibraryCompletely = async (libraryId, confirmName) => {
+        if (actionBusy) return false;
+        const target = libraries.find((lib) => lib.id === libraryId) || null;
+        if (!target) {
+          setActionDialog((prev) => (prev ? { ...prev, error: '找不到该库，请刷新后重试' } : prev));
+          return false;
+        }
+        const expectedName = String(target.name || target.id || '').trim();
+        if (String(confirmName || '').trim() !== expectedName) {
+          setActionDialog((prev) => (prev ? { ...prev, error: '库名称确认不一致，未执行完全删除' } : prev));
+          return false;
+        }
+        setActionBusy(true);
+        setActionDialog((prev) => (prev ? { ...prev, error: '' } : prev));
+        try {
+          await api('/library/delete', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ library_id: libraryId, confirm_name: expectedName }),
+          });
+          const optimistic = withoutLibrary(catalogMemory || state.catalog, libraryId);
+          if (optimistic) {
+            if (selectedKey && selected && selected.library_id === libraryId) setSelectedKey(null);
+            rememberCatalog(optimistic);
+          }
+          setActionDialog(null);
+          setToast(`已完全删除库：${target.name || target.id}（库目录与全部数据已永久删除）`);
+          return true;
+        } catch (err) {
+          setActionDialog((prev) => (prev ? { ...prev, error: `无法完全删除库：${err?.message || String(err)}` } : prev));
           return false;
         } finally {
           setActionBusy(false);
@@ -4801,13 +5453,20 @@ window.__ModuleLoader__.load({
         if (dialog === 'create' && !confirming) { setDialogError(''); setConfirming(true); return; }
         setBusy(true);
         setDialogError('');
+        const addMode = dialog;
+        const pendingAdd = {
+          mode: addMode, name, path,
+          wasFirstLibrary: libraries.length === 0,
+          knownIds: new Set(libraries.map((lib) => lib.id).filter(Boolean)),
+        };
         try {
-          const result = await api(`/library/${dialog}`, {
+          const result = await api(`/library/${addMode}`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ path, name }),
           });
-          rememberWriteAccepted(result, dialog);
+          pendingLibraryAddRef.current = pendingAdd;
+          rememberWriteAccepted(result, addMode);
           if (result.background) applyBackground(result.background);
           setDialog(null);
         } catch (err) {
@@ -5577,10 +6236,14 @@ window.__ModuleLoader__.load({
         h('p', null, '按下面的顺序开始使用 OmicsDS。'),
         h('ol', null,
           h('li', null, h('strong', null, '添加库：'), '在面板右上角点击“添加库”，新建空库或登记已有库；库是后续所有数据集与资产的根目录。'),
-          h('li', null, h('strong', null, '录入数据：'), '在对话中告诉 Agent 你的目标，例如“帮我把这个目录里的组学数据登记到 OmicsDS”；Agent 会按 Skill 规范使用 CLI 完成整理、下载、录入与校验。'),
+          h('li', null, h('strong', null, '录入数据：'), '在对话中新开一个会话，输入 /omicsds 并告诉 Agent 你的目标，例如“帮我把这个目录里的组学数据迁移到 OmicsDS 库”；Agent 会先核对并提示已有库、请你确认目标库，再给出迁移计划，经你确认后按 Skill 规范使用 CLI 完成整理、录入与校验。完成后回到插件会自动显示。'),
           h('li', null, h('strong', null, '浏览与筛选：'), '在顶部切换库和“全部 / 公共数据 / 私有数据”，按数据类型、物种筛选，或搜索名称、ID、论文与标签；点击数据集进入详情。'),
           h('li', null, h('strong', null, '下载与清理：'), '在详情页开始下载，在右上角“下载目录”查看进度、暂停、继续或取消；删除本地内容会释放文件但保留组件信息，删除数据集会先进入“回收站”，可恢复或清空。'),
         ),
+        h('div', { className: 'od-about-guide-entry' },
+          h('button', { type: 'button', className: 'od-btn od-btn-sm', onClick: () => { closeAbout(); openGuide(); } }, '重新查看新手引导'),
+        ),
+        h('p', null, '熟悉之后，也可以直接在对话里让 Agent 新建或登记库；Agent 会先向你确认路径和名称。'),
         h('p', null, '需要更多帮助时，可通过“问题反馈”联系开发者，或查看“GitHub 仓库”中的项目文档。'),
       );
       const introView = h(React.Fragment, null,
@@ -5750,6 +6413,8 @@ window.__ModuleLoader__.load({
               onClick: () => setSnowEggOn((on) => {
                 const next = !on;
                 writeSnowEggOn(next);
+                const reminder = snowToggleReminder(next);
+                if (reminder) setToast(reminder);
                 return next;
               }),
             }, h('span', { className: 'od-thanks-switch-knob', 'aria-hidden': true })),
@@ -5920,39 +6585,100 @@ window.__ModuleLoader__.load({
         const libName = (id) => (libraries.find((l) => l.id === id) || {}).name || id || '';
         const closeAction = () => { if (!actionBusy) setActionDialog(null); };
         const modalTitle = a.type === 'trash' ? '回收站'
-          : (a.type === 'libraries' ? '库管理' : (a.type === 'dataset-delete' ? '删除数据集' : '删除本地内容'));
+          : (a.type === 'libraries'
+            ? (a.confirmLibraryId ? '删除库' : '库管理')
+            : (a.type === 'dataset-delete' ? '删除数据集' : '删除本地内容'));
         let body = null;
         if (a.type === 'libraries') {
           const confirmLib = a.confirmLibraryId
             ? (libraries.find((lib) => lib.id === a.confirmLibraryId) || null)
             : null;
           if (confirmLib) {
-            const count = datasets.filter((dataset) => dataset.library_id === confirmLib.id).length;
+            const deleteMode = a.deleteMode === 'purge' ? 'purge' : 'unregister';
+            const isPurge = deleteMode === 'purge';
+            const libDatasets = datasets.filter((dataset) => dataset.library_id === confirmLib.id);
+            const count = libDatasets.length;
+            const libSizeGiB = libDatasets.reduce((sum, dataset) => sum + (Number(dataset.size_gib) || 0), 0);
+            const sizeText = libSizeGiB > 0 ? `（已登记约 ${formatSize(libSizeGiB)}）` : '';
+            const confirmTarget = String(confirmLib.name || confirmLib.id || '').trim();
+            const typedConfirm = String(a.purgeConfirmName || '');
+            const purgeReady = !isPurge || typedConfirm.trim() === confirmTarget;
+            const setDeleteMode = (mode) => {
+              if (actionBusy) return;
+              setActionDialog((prev) => (prev ? {
+                ...prev, deleteMode: mode, purgeConfirmName: '', error: '',
+              } : prev));
+            };
             body = h(React.Fragment, null,
-              h('p', { className: 'od-modal-desc' }, '删除库只会移除该库在插件中的注册，不会删除库目录、库内数据或索引文件。之后仍可通过「添加库 → 登记已有库」重新加入。'),
+              h('p', { className: 'od-modal-desc' }, '请选择删除方式。默认仅移除本机注册并保留磁盘数据；完全删除会永久删除整个库目录及全部数据。'),
+              h('div', { className: 'od-delete-modes', role: 'radiogroup', 'aria-label': '删除方式' },
+                h('button', {
+                  type: 'button', role: 'radio', 'aria-checked': deleteMode === 'unregister' ? 'true' : 'false',
+                  className: `od-delete-mode${deleteMode === 'unregister' ? ' od-delete-mode-on' : ''}`,
+                  disabled: actionBusy, onClick: () => setDeleteMode('unregister'),
+                },
+                  h('span', { className: 'od-delete-mode-title' }, '仅删除注册（保留数据）'),
+                  h('span', { className: 'od-delete-mode-desc' }, '从本机注册表和插件中移除此库；库目录、全部数据集、索引与库标记都会保留，之后可重新登记。'),
+                ),
+                h('button', {
+                  type: 'button', role: 'radio', 'aria-checked': deleteMode === 'purge' ? 'true' : 'false',
+                  className: `od-delete-mode od-delete-mode-danger${deleteMode === 'purge' ? ' od-delete-mode-on' : ''}`,
+                  disabled: actionBusy, onClick: () => setDeleteMode('purge'),
+                },
+                  h('span', { className: 'od-delete-mode-title' }, '完全删除库'),
+                  h('span', { className: 'od-delete-mode-desc' }, '永久删除整个库目录与全部数据（含可复用资产、回收站、索引和库标记），同时移除本机注册；不会进入回收站，无法恢复。'),
+                ),
+              ),
               h('div', { className: 'od-confirm' },
                 h('dl', { className: 'od-facts od-facts-comp' },
                   h(Fact, { label: '库名称' }, confirmLib.name || confirmLib.id),
                   h(Fact, { label: '库 ID' }, confirmLib.id),
                   h(Fact, { label: '路径' }, confirmLib.path || '—'),
-                  h(Fact, { label: '包含数据' }, `${count} 个数据集`),
+                  h(Fact, { label: '包含数据' }, `${count} 个数据集${sizeText}`),
                 ),
               ),
-              h('div', { className: 'od-notice od-notice-warn' }, '此操作只删除插件中的库注册，不删除完整库；磁盘上的库目录、数据和索引文件都会保留。'),
+              !isPurge
+                ? h('div', { className: 'od-notice od-notice-warn' }, '删除库只会移除该库在插件中的注册，不会删除库目录、库内数据或索引文件；此操作只删除插件中的库注册，不删除完整库，磁盘上的库目录、数据和索引文件都会保留，之后仍可通过「添加库 → 登记已有库」重新加入。')
+                : h(React.Fragment, null,
+                  h('div', { className: 'od-notice od-notice-error' }, '完全删除会永久移除该库目录及其中全部内容，包括全部数据集文件、可复用资产、回收站、INDEX.xlsx、README 与 .omics-library 标记；不会经过回收站，也无法恢复。请确认没有程序正在使用该库目录。'),
+                  h('div', { className: 'od-delete-confirm' },
+                    h('label', { className: 'od-delete-confirm-label', htmlFor: 'od-delete-confirm-name' },
+                      '请输入库名称 ', h('strong', null, `「${confirmTarget}」`), ' 以确认完全删除'),
+                    h('input', {
+                      id: 'od-delete-confirm-name', className: 'od-input od-delete-confirm-input', type: 'text',
+                      value: typedConfirm, placeholder: confirmTarget, disabled: actionBusy,
+                      autoComplete: 'off', spellCheck: false, autoFocus: true,
+                      'aria-label': `输入库名称 ${confirmTarget} 以确认完全删除`,
+                      onChange: (e) => setActionDialog((prev) => (prev ? { ...prev, purgeConfirmName: e.target.value, error: '' } : prev)),
+                    }),
+                    h('div', { className: 'od-delete-confirm-hint' }, typedConfirm.trim() && typedConfirm.trim() !== confirmTarget
+                      ? '库名称不一致，尚不能完全删除。'
+                      : '必须完整输入库名称后，「永久删除库」按钮才会启用。'),
+                  ),
+                ),
               h('div', { className: 'od-modal-actions' },
                 h('button', {
                   type: 'button', className: 'od-btn', disabled: actionBusy,
-                  onClick: () => setActionDialog((prev) => (prev ? { ...prev, confirmLibraryId: '', error: '' } : prev)),
+                  onClick: () => setActionDialog((prev) => (prev ? {
+                    ...prev, confirmLibraryId: '', deleteMode: 'unregister', purgeConfirmName: '', error: '',
+                  } : prev)),
                 }, '返回'),
                 h('button', {
-                  type: 'button', className: 'od-btn od-btn-danger-solid', disabled: actionBusy,
-                  onClick: () => removeLibraryRegistration(confirmLib.id),
-                }, actionBusy ? '正在删除注册…' : '确认删除库'),
+                  type: 'button',
+                  className: `od-btn od-btn-danger-solid${isPurge ? ' od-delete-purge-confirm' : ''}`,
+                  disabled: actionBusy || !purgeReady,
+                  'aria-busy': actionBusy ? 'true' : undefined,
+                  onClick: () => (isPurge
+                    ? purgeLibraryCompletely(confirmLib.id, confirmTarget)
+                    : removeLibraryRegistration(confirmLib.id)),
+                }, actionBusy
+                  ? (isPurge ? '正在永久删除…' : '正在删除注册…')
+                  : (isPurge ? '永久删除库' : '确认删除注册')),
               ),
             );
           } else {
             body = h(React.Fragment, null,
-              h('p', { className: 'od-modal-desc' }, '选择一个库，将其从插件中移除注册。删除库注册不会删除库目录、库内数据或索引文件。'),
+              h('p', { className: 'od-modal-desc' }, '选择要删除的库。下一步可选择仅删除注册（保留磁盘数据）或完全删除库（永久删除库目录及全部数据）。'),
               libraries.length ? h('div', { className: 'od-libmanage-list' }, libraries.map((lib) => {
                 const count = datasets.filter((dataset) => dataset.library_id === lib.id).length;
                 return h('div', { key: lib.id, className: 'od-libmanage-item' },
@@ -5966,8 +6692,10 @@ window.__ModuleLoader__.load({
                   ),
                   h('button', {
                     type: 'button', className: 'od-btn od-btn-danger od-libmanage-remove',
-                    disabled: actionBusy, 'aria-label': `删除库 ${lib.name || lib.id} 的注册`,
-                    onClick: () => setActionDialog((prev) => (prev ? { ...prev, confirmLibraryId: lib.id, error: '' } : prev)),
+                    disabled: actionBusy, 'aria-label': `删除库 ${lib.name || lib.id}`,
+                    onClick: () => setActionDialog((prev) => (prev ? {
+                      ...prev, confirmLibraryId: lib.id, deleteMode: 'unregister', purgeConfirmName: '', error: '',
+                    } : prev)),
                   }, '删除库'),
                 );
               })) : h('div', { className: 'od-empty od-empty-inline' }, h('div', { className: 'od-muted' }, '当前没有已登记的库。')),
@@ -6328,10 +7056,10 @@ window.__ModuleLoader__.load({
               onRenameSubmit: submitRename, onRenameCancel: cancelRename,
               onManageLibraries: openLibraryManager,
             }),
-            state.error && datasets.length ? h('div', { className: 'od-notice od-notice-warn' }, `刷新目录失败：${state.error}。当前显示本地缓存。`) : null,
-            offline.length ? h('div', { className: 'od-notice od-notice-warn' }, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
-            dupCount ? h('div', { className: 'od-notice od-notice-warn' }, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null,
-            (cat.warnings || []).filter((w) => !/offline/i.test(w) && !/离线/.test(w)).slice(0, 2).map((w, i) => h('div', { className: 'od-notice od-notice-warn', key: i }, w)),
+            dismissibleNotice(refreshErrorNoticeKey, `刷新目录失败：${state.error}。当前显示本地缓存。`),
+            offline.length ? dismissibleNotice(offlineNoticeKey, `离线库：${offline.map((l) => l.name).join('、')}。可查看缓存元数据，连接磁盘后刷新。`) : null,
+            dupCount ? dismissibleNotice(duplicateNoticeKey, `发现 ${dupCount} 组跨库重复数据集；不会自动合并或删除。`) : null,
+            catalogWarningNotices.map((warning) => dismissibleNotice(warning.key, warning.text)),
 
             state.error && !datasets.length ? h('div', { className: 'od-notice od-notice-error' }, `无法读取本地目录：${state.error}`) : null,
             !state.loading && !state.error && !libraries.length ? h('div', { className: 'od-empty' },
@@ -6342,6 +7070,10 @@ window.__ModuleLoader__.load({
                   type: 'button', className: 'od-btn od-btn-primary',
                   onClick: () => openDialog('create'), title: '新建空库或登记已有库',
                 }, '添加库'),
+                h('button', {
+                  type: 'button', className: 'od-btn',
+                  onClick: openGuide, title: '重新查看新手引导',
+                }, '查看新手引导'),
               ),
             ) : null,
             !selected && libraries.length ? h(DatasetList, {
@@ -6489,6 +7221,11 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
 .od-notice-ok { border-color: var(--dsw-alias-state-success-primary); }
 .od-notice-warn { border-color: var(--dsw-alias-state-warn-primary); }
 .od-notice-error { border-color: var(--dsw-alias-state-error-primary); }
+.od-page-notice { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.od-page-notice-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.od-notice-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -2px -4px -2px 0; border: 0; border-radius: 6px; background: transparent; color: var(--od-label-secondary); font: inherit; font-size: 18px; line-height: 1; padding: 0; cursor: pointer; }
+.od-notice-dismiss:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent); color: var(--dsw-alias-label-primary); }
+.od-notice-dismiss:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .od-dshcompat-banner { flex: none; margin: 0 28px 8px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 9px 12px; box-sizing: border-box; }
 .od-dshcompat-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .od-dshcompat-title { font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--od-text-warn); }
@@ -6518,7 +7255,21 @@ body[data-ds-dark-theme] .od-root { color-scheme: dark; }
     .od-libmanage-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.45; }
     .od-libmanage-name .od-truncate { min-width: 0; }
     .od-libmanage-path { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .od-libmanage-remove { flex: none; min-height: 30px; padding: 5px 12px; box-sizing: border-box; justify-content: center; }
+.od-libmanage-remove { flex: none; min-height: 30px; padding: 5px 12px; box-sizing: border-box; justify-content: center; }
+.od-delete-modes { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 4px; }
+.od-delete-mode { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 10px 12px; border: 1px solid var(--od-border-subtle); border-radius: 10px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; box-sizing: border-box; transition: border-color .14s ease, background-color .14s ease; }
+.od-delete-mode:hover:not(:disabled) { border-color: var(--od-border-strong); }
+.od-delete-mode:disabled { opacity: .6; cursor: default; }
+.od-delete-mode:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-delete-mode-on { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--od-border-subtle)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-base)); }
+.od-delete-mode-danger.od-delete-mode-on { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 58%, var(--od-border-subtle)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base)); }
+.od-delete-mode-title { font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+.od-delete-mode-desc { color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.55; }
+.od-delete-confirm { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.od-delete-confirm-label { color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.55; }
+.od-delete-confirm-label strong { font-weight: 600; overflow-wrap: anywhere; }
+.od-delete-confirm-input { width: 100%; }
+.od-delete-confirm-hint { color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.5; }
 .od-libtab-group { position: relative; display: inline-flex; align-items: center; margin-bottom: -1px; }
 .od-libtab { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--od-label-secondary); font: inherit; font-size: 13px; line-height: 1.5; padding: 7px 11px 8px; cursor: pointer; }
 .od-libtabs > .od-libtab:first-child { padding-left: 1px; }
@@ -6972,6 +7723,112 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
 .od-update-compat-warn { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 56%, var(--od-border-subtle)); }
 .od-update-compat-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, var(--od-border-subtle)); color: var(--od-text-error); }
 .od-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.od-guide-root { align-items: center; justify-content: center; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.od-guide-card { width: min(820px, 100%); margin: auto; display: flex; flex-direction: column; gap: 14px; padding: 22px 26px 18px; border: 1px solid var(--od-border-strong); border-radius: 20px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--od-shadow-lg); box-sizing: border-box; }
+.od-guide-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.od-guide-mark { flex: none; display: flex; }
+.od-guide-mark .od-about-mark { width: 40px; height: 40px; margin: 0; }
+.od-guide-headcopy { min-width: 0; }
+.od-guide-title { margin: 2px 0 0; font-size: 21px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }
+.od-guide-lead { margin: 4px 0 0; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.65; }
+.od-guide-rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.od-guide-tab { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; border: 1px solid var(--od-border-subtle); border-radius: 11px; background: var(--dsw-alias-bg-base); color: var(--od-label-secondary); font: inherit; text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease; }
+.od-guide-tab:hover { border-color: var(--od-border-strong); }
+.od-guide-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.od-guide-tab-on { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--od-border-subtle)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); }
+.od-guide-tab-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 23px; height: 23px; border-radius: 50%; background: var(--od-surface-subtle); color: var(--od-label-secondary); font-size: 11.5px; font-weight: 650; line-height: 1; }
+.od-guide-tab-on .od-guide-tab-num { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
+.od-guide-tab-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.od-guide-tab-label { font-size: 12.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.od-guide-tab-sub { font-size: 10.5px; line-height: 1.3; color: var(--od-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.od-guide-panel { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr); align-items: center; gap: 22px; padding: 12px 8px 8px; min-height: 208px; }
+.od-guide-copy { min-width: 0; }
+.od-guide-stepmeta { margin-bottom: 4px; color: var(--od-label-secondary); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.od-guide-step-title { margin: 0; font-size: 16.5px; font-weight: 650; line-height: 1.4; }
+.od-guide-step-lead { margin: 6px 0 0; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.7; }
+.od-guide-points { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.od-guide-points li { position: relative; padding-left: 14px; color: var(--od-label-secondary); font-size: 12px; line-height: 1.62; }
+.od-guide-points li::before { content: ''; position: absolute; left: 2px; top: .68em; width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-brand-primary); opacity: .8; }
+.od-guide-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--od-border-subtle); }
+.od-guide-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.od-guide-nav .od-btn:disabled { opacity: .4; }
+.od-guide-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; margin-left: auto; }
+.od-guide-create { min-height: 32px; padding: 6px 16px; box-sizing: border-box; justify-content: center; font-weight: 600; }
+.od-guide-register { min-height: 32px; padding: 6px 12px; box-sizing: border-box; justify-content: center; }
+.od-guide-dismiss { min-height: 32px; padding: 6px 10px; box-sizing: border-box; justify-content: center; }
+.od-guide-advanced { margin: 0; color: var(--od-label-secondary); font-size: 11px; line-height: 1.6; }
+.od-guide-art { display: block; width: 100%; height: auto; max-width: 380px; margin: 0 auto; overflow: visible; }
+.od-guide-art .ia-brand { fill: var(--dsw-alias-brand-primary); }
+.od-guide-art .ia-brand-soft { fill: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent); }
+.od-guide-art .ia-brand-tint { fill: color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); }
+.od-guide-art .ia-paper { fill: var(--dsw-alias-bg-layer-1); }
+.od-guide-art .ia-base { fill: var(--dsw-alias-bg-base); }
+.od-guide-art .ia-success { fill: var(--dsw-alias-state-success-primary); }
+.od-guide-art .ia-success-soft { fill: color-mix(in srgb, var(--dsw-alias-state-success-primary) 20%, transparent); }
+.od-guide-art .ia-amber { fill: var(--dsw-alias-state-warn-primary); }
+.od-guide-art .ia-amber-soft { fill: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 26%, transparent); }
+.od-guide-art .ia-muted { fill: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
+.od-guide-art .ia-line { fill: color-mix(in srgb, var(--dsw-alias-label-primary) 44%, transparent); }
+.od-guide-art .ia-stroke-line { stroke: var(--od-border-strong); }
+.od-guide-art .ia-stroke-soft { stroke: var(--od-border-subtle); }
+.od-guide-art .ia-stroke-brand { stroke: var(--dsw-alias-brand-primary); }
+.od-guide-art .ia-stroke-paper { stroke: var(--dsw-alias-bg-layer-1); }
+.od-guide-art .ia-stroke-white { stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
+.od-guide-art .ia-text-brand { fill: var(--dsw-alias-brand-primary); }
+.od-ready-root { align-items: center; justify-content: center; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.od-ready-card { width: min(680px, 100%); margin: auto; display: flex; flex-direction: column; gap: 13px; padding: 24px 26px 22px; border: 1px solid var(--od-border-strong); border-radius: 20px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--od-shadow-lg); box-sizing: border-box; }
+.od-ready-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.od-ready-title { margin: 2px 0 0; font-size: 22px; font-weight: 650; line-height: 1.35; }
+.od-ready-lead { margin: 3px 0 0; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.6; }
+.od-ready-lib { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--od-border-subtle); border-radius: 11px; background: var(--od-surface-subtle); }
+.od-ready-lib-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.od-ready-lib-label { font-size: 11px; color: var(--od-label-secondary); }
+.od-ready-lib-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.od-ready-lib-path { color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace; overflow-wrap: anywhere; }
+.od-ready-steps { margin: 0; padding-left: 19px; display: flex; flex-direction: column; gap: 4px; color: var(--od-label-secondary); font-size: 12.5px; line-height: 1.62; }
+.od-ready-steps li::marker { color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.od-ready-note { margin: 0; color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.6; }
+.od-ready-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
+.od-ready-enter { min-height: 36px; padding: 8px 24px; box-sizing: border-box; justify-content: center; font-weight: 600; }
+.od-promptcard { display: flex; flex-direction: column; gap: 7px; padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--od-border-subtle)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-base)); box-sizing: border-box; text-align: left; }
+.od-promptcard-title { font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.od-promptcard-sub { color: var(--od-label-secondary); font-size: 11.5px; line-height: 1.55; }
+.od-promptcard-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.od-promptcard-text { flex: 1; min-width: 0; margin: 0; padding: 9px 10px; border: 1px solid var(--od-border-subtle); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: 11.5px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.od-promptcard-copy, .od-copybtn { flex: none; justify-content: center; white-space: nowrap; border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, var(--od-border-subtle)); color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-1); font-weight: 550; }
+.od-copybtn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-base)); border-color: var(--dsw-alias-brand-primary); }
+.od-copybtn-ok { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, var(--od-border-subtle)); }
+.od-copybtn-fail { color: var(--od-text-error); }
+.od-empty-prompt { margin: 14px auto 0; max-width: 640px; }
+.od-about-guide-entry { display: flex; }
+@media (max-width: 720px) {
+  .od-guide-root { padding: 12px; justify-content: flex-start; }
+  .od-guide-card { padding: 18px 16px 16px; gap: 12px; }
+  .od-guide-title { font-size: 18px; }
+  .od-guide-panel { grid-template-columns: 1fr; gap: 8px; padding: 6px 0 2px; min-height: 0; }
+  .od-guide-art { max-width: 340px; }
+  .od-guide-copy { padding: 0 2px; }
+  .od-ready-root { padding: 12px; justify-content: flex-start; }
+  .od-ready-card { padding: 18px 16px 16px; gap: 12px; }
+  .od-ready-title { font-size: 20px; }
+}
+@media (max-width: 520px) {
+  .od-guide-head { align-items: flex-start; }
+  .od-guide-mark .od-about-mark { width: 36px; height: 36px; }
+  .od-guide-rail { gap: 5px; }
+  .od-guide-tab { gap: 6px; padding: 7px 6px; }
+  .od-guide-tab-num { width: 20px; height: 20px; font-size: 10.5px; }
+  .od-guide-tab-label { font-size: 11.5px; }
+  .od-guide-tab-sub { display: none; }
+  .od-guide-foot { align-items: stretch; }
+  .od-guide-nav { width: 100%; justify-content: space-between; }
+  .od-guide-actions { width: 100%; margin-left: 0; flex-direction: column-reverse; align-items: stretch; }
+  .od-guide-actions .od-btn { width: 100%; }
+  .od-promptcard-row { flex-direction: column; align-items: stretch; }
+  .od-promptcard-copy { width: 100%; }
+  .od-ready-actions .od-btn { width: 100%; }
+  .od-ready-head { align-items: flex-start; }
+}
 .od-gate-root { align-items: center; justify-content: center; overflow-y: auto; padding: 28px; box-sizing: border-box; }
 .od-gate-boot { margin: auto; padding: 14px 18px; color: var(--od-label-secondary); font-size: 13px; line-height: 1.6; text-align: center; }
 .od-gate { width: min(580px, 100%); margin: auto; }
@@ -7162,11 +8019,15 @@ details[open] > summary .od-chev { transform: rotate(90deg); }
           readinessOf, componentStatusOf, datasetVerificationNote,
           formatAmount, formatBytes, formatSize, withoutLibrary,
           tipQrSelection,
-          OnboardingGate, InstallSuccess, LibraryTabs, VersionUpdatePanel,
+          OnboardingGate, InstallSuccess, OnboardingGuide, ReadyNextStep, MigrationPromptCard, DismissibleNotice,
+          GuideArtIngest, GuideArtWork, GuideArtManage, LibraryTabs, VersionUpdatePanel,
           ComponentRepairDialog, componentCompatible,
           gateAllowsMain, readGatePassedVersion, writeGatePassedVersion,
+          migrationPrompt, shouldShowOnboardingGuide, shouldHoldForOnboardingCatalog, newLibraryFromCatalog,
+          readOnboardingGuideDone, writeOnboardingGuideDone, readOnboardingPendingLibrary, writeOnboardingPendingLibrary,
           dshCompatibilityLabel, dshCompatNotice, readDshCompatDismissed, writeDshCompatDismissed,
-          dshCompatPairKey,
+          dshCompatPairKey, readPageNoticesDismissed, writePageNoticesDismissed, pageNoticeKey,
+          snowToggleReminder,
         },
         enumerable: false,
       });

@@ -21,16 +21,28 @@ assert.deepEqual(
 {
   const stableManifest = JSON.parse(fs.readFileSync(new URL('../release.json', import.meta.url), 'utf8'));
   const betaManifest = JSON.parse(fs.readFileSync(new URL('../release-beta.json', import.meta.url), 'utf8'));
-  const stableRelease = stableManifest.releases.find((release) => release.version === pluginManifest.version);
-  assert.ok(stableRelease, 'The stable release manifest should contain the current stable plugin version');
-  assert.match(pluginManifest.version, /^\d+\.\d+\.\d+$/, 'A stable plugin version should be a SemVer release');
-  assert.equal(stableRelease.engines.dsh, pluginManifest.engines.dsh, 'release.json should reuse the plugin engines.dsh range');
-  assert.deepEqual(stableRelease.dsh, pluginManifest.omicsds.dsh, 'release.json should record the tested DSH versions');
-  assert.deepEqual(stableRelease.toolchain, pluginManifest.omicsds.toolchain, 'The stable plugin should target the stable 1.1.0 toolchain');
-  assert.equal(stableRelease.toolchain.version, '1.1.0');
+  const isPrerelease = /-(?:beta|rc)\.\d+$/.test(pluginManifest.version);
+  if (isPrerelease) {
+    const currentBeta = betaManifest.releases.find((release) => release.version === pluginManifest.version);
+    assert.ok(currentBeta, 'The beta release manifest should contain the current prerelease plugin version');
+    assert.equal(currentBeta.engines.dsh, pluginManifest.engines.dsh, 'release-beta.json should reuse the plugin engines.dsh range');
+    assert.deepEqual(currentBeta.dsh, pluginManifest.omicsds.dsh, 'release-beta.json should record the tested DSH versions');
+    assert.deepEqual(currentBeta.toolchain, pluginManifest.omicsds.toolchain, 'The beta plugin should target the current toolchain');
+    assert.ok(!stableManifest.releases.some((release) => release.version === pluginManifest.version),
+      'A beta plugin version must not appear in the stable release manifest');
+  } else {
+    const stableRelease = stableManifest.releases.find((release) => release.version === pluginManifest.version);
+    assert.ok(stableRelease, 'The stable release manifest should contain the current stable plugin version');
+    assert.match(pluginManifest.version, /^\d+\.\d+\.\d+$/, 'A stable plugin version should be a SemVer release');
+    assert.equal(stableRelease.engines.dsh, pluginManifest.engines.dsh, 'release.json should reuse the plugin engines.dsh range');
+    assert.deepEqual(stableRelease.dsh, pluginManifest.omicsds.dsh, 'release.json should record the tested DSH versions');
+    assert.deepEqual(stableRelease.toolchain, pluginManifest.omicsds.toolchain, 'The stable plugin should target the current toolchain');
+    assert.equal(stableRelease.toolchain.version, pluginManifest.omicsds.toolchain.version);
+  }
   const historicalBeta = betaManifest.releases.find((release) => release.version === '1.1.0-beta.1');
   assert.ok(historicalBeta, 'release-beta.json should retain the archived 1.1.0-beta.1 test release');
-  assert.deepEqual(historicalBeta.toolchain, pluginManifest.omicsds.toolchain, 'The archived beta should target the stable 1.1.0 toolchain');
+  assert.deepEqual(historicalBeta.toolchain, { version: '1.1.0', compatible: '^1.1.0' },
+    'The archived beta should keep its historical 1.1.0 toolchain contract');
   assert.ok(betaManifest.releases.every((release) => /-(?:beta|rc)\.\d+$/.test(release.version)),
     'The beta release manifest must contain only prerelease versions');
   assert.ok(stableManifest.releases.every((release) => !/-/.test(release.version)),
@@ -123,6 +135,7 @@ const expected = [
   'exact /omicsds/api/open-folder',
   'exact /omicsds/api/library/create',
   'exact /omicsds/api/library/inspect',
+  'exact /omicsds/api/library/delete',
   'exact /omicsds/api/library/rename',
   'exact /omicsds/api/library/register',
   'exact /omicsds/api/library/unregister',

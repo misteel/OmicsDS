@@ -4,12 +4,25 @@
 from __future__ import annotations
 
 import os
+import shutil
+import stat
+import sys
 from pathlib import Path
 from typing import Any
 
 from .excel import write_index_xlsx
 from .registry import add_library_record, find_registered, load_registry, save_registry
-from .util import dump_yaml, library_lock, load_yaml, new_id, now_iso, resolve_path, with_state_lock
+from .util import (
+    dump_yaml,
+    library_lock,
+    load_yaml,
+    local_data_dir,
+    new_id,
+    now_iso,
+    read_json,
+    resolve_path,
+    with_state_lock,
+)
 
 LIBRARY_SCHEMA = "omics-library/v1"
 MARKER_DIR = ".omics-library"
@@ -264,6 +277,185 @@ def unregister_library(library_id: str, *, home: str | os.PathLike[str] | None =
         "unregistered": True,
         "contents_preserved": True,
     }
+
+
+def _is_link_like(path: Path) -> bool:
+    """Reject a library root that is a symlink or Windows junction."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        if callable(is_junction) and is_junction():
+            return True
+        if os.name == "nt" and not callable(is_junction):
+            attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+            if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+                return True
+    except OSError:
+        return True
+    return False
+
+
+def _remove_library_tree(root: Path) -> None:
+    """Recursively remove a library root, retrying read-only entries once."""
+    def retry_onexc(func, path, exc):  # pragma: no cover - platform-specific callback
+        try:
+            os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
+            func(path)
+        except OSError:
+            raise exc
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(root, onexc=retry_onexc)
+    else:  # pragma: no cover - exercised on Python 3.10/3.11
+        def onerror(func, path, exc_info):
+            try:
+                os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
+                func(path)
+            except OSError:
+                raise exc_info[1]
+
+        shutil.rmtree(root, onerror=onerror)
+
+
+def _library_download_conflict(home: str | os.PathLike[str] | None, library_id: str) -> dict[str, Any] | None:
+    jobs_dir = local_data_dir(home) / "download-jobs"
+    if not jobs_dir.is_dir():
+        return None
+    try:
+        paths = sorted(jobs_dir.glob("*.json"))
+    except OSError:
+        return None
+    for path in paths:
+        job = read_json(path, default=None)
+        if not isinstance(job, dict):
+            continue
+        if str(job.get("library_id") or "").strip() != library_id:
+            continue
+        status = str(job.get("status") or "").strip().lower()
+        if status in {"queued", "running", "paused", "failed"}:
+            return {
+                "id": str(job.get("id") or path.stem),
+                "status": status,
+                "dataset_id": str(job.get("dataset_id") or ""),
+            }
+    return None
+
+
+@with_state_lock("home")
+def delete_library(
+    library_id: str,
+    *,
+    confirm_name: str = "",
+    dry_run: bool = False,
+    home: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Completely delete a registered library: unregister and remove its directory.
+
+    The directory is deleted first. The registry record and catalog cache stay
+    intact until the filesystem deletion succeeds, so a failed deletion never
+    silently unregisters a partially remaining library.
+    """
+    ident = str(library_id or "").strip()
+    if not ident:
+        raise LibraryError("库 ID 不能为空")
+    registry = load_registry(home)
+    rec = find_registered(registry, library_id=ident)
+    if not rec:
+        raise LibraryError(f"找不到已登记的库：{ident}")
+    raw_path = str(rec.get("path") or "").strip()
+    if not raw_path:
+        raise LibraryError("该库没有已登记的路径，无法完全删除")
+    root = resolve_path(raw_path)
+    if root == root.parent:
+        raise LibraryError("拒绝完全删除磁盘根目录")
+    if _is_link_like(root):
+        raise LibraryError("库根目录是符号链接或目录联接，无法安全地完全删除")
+    if not root.exists():
+        raise LibraryError("库目录不存在或磁盘未连接，无法完全删除；如只需从插件移除显示，请选择仅删除注册")
+    if not root.is_dir():
+        raise LibraryError(f"库路径不是目录：{root}")
+    online, reason = probe_library(rec)
+    if not online:
+        raise LibraryError(f"库当前离线或库标记校验失败（{reason}），无法完全删除")
+    try:
+        marker = read_marker(root)
+    except LibraryError as exc:
+        raise LibraryError(f"无法读取库标记，已取消完全删除：{exc}") from exc
+    if not marker or str(marker.get("id") or "") != ident:
+        raise LibraryError("库标记 ID 与已登记的库 ID 不一致，已取消完全删除")
+
+    # Never delete a directory that contains the user's home, the current
+    # working directory, or the OmicsDS state directory (registry/cache).
+    protected = (
+        ("用户主目录", Path.home()),
+        ("当前工作目录", Path.cwd()),
+        ("OmicsDS 状态目录", local_data_dir(home)),
+    )
+    for label, candidate in protected:
+        try:
+            protected_path = candidate.expanduser().resolve(strict=False)
+        except OSError:
+            continue
+        try:
+            protected_path.relative_to(root)
+        except ValueError:
+            continue
+        raise LibraryError(f"拒绝删除包含{label}的目录：{root}")
+
+    for other in registry.get("libraries", []):
+        if not isinstance(other, dict) or str(other.get("id") or "") == ident:
+            continue
+        other_path = str(other.get("path") or "").strip()
+        if not other_path:
+            continue
+        try:
+            other_root = resolve_path(other_path)
+        except OSError:
+            continue
+        if _overlaps(root, other_root):
+            raise LibraryError(
+                f"库目录与另一个已登记的库重叠（{other.get('name') or other.get('id') or '未命名库'}：{other_root}），已取消完全删除"
+            )
+
+    conflict = _library_download_conflict(home, ident)
+    if conflict:
+        raise LibraryError(
+            f"该库存在未完成的下载任务（{conflict['id']}，状态 {conflict['status']}）；请先完成或移除相应下载任务后再完全删除"
+        )
+
+    expected_name = str(rec.get("name") or ident).strip()
+    if not dry_run:
+        if str(confirm_name or "").strip() != expected_name:
+            raise LibraryError("输入的库名称与已登记的显示名称不一致，已取消完全删除")
+
+    result: dict[str, Any] = {
+        "library": {"id": ident, "name": expected_name, "path": str(root)},
+        "unregistered": False,
+        "deleted": False,
+        "contents_preserved": False,
+        "dry_run": bool(dry_run),
+    }
+    if dry_run:
+        result["would_delete"] = True
+        return result
+
+    try:
+        _remove_library_tree(root)
+    except OSError as exc:
+        raise LibraryError(f"删除库目录失败：{exc}；库注册已保留，修复占用或权限问题后可重试") from exc
+    registry["libraries"] = [
+        item for item in registry.get("libraries", [])
+        if not (isinstance(item, dict) and str(item.get("id") or "") == ident)
+    ]
+    save_registry(registry, home)
+    result.update({
+        "unregistered": True,
+        "deleted": True,
+        "contents_preserved": False,
+        "would_delete": False,
+    })
+    return result
 
 
 def probe_library(record: dict[str, Any]) -> tuple[bool, str | None]:
