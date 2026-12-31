@@ -18,7 +18,7 @@
 
 OmicsDS 面向个人与小型科研团队，把分散在硬盘里的组学数据整理成**可查询、可追溯、可复用**的本地数据资产库。它由三部分组成：在 DeepSeek Harness（DSH）中提供可视化界面的插件、负责数据读写与下载管理的 Python CLI，以及指导 Agent 按统一规范操作数据的 Skill。
 
-> 当前公开正式版：CLI/Skill **v1.1.0** 与 DSH 插件 **v1.1.0**（均于 2026-12-30 正式发布；插件 npm `latest`）。**v1.1.1-beta.1 公共测试版已公开发布（2026-12-31，npm `beta` 与 GitHub Pre-release）**，配套工具链 CLI/Skill **1.1.1**（PyPI 正式版），重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整；详情见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
+> 当前公开版本：CLI/Skill **v1.1.1**（PyPI 正式版，2026-12-31 发布）；DSH 插件正式版 **v1.1.0**（npm `latest`）与公共测试版 **v1.1.1-beta.1**（2026-12-31 发布，npm `beta` 与 GitHub Pre-release）。`1.1.1-beta.1` 测试版重点补上插件与对话之间的新手闭环引导、库完全删除、Skill 录入完整性规则与界面细节调整，配套工具链为 CLI/Skill **1.1.1**；详情见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。此前的 **v1.0.0** 正式版、**v1.1.0** 正式版与 **v1.1.0-beta.1** 公共测试版保留为历史版本，详见 [1.1.0 发行说明](docs/release-notes-1.1.0.md)、[1.0.0 发行说明](docs/release-notes-1.0.0.md) 与 [1.1.0-beta.1 测试版说明](docs/release-notes-1.1.0-beta.1.md)。
 
 下方默认安装命令按 npm `latest` 的正式版 1.1.0 与工具链 1.1.0 编写；如需参与 1.1.1 测试，请将插件固定为 `omicsds-dsh-plugin@1.1.1-beta.1`（测试版会要求并从 PyPI 安装稳定工具链 1.1.1）。普通安装仍只获得 1.1.0。
 
@@ -140,7 +140,7 @@ omicsds ingest <dataset_id> --library X:\OmicsStore --component <component_id> -
 
 ## 版本与兼容
 
-当前公开正式版：CLI `1.1.0`（PyPI 正式版）· Skill `1.1.0` · DSH 插件 `1.1.0`（npm `latest`）；公共测试版（已发布）：DSH 插件 `1.1.1-beta.1`（npm `beta` 与 GitHub Pre-release），配套工具链 CLI/Skill `1.1.1`（PyPI 正式版）；历史版本：DSH 插件 `1.0.0`（正式）、`1.1.0-beta.1`（公共测试版，历史归档）。
+当前公开版本：CLI `1.1.1`（PyPI 正式版）· Skill `1.1.1` · DSH 插件 `1.1.0`（npm `latest` 正式版）；公共测试版（已发布）：DSH 插件 `1.1.1-beta.1`（npm `beta` 与 GitHub Pre-release），配套工具链 CLI/Skill `1.1.1`；历史版本：DSH 插件 `1.0.0`（正式）、`1.1.0-beta.1`（公共测试版，历史归档）。
 
 > 插件 `1.1.0` 与工具链 `1.1.0` 已于 2026-12-30 正式发布。`1.1.1-beta.1` 测试版已于 2026-12-31 发布到 npm `beta` 与 GitHub Pre-release，工具链 `1.1.1` 已发布到 PyPI 正式版；变更、验证与升级说明见 [1.1.1-beta.1 测试版说明](docs/release-notes-1.1.1-beta.1.md)。测试版不写入正式 `release.json` 与 `index.json`，也不更新 npm `latest`。`1.1.0-beta.1` 保留为历史归档，npm `beta` 测试入口当前为 `1.1.1-beta.1`。
 
